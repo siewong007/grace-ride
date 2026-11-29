@@ -118,7 +118,10 @@ pub(in crate::routes::admin) async fn events_report(
                    COUNT(*) FILTER (WHERE s.status = 'going')::BIGINT AS going,
                    COUNT(*) FILTER (WHERE s.status = 'waitlist')::BIGINT AS waitlist,
                    COUNT(*) FILTER (WHERE s.status <> 'cancelled' AND s.attended = 1)::BIGINT AS attended,
-                   COUNT(*) FILTER (WHERE s.status = 'going' AND s.need_ride = 1)::BIGINT AS need_ride,
+                   COUNT(*) FILTER (WHERE s.status = 'going' AND (s.need_ride = 1 OR EXISTS (
+                     SELECT 1 FROM rides r WHERE r.event_id=s.event_id AND r.passenger_id=s.user_id AND r.is_proxy=0
+                       AND r.status NOT IN ('cancelled','no_show','alt_transport')
+                   )))::BIGINT AS need_ride,
                    COUNT(*) FILTER (WHERE s.status = 'going' AND s.offer_drive = 1)::BIGINT AS offer_drive,
                    COUNT(*) FILTER (WHERE s.status = 'going' AND s.self_transport = 1)::BIGINT AS self_transport
             FROM event_signups s
@@ -180,7 +183,10 @@ pub(in crate::routes::admin) async fn events_report(
                 COUNT(*) FILTER (WHERE s.status <> 'cancelled' AND s.attended = 1)::BIGINT AS attended,
                 COUNT(*) FILTER (WHERE e.attendance_enabled = 1 AND s.status = 'going')::BIGINT AS tracked_going,
                 COUNT(*) FILTER (WHERE e.attendance_enabled = 1 AND s.status <> 'cancelled' AND s.attended = 1)::BIGINT AS tracked_attended,
-                COUNT(*) FILTER (WHERE s.status = 'going' AND s.need_ride = 1)::BIGINT AS need_ride,
+                COUNT(*) FILTER (WHERE s.status = 'going' AND (s.need_ride = 1 OR EXISTS (
+                  SELECT 1 FROM rides r WHERE r.event_id=s.event_id AND r.passenger_id=s.user_id AND r.is_proxy=0
+                    AND r.status NOT IN ('cancelled','no_show','alt_transport')
+                )))::BIGINT AS need_ride,
                 COUNT(*) FILTER (WHERE s.status = 'going' AND s.self_transport = 1)::BIGINT AS self_transport,
                 COUNT(*) FILTER (WHERE s.status = 'going' AND s.offer_drive = 1)::BIGINT AS offer_drive
          FROM event_signups s

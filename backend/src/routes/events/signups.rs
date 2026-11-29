@@ -513,7 +513,7 @@ pub(super) async fn list_signups(
     );
     let rows: Vec<SignupRow> = sqlx::query_as(
         "SELECT s.id, s.user_id, u.name, s.status, s.need_ride, s.offer_drive, s.offer_seats, s.self_transport, s.attended,
-            (SELECT r.status FROM rides r WHERE r.event_id = s.event_id AND r.passenger_id = s.user_id AND r.is_proxy = 0 AND r.status != 'cancelled'
+            (SELECT r.status FROM rides r WHERE r.event_id = s.event_id AND r.passenger_id = s.user_id AND r.is_proxy = 0 AND r.status NOT IN ('cancelled','no_show','alt_transport')
              ORDER BY CASE WHEN r.leg='outbound' THEN 0 ELSE 1 END, r.id DESC LIMIT 1),
             (SELECT name FROM groups WHERE id = s.as_group_id)
          FROM event_signups s JOIN users u ON u.id = s.user_id WHERE s.event_id=$1 ORDER BY s.status, s.created_at",

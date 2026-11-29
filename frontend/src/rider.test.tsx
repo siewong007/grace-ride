@@ -46,7 +46,7 @@ const mockApiData: Record<string, unknown> = {
   '/rides?scope=upcoming': [mockRide],
   '/rides?scope=past': [],
   '/events': [{ id: 101, title: 'Sunday Service', kind: 'service', location: 'Grace Hall', starts_at: '2026-11-15T09:00:00' }],
-  '/events/1': { id: 1, title: 'Sunday Service', kind: 'service', location: 'Grace Hall', starts_at: '2026-11-15T09:00:00', my_signup: { status: 'going' } },
+  '/events/1': { id: 1, title: 'Sunday Service', kind: 'service', location: 'Grace Hall', area: { id: 1 }, starts_at: '2026-11-15T09:00:00', my_signup: { status: 'going' } },
   '/events/2': { id: 2, title: 'Prayer Meeting', kind: 'prayer', location: 'Prayer Room', starts_at: '2026-11-16T19:00:00', my_signup: null },
   '/me/shares': [{ id: 1, title: 'Lunch share', amount_cents: 1500, status: 'pending', due_date: null }],
   '/announcements': [
@@ -292,6 +292,48 @@ describe('RideNew page', () => {
     fireEvent.click(returnBtn);
     expect(returnBtn).toHaveAttribute('aria-pressed', 'true');
     expect(roundBtn).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it.each([false, true])('keeps event pickup and family destination in either selection order (%s)', async (selectRiderFirst) => {
+    const riders = mockApiData['/proxy-riders'];
+    mockApiData['/proxy-riders'] = [{ id: 1, name: 'Sister Chen', phone: '012-3456789', relationship: 'parent', area_id: 1, pickup_address: 'Family Home' }];
+    try {
+      render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+      if (!selectRiderFirst) fireEvent.click(screen.getByRole('button', { name: /return only/i }));
+      fireEvent.click(screen.getByRole('button', { name: /book for family/i }));
+      fireEvent.click(screen.getByRole('button', { name: /sister chen/i }));
+      if (selectRiderFirst) fireEvent.click(screen.getByRole('button', { name: /return only/i }));
+      expect(screen.getByRole('combobox', { name: /detailed pickup address/i })).toHaveValue('Grace Hall');
+      expect(screen.getByRole('combobox', { name: /destination/i })).toHaveValue('Family Home');
+      fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+      await waitFor(() => expect(vi.mocked(post)).toHaveBeenCalledWith('/rides', expect.objectContaining({
+        pickup_area_id: 1,
+        pickup_address: 'Grace Hall',
+        destination: 'Family Home',
+      })));
+    } finally {
+      mockApiData['/proxy-riders'] = riders;
+    }
+  });
+
+  it('posts a next-day return for an overnight round trip', async () => {
+    const postMock = vi.mocked(post);
+    postMock.mockClear();
+    mockApiData['/events/99'] = { id: 99, title: 'Late Event', location: 'Grace Hall', starts_at: '2026-11-28T23:00:00', my_signup: { status: 'going' } };
+    try {
+      render(<MemoryRouter initialEntries={['/rides/new?event=99']}><RideNew /></MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', { name: /round trip/i }));
+      fireEvent.change(document.getElementById('field-time')!, { target: { value: '23:00' } });
+      fireEvent.change(document.getElementById('field-returnDate')!, { target: { value: '2026-11-29' } });
+      const times = document.querySelectorAll<HTMLInputElement>('input[type="time"]');
+      fireEvent.change(times[1], { target: { value: '01:00' } });
+      fireEvent.change(screen.getByLabelText(/pickup area/i), { target: { value: '1' } });
+      fireEvent.change(screen.getByRole('combobox', { name: /detailed pickup address/i }), { target: { value: 'Home' } });
+      fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+      await waitFor(() => expect(postMock).toHaveBeenCalledWith('/rides', expect.objectContaining({ return_pickup_at: '2026-11-29T01:00' })));
+    } finally {
+      delete mockApiData['/events/99'];
+    }
   });
 
   it('validates fields and shows error on empty submission', () => {

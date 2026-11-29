@@ -269,6 +269,7 @@ describe('Scenario Matrix — Frontend Components & Service Worker', () => {
       ]);
       mocks.useApiData.set('/areas', [{ id: 2, name: 'Petaling Jaya', active: true }]);
       mocks.useApiData.set('/me/calendar-feed', { enabled: true });
+      mocks.useApiData.set('/notifications/preferences', { driver_remind_mins: 60, muted_categories: [], quiet_hours_start: '', quiet_hours_end: '', hide_lock_details: false, telegram_blocked: false });
       mocks.post.mockResolvedValue({ token: 'caltok999', ics_path: '/api/calendar/caltok999.ics' });
 
       render(

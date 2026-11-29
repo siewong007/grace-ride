@@ -103,6 +103,7 @@ pub fn router() -> Router<AppState> {
             get(notifications::get_preferences).put(notifications::update_preferences),
         )
         .route("/notifications/read-all", post(notifications::read_all))
+        .route("/notifications/read-path", post(notifications::read_path))
         .route("/notifications/{id}/read", post(notifications::read_one))
         .route(
             "/notifications/{id}/unread",

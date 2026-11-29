@@ -323,6 +323,7 @@ export function Details({ ride: r }: { ride: Ride }) {
               const d = r.driver;
               downloadIcs(
                 {
+                  uid: `ride-${r.id}`,
                   title: `Grace Ride: ${r.destination}`,
                   description: `Driver: ${d?.name ?? ''} (${[d?.vehicle?.color, d?.vehicle?.model, d?.vehicle?.plate].filter(Boolean).join(' ')})\nPickup: ${r.pickup_address || r.area.name}`,
                   location: r.pickup_address || r.area.name,

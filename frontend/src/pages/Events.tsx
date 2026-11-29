@@ -209,6 +209,7 @@ export default function Events() {
   const [quickRsvp, setQuickRsvp] = useState<QuickRsvpState | null>(null);
 
   const upcomingRes = useApi<EventItem[]>('/events?scope=upcoming');
+  const checkinRes = useApi<EventItem[]>('/events?scope=checkin');
   const managingRes = useApi<EventItem[]>(canCreateEvent ? '/events?scope=managing' : null);
 
   const loadTransport = scope === 'upcoming' || scope === 'my';
@@ -229,7 +230,7 @@ export default function Events() {
     () =>
       (Array.isArray(myRidesRes.data) ? myRidesRes.data : []).filter(
         (r) =>
-          r.viewer?.is_passenger !== false &&
+          r.viewer?.is_passenger !== false && !r.is_proxy &&
           !['cancelled', 'no_show', 'alt_transport'].includes(r.status),
       ),
     [myRidesRes.data],
@@ -379,6 +380,12 @@ export default function Events() {
           ? t('transportRideWithDriver', { driver: ridePair.outbound.driver.name, status: statusText })
           : t('transportRideSummary', { status: statusText });
       }
+      if (ridePair?.returnRide) {
+        const statusText = ft(
+          RIDE_STATUS_PASSENGER[ridePair.returnRide.status]?.label ?? ridePair.returnRide.status,
+        );
+        return t('transportRideSummary', { status: statusText });
+      }
       if (drives.length > 0) {
         return t('transportDrivingCount', { count: drives.length });
       }
@@ -389,13 +396,13 @@ export default function Events() {
 
   const todayEvent = useMemo(
     () =>
-      upcomingEvents.find(
+      [...upcomingEvents, ...(Array.isArray(checkinRes.data) ? checkinRes.data : [])].find(
         (e) =>
           e.status === 'published' &&
           e.my_signup?.status === 'going' &&
-          e.starts_at.slice(0, 10) === today,
+          (e.starts_at.slice(0, 10) === today || (Array.isArray(checkinRes.data) && checkinRes.data.some((active) => active.id === e.id))),
       ) ?? null,
-    [upcomingEvents, today],
+    [upcomingEvents, checkinRes.data, today],
   );
 
   const todayBannerVisible = Boolean(todayEvent) && (scope === 'upcoming' || scope === 'my');
@@ -403,10 +410,11 @@ export default function Events() {
     todayBannerVisible &&
       todayEvent &&
       todayEvent.attendance_enabled !== false &&
+      Array.isArray(checkinRes.data) && checkinRes.data.some((active) => active.id === todayEvent.id) &&
       todayEvent.my_signup?.attended !== 1,
   );
   const hasAnyAttendanceEvent =
-    !upcomingLoaded || upcomingEvents.some((e) => e.attendance_enabled !== false);
+    !upcomingLoaded || (Array.isArray(checkinRes.data) && checkinRes.data.some((e) => e.attendance_enabled !== false));
   const showHeaderScan = hasAnyAttendanceEvent && !todayBannerHasScan;
 
   const ridesNeededEventCount = useMemo(() => {
@@ -926,7 +934,7 @@ export default function Events() {
               </Link>
             )}
 
-            {scope === 'upcoming' && going && ridePair?.outbound && (
+            {scope === 'upcoming' && going && (ridePair?.outbound || ridePair?.returnRide) && (
               <div className="event-transport-strip">
                 <span
                   className={`small event-transport-text ${
@@ -937,10 +945,10 @@ export default function Events() {
                   <span>{transportSummary}</span>
                 </span>
                 <div className="btn-row event-transport-links">
-                  <Button variant="secondary" size="sm" to={`/rides/${ridePair.outbound.id}`}>
+                  {ridePair.outbound && <Button variant="secondary" size="sm" to={`/rides/${ridePair.outbound.id}`}>
                     {t('openRide')}
-                  </Button>
-                  {ridePair.returnRide && ridePair.returnRide.id !== ridePair.outbound.id && (
+                  </Button>}
+                  {ridePair.returnRide && ridePair.returnRide.id !== ridePair.outbound?.id && (
                     <Button variant="ghost" size="sm" to={`/rides/${ridePair.returnRide.id}`}>
                       {t('openReturnRide')}
                     </Button>
@@ -1247,6 +1255,7 @@ export default function Events() {
                             onClick={() =>
                               downloadIcs(
                                 {
+                                  uid: `event-${block.event!.id}`,
                                   title: block.event!.title,
                                   description: block.event!.description,
                                   location: block.event!.location,

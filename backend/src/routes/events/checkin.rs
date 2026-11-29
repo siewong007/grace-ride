@@ -131,7 +131,7 @@ pub(super) struct CheckinByCodeIn {
 }
 
 /// Shift a stored local time by whole hours (same shape as care.rs::shift).
-fn shift_hours(at: &str, hours: i64) -> String {
+pub(super) fn shift_hours(at: &str, hours: i64) -> String {
     parse_dt(at)
         .map(|d| {
             (d + chrono::Duration::hours(hours))

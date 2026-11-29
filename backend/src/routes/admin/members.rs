@@ -118,6 +118,7 @@ pub(super) async fn list_users(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<Vec<i64>>,
     );
     let to_staff_json = |(
         id,
@@ -133,11 +134,12 @@ pub(super) async fn list_users(
         color,
         icon,
         family_name,
+        group_ids,
     ): StaffRow| {
         json!({"id": id, "name": name, "email": email, "phone": phone, "roles": parse_roles(&roles), "status": status,
                "created_at": created, "passkeys": pk, "groups": groups.unwrap_or_default(),
                "photo_file_id": photo, "avatar_color": color, "avatar_icon": icon,
-               "family_name": family_name})
+               "family_name": family_name, "group_ids": group_ids.unwrap_or_default()})
     };
     let staff_paged_prefix = "WITH paged AS (
         SELECT sub.id, sub.name, sub.email, sub.phone, sub.roles, sub.status, sub.created_at,
@@ -152,6 +154,7 @@ pub(super) async fn list_users(
             (SELECT string_agg(g.name, '、') FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = p.id),
             p.photo_file_id, p.avatar_color, p.avatar_icon,
             (SELECT f.name FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = p.id)
+            ,(SELECT array_agg(gm.group_id ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id = p.id)
         FROM paged p
         ORDER BY p._ord";
     let picker_select = "SELECT u.id, u.name FROM users u";

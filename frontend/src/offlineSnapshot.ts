@@ -174,7 +174,7 @@ export function saveTodayRidesSnapshot(userId: number, rides: Ride[]): void {
   }
   // If a ride in today's batch transitioned to terminal status, drop it from the cache.
   for (const r of rides) {
-    if (!ACTIVE_STATUSES.has(r.status)) {
+    if (!ACTIVE_STATUSES.has(r.status) || r.pickup_at?.slice(0, 10) !== today) {
       byId.delete(r.id);
     }
   }

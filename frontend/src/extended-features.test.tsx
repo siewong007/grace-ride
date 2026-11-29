@@ -437,7 +437,7 @@ describe('Security & flow audit regressions', () => {
   it('ignores unsafe notification links and navigates to safe internal paths', async () => {
     mocks.post.mockReset().mockResolvedValue({ ok: true });
     mocks.reload.mockReset();
-    mocks.useApiData.set('/notifications', {
+    mocks.useApiData.set('/notifications?limit=30', {
       items: [
         {
           id: 1,

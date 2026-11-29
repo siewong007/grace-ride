@@ -444,6 +444,10 @@ pub fn router(state: AppState) -> Router {
         .route("/stream", get(stream::handler))
         .route("/health", get(health))
         .fallback(api_not_found)
+        .layer(from_fn_with_state(
+            state.clone(),
+            notifications::resolve::entity_read_guard,
+        ))
         .layer(from_fn_with_state(state.clone(), security::session_guard));
     let mut app = Router::new()
         .nest("/api", api)

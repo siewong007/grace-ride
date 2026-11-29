@@ -327,7 +327,7 @@ describe('Notifications filters, actions and subscribe_failed', () => {
   it('requests filtered endpoints when toggling Unread and category chips, and triggers toggleRead / delete', async () => {
     renderNotifications();
 
-    expect(useApiPaths[0]).toBe('/notifications');
+    expect(useApiPaths[0]).toBe('/notifications?limit=30');
     fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
     expect(useApiPaths).toContain('/notifications?limit=30&unread_only=true');
 

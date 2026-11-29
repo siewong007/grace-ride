@@ -16,11 +16,15 @@ const STORAGE_KEY = 'graceride_walkthrough';
 interface WalkthroughState {
   guide: GuideDetailData;
   stepIndex: number;
+  preview?: boolean;
+  returnTo?: string;
 }
+
+interface StartOptions { preview?: boolean; returnTo?: string }
 
 interface GuideRunnerContextType {
   active: WalkthroughState | null;
-  startWalkthrough: (guide: GuideDetailData, startAtStep?: number) => void;
+  startWalkthrough: (guide: GuideDetailData, startAtStep?: number, options?: StartOptions) => void;
   stopWalkthrough: () => void;
   nextStep: () => void;
   prevStep: () => void;
@@ -239,9 +243,9 @@ export function GuideRunnerProvider({ children }: { children: ReactNode }) {
   );
 
   const startWalkthrough = useCallback(
-    (guide: GuideDetailData, startAtStep = 0) => {
+    (guide: GuideDetailData, startAtStep = 0, options?: StartOptions) => {
       const safeIdx = Math.max(0, Math.min(startAtStep, guide.steps.length - 1));
-      setActive({ guide, stepIndex: safeIdx });
+      setActive({ guide, stepIndex: safeIdx, ...options });
       setMinimised(false);
 
       // If the starting step has a page and we're not on it, go there.
@@ -251,21 +255,26 @@ export function GuideRunnerProvider({ children }: { children: ReactNode }) {
   );
 
   const stopWalkthrough = useCallback(() => {
+    if (active?.preview && active.returnTo) nav(active.returnTo);
     setActive(null);
-  }, []);
+  }, [active, nav]);
 
   const nextStep = useCallback(() => {
     if (!active) return;
     const { guide, stepIndex } = active;
-    markDone(guide.slug, guide.steps, stepIndex);
+    if (!active.preview) markDone(guide.slug, guide.steps, stepIndex);
 
     if (stepIndex < guide.steps.length - 1) {
       const nextIdx = stepIndex + 1;
-      setActive({ guide, stepIndex: nextIdx });
+      setActive({ ...active, stepIndex: nextIdx });
       goTo(guide.steps[nextIdx]?.link, false);
     } else {
       // Completed all steps
       toast(t('walkthroughDone', 'Walkthrough complete!'));
+      if (active.preview && active.returnTo) {
+        stopWalkthrough();
+        return;
+      }
       stopWalkthrough();
       nav(`/help/guides/${guide.slug}`);
     }
@@ -274,7 +283,7 @@ export function GuideRunnerProvider({ children }: { children: ReactNode }) {
   const prevStep = useCallback(() => {
     if (!active || active.stepIndex <= 0) return;
     const prevIdx = active.stepIndex - 1;
-    setActive({ guide: active.guide, stepIndex: prevIdx });
+    setActive({ ...active, stepIndex: prevIdx });
     goTo(active.guide.steps[prevIdx]?.link, false);
   }, [active, goTo]);
 

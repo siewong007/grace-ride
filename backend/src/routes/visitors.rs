@@ -325,12 +325,12 @@ fn state_of(p: &Pass, mine: bool) -> &'static str {
 }
 
 async fn event_brief(st: &AppState, event: i64) -> AppResult<Value> {
-    let (title, starts_at, location): (String, String, String) =
-        sqlx::query_as("SELECT title, starts_at, location FROM events WHERE id=$1")
+    let (id, title, starts_at, location): (i64, String, String, String) =
+        sqlx::query_as("SELECT id, title, starts_at, location FROM events WHERE id=$1")
             .bind(event)
             .fetch_one(&st.db)
             .await?;
-    Ok(json!({"title": title, "starts_at": starts_at, "location": location}))
+    Ok(json!({"id": id, "title": title, "starts_at": starts_at, "location": location}))
 }
 
 async fn host_name(st: &AppState, host: i64) -> AppResult<String> {
@@ -720,6 +720,7 @@ async fn create_pass(
     .await;
     notify_area_drivers(
         &st,
+        ride_id,
         req.pickup_area_id,
         Some(host_group),
         u.id,

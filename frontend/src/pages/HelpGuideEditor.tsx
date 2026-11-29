@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowDown,
@@ -73,6 +73,28 @@ const emptyStep = (): GuideStep => ({
   image_file_id: null,
 });
 
+type EditorForm = {
+  slug: string;
+  title_en: string;
+  title_zh: string;
+  summary_en: string;
+  summary_zh: string;
+  published: boolean;
+  audience: 'member' | 'staff';
+  steps: GuideStep[];
+  sort_order: number;
+};
+
+interface EditorDraft {
+  f: EditorForm;
+  formLang: 'en' | 'zh';
+  previewLang: 'en' | 'zh';
+  autoSlug: boolean;
+  isDuplicated: boolean;
+  isDirty: boolean;
+  customLinks: number[];
+}
+
 function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -86,6 +108,7 @@ export default function HelpGuideEditor() {
   const { t: tc } = useTranslation();
   const { t: tl } = useTranslation('layout');
   const { slug } = useParams();
+  const location = useLocation();
   const nav = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
@@ -93,14 +116,31 @@ export default function HelpGuideEditor() {
   const { busy, error, run } = useAction();
 
   const isNew = !slug;
+  const draftKey = `graceride_help_editor_draft:${slug ?? 'new'}`;
+  const clearEditorDraft = useCallback(() => {
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {
+      // session storage is optional outside normal browser contexts
+    }
+  }, [draftKey]);
+  const [restoredDraft] = useState<EditorDraft | null>(() => {
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      return raw ? JSON.parse(raw) as EditorDraft : null;
+    } catch {
+      return null;
+    }
+  });
+  const draftRestored = useRef(Boolean(restoredDraft));
   const { data: initialGuide, loading } = useApi<GuideDetailData>(
     slug ? `/help/guides/${slug}` : null,
   );
 
-  const [formLang, setFormLang] = useState<'en' | 'zh'>('en');
-  const [previewLang, setPreviewLang] = useState<'en' | 'zh'>('en');
+  const [formLang, setFormLang] = useState<'en' | 'zh'>(restoredDraft?.formLang ?? 'en');
+  const [previewLang, setPreviewLang] = useState<'en' | 'zh'>(restoredDraft?.previewLang ?? 'en');
 
-  const [f, setF] = useState({
+  const [f, setF] = useState<EditorForm>(restoredDraft?.f ?? {
     slug: '',
     title_en: '',
     title_zh: '',
@@ -112,12 +152,12 @@ export default function HelpGuideEditor() {
     sort_order: 0,
   });
 
-  const [autoSlug, setAutoSlug] = useState(isNew);
-  const [isDuplicated, setIsDuplicated] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
+  const [autoSlug, setAutoSlug] = useState(restoredDraft?.autoSlug ?? isNew);
+  const [isDuplicated, setIsDuplicated] = useState(restoredDraft?.isDuplicated ?? false);
+  const [isDirty, setIsDirty] = useState(restoredDraft?.isDirty ?? false);
   const [checklistOpen, setChecklistOpen] = useState(false);
   // Steps whose link is being typed by hand ("Custom path…" chosen in the picker).
-  const [customLinks, setCustomLinks] = useState<Set<number>>(new Set());
+  const [customLinks, setCustomLinks] = useState<Set<number>>(new Set(restoredDraft?.customLinks ?? []));
   const setCustom = (idx: number, on: boolean) =>
     setCustomLinks((prev) => {
       const next = new Set(prev);
@@ -129,6 +169,11 @@ export default function HelpGuideEditor() {
   // Populate from fetched guide
   useEffect(() => {
     if (initialGuide) {
+      if (draftRestored.current) {
+        draftRestored.current = false;
+        clearEditorDraft();
+        return;
+      }
       setIsDuplicated(false);
       setF({
         slug: initialGuide.slug,
@@ -145,7 +190,11 @@ export default function HelpGuideEditor() {
       });
       setAutoSlug(false);
     }
-  }, [initialGuide]);
+  }, [clearEditorDraft, initialGuide, draftKey]);
+
+  useEffect(() => {
+    if (restoredDraft) clearEditorDraft();
+  }, [clearEditorDraft, restoredDraft]);
 
   // Unsaved changes warning
   useEffect(() => {
@@ -251,6 +300,7 @@ export default function HelpGuideEditor() {
       }
       setIsDuplicated(false);
       setIsDirty(false);
+      clearEditorDraft();
       toast(t('guideSaved'));
       nav(`/help/guides/${payload.slug}`);
     });
@@ -298,6 +348,21 @@ export default function HelpGuideEditor() {
   };
 
   const testWalkthrough = () => {
+    const draft: EditorDraft = {
+      f,
+      formLang,
+      previewLang,
+      autoSlug,
+      isDuplicated,
+      isDirty,
+      customLinks: [...customLinks],
+    };
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    } catch {
+      toast(t('guideDraftCouldNotBeSavedForPreview', 'Could not preserve this draft for the preview.'), 'error');
+      return;
+    }
     startWalkthrough({
       id: initialGuide && !isDuplicated ? initialGuide.id : 0,
       slug: f.slug,
@@ -308,7 +373,7 @@ export default function HelpGuideEditor() {
       published: f.published,
       audience: f.audience,
       steps: f.steps,
-    });
+    }, 0, { preview: true, returnTo: `${location.pathname}${location.search}` });
   };
 
   const handleSubmit = (e: FormEvent) => {

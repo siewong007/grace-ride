@@ -13,8 +13,8 @@ use crate::error::{bad, conflict, forbidden, AppResult};
 use crate::perms::{Act, Page};
 use crate::state::AppState;
 use crate::util::{
-    audit, norm_dt, notify, notify_many, now, pickup_window_bounds, require, split_cursor,
-    system_message, ErrorKey,
+    audit, norm_dt, notify, now, pickup_window_bounds, require, split_cursor, system_message,
+    ErrorKey,
 };
 
 use super::driver::driver_load;
@@ -362,6 +362,7 @@ pub(super) async fn create_ride(
     };
     notify_area_drivers(
         &st,
+        id,
         req.pickup_area_id,
         as_group,
         u.id,
@@ -372,7 +373,17 @@ pub(super) async fn create_ride(
     .await?;
     if let (Some(rid), Some(ref rat)) = (return_ride_id, ret_at) {
         audit(&st.db, Some(u.id), "ride.create", "ride", Some(rid), rat).await;
-        notify_area_drivers(&st, ret_area_id, as_group, u.id, rat, &rider_label, seats).await?;
+        notify_area_drivers(
+            &st,
+            rid,
+            ret_area_id,
+            as_group,
+            u.id,
+            rat,
+            &rider_label,
+            seats,
+        )
+        .await?;
     }
     Ok(Json(json!({ "id": id, "return_ride_id": return_ride_id })))
 }
@@ -381,6 +392,7 @@ pub(super) async fn create_ride(
 /// to a group, only drivers in that group or a group above it are told.
 pub(crate) async fn notify_area_drivers(
     st: &AppState,
+    ride_id: i64,
     area: i64,
     match_group: Option<i64>,
     passenger: i64,
@@ -388,11 +400,22 @@ pub(crate) async fn notify_area_drivers(
     rider_label: &str,
     seats: i64,
 ) -> AppResult<()> {
-    notify_area_drivers_pool(&st.db, area, match_group, passenger, at, rider_label, seats).await
+    notify_area_drivers_pool(
+        &st.db,
+        ride_id,
+        area,
+        match_group,
+        passenger,
+        at,
+        rider_label,
+        seats,
+    )
+    .await
 }
 
 pub(crate) async fn notify_area_drivers_pool(
     db: &PgPool,
+    ride_id: i64,
     area: i64,
     match_group: Option<i64>,
     passenger: i64,
@@ -420,12 +443,19 @@ pub(crate) async fn notify_area_drivers_pool(
     let seat_word = if seats == 1 { "seat" } else { "seats" };
     let when_en = format!("{ts_fmt} · {rider_label} · {seats} {seat_word}");
     let driver_ids: Vec<i64> = drivers.into_iter().map(|(d,)| d).collect();
-    notify_many(
+    // Tie the broadcast to the ride so it clears for every driver once someone claims it.
+    let mut meta = crate::notifications::infer_meta("/drive", "New ride request");
+    meta.entity_type = "ride";
+    meta.entity_id = Some(ride_id);
+    meta.event_type = crate::notifications::resolve::QUEUE_EVENT.to_string();
+    meta.tag = format!("ride-{ride_id}");
+    crate::notifications::notify_many_with(
         db,
         &driver_ids,
         ("新的接送报名", "New ride request"),
         (&when_zh, &when_en),
         "/drive",
+        meta,
     )
     .await;
     Ok(())

@@ -17,6 +17,7 @@ import { useTurnstile } from '../turnstile';
 import { fmtAgo, fmtDateTime, parseLocal, useFormatT } from '../format';
 
 interface EventBrief {
+  id: number;
   title: string;
   starts_at: string;
   location: string;
@@ -133,6 +134,7 @@ export default function Visit() {
             onClick={() =>
               downloadIcs(
                 {
+                  uid: `event-${p.event.id}`,
                   title: p.event.title,
                   description: `${t('openTitle', { host: p.host })}\n${typeof window !== 'undefined' ? window.location.href : ''}`,
                   location: p.event.location,

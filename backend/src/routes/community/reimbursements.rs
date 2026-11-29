@@ -39,6 +39,7 @@ struct ReimbRow {
     payee_phone: String,
     status: String,
     review_note: String,
+    reviewer_id: Option<i64>,
     reviewer: Option<String>,
     payee_verified: i64,
     paid_ref: String,
@@ -50,14 +51,15 @@ struct ReimbRow {
     special_reason: String,
     requested_by: Option<i64>,
     requester_name: Option<String>,
+    batch_id: Option<i64>,
 }
 
 const REIMB_SELECT: &str = "SELECT r.id, r.user_id, u.name AS user_name, r.ride_id, rd.pickup_at AS ride_at, r.kind,
     CASE WHEN pa.id IS NOT NULL THEN pa.name || ' ↔ ' || COALESCE(ea.name, '?') END AS ride_route,
     COALESCE(r.event_id, rd.event_id) AS event_id, ev.title AS event_title, ev.starts_at AS event_starts_at,
     r.amount_cents, r.description,
-    r.receipt_file_id, r.payee_name, r.payee_phone, r.status, r.review_note, rv.name AS reviewer, r.payee_verified, r.paid_ref, r.paid_at, r.created_at, r.updated_at,
-    r.plan_visitor_id, pv.name AS visitor_name, r.special_reason, r.requested_by, rq.name AS requester_name
+    r.receipt_file_id, r.payee_name, r.payee_phone, r.status, r.review_note, r.reviewed_by AS reviewer_id, rv.name AS reviewer, r.payee_verified, r.paid_ref, r.paid_at, r.created_at, r.updated_at,
+    r.plan_visitor_id, pv.name AS visitor_name, r.special_reason, r.requested_by, rq.name AS requester_name, r.batch_id
     FROM reimbursements r
     JOIN users u ON u.id=r.user_id
     LEFT JOIN rides rd ON rd.id=r.ride_id
@@ -78,7 +80,7 @@ fn reimb_json(r: &ReimbRow, u: &CurrentUser) -> Value {
         // Payee details only to the claimant and finance.
         "payee_name": if own || finance { Some(r.payee_name.clone()) } else { None },
         "payee_phone": if own || finance { Some(r.payee_phone.clone()) } else { None },
-        "status": r.status, "review_note": r.review_note, "reviewer": r.reviewer, "payee_verified": r.payee_verified == 1,
+        "status": r.status, "review_note": r.review_note, "reviewer": r.reviewer, "reviewer_id": r.reviewer_id, "payee_verified": r.payee_verified == 1,
         "paid_ref": if own || finance { Some(r.paid_ref.clone()) } else { None }, "paid_at": r.paid_at, "created_at": r.created_at, "updated_at": r.updated_at,
         // A traffic lead's special reimbursement for a visitor: who, why and who asked.
         "visitor": r.plan_visitor_id.map(|id| json!({"id": id, "name": r.visitor_name})),
@@ -87,6 +89,7 @@ fn reimb_json(r: &ReimbRow, u: &CurrentUser) -> Value {
         "high_amount": r.kind == "visitor_special"
             && r.amount_cents > crate::routes::plan_visitors::SPECIAL_HIGH_CENTS,
         "requested_by": r.requested_by.map(|id| json!({"id": id, "name": r.requester_name})),
+        "batch_id": r.batch_id,
     })
 }
 
@@ -99,6 +102,7 @@ pub(super) struct ReimbQuery {
     dir: Option<String>,
     page: Option<i64>,
     limit: Option<i64>,
+    eligible_only: Option<bool>,
 }
 
 const REIMB_SORTS: &[(&str, &str)] = &[
@@ -171,7 +175,13 @@ pub(super) async fn list_reimbursements(
 
     match scope_kind {
         ReimbScope::Review => {}
-        ReimbScope::Payout => conds.push("r.status IN ('approved','paid')".to_string()),
+        ReimbScope::Payout => conds.push(if q.eligible_only == Some(true) {
+            let idx = params.len() + 1;
+            params.push(BindVal::I64(u.id));
+            format!("r.status = 'approved' AND r.batch_id IS NULL AND r.user_id <> ${idx} AND r.requested_by IS DISTINCT FROM ${idx} AND r.reviewed_by IS DISTINCT FROM ${idx}")
+        } else {
+            "r.status IN ('approved','paid')".to_string()
+        }),
         ReimbScope::Mine => {
             params.push(BindVal::I64(u.id));
             conds.push(format!("r.user_id = ${}", params.len()));

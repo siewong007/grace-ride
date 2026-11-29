@@ -10,6 +10,7 @@ const STATIC_ASSETS = [
   '/apple-touch-icon.png?v=2',
   '/badge-monochrome.png',
 ];
+const BUILD_ASSETS = [];
 const MAX_RUNTIME_ASSETS = 200;
 const NOTIFICATION_ICON = '/icon-192.png?v=2';
 const NOTIFICATION_BADGE = '/badge-monochrome.png';
@@ -36,7 +37,7 @@ function isUnhashedStaticPath(pathname) {
 function trimRuntimeCache(cache) {
   if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
   const pinned = new Set(
-    STATIC_ASSETS.map((p) => new URL(p, self.location.origin).href),
+    [...STATIC_ASSETS, ...BUILD_ASSETS].map((p) => new URL(p, self.location.origin).href),
   );
   cache.keys().then((requests) => {
     const runtime = requests.filter((req) => !pinned.has(req.url));
@@ -62,7 +63,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then((cache) => cache.addAll([...STATIC_ASSETS, ...BUILD_ASSETS]))
       // First install takes over at once; an update waits until the user taps
       // "Update now" (SKIP_WAITING below) so the page never changes under them.
       .then(() => (self.registration.active ? undefined : self.skipWaiting())),

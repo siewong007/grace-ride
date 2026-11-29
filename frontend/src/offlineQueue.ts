@@ -71,7 +71,7 @@ function emitQueueChange(): void {
   }
 }
 
-function writeAll(items: OfflineAction[]): void {
+function writeAll(items: OfflineAction[]): boolean {
   try {
     if (items.length === 0) {
       localStorage.removeItem(QUEUE_KEY);
@@ -79,8 +79,9 @@ function writeAll(items: OfflineAction[]): void {
       localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
     }
     emitQueueChange();
+    return true;
   } catch {
-    // storage unavailable
+    return false;
   }
 }
 
@@ -95,7 +96,7 @@ export function getQueuedActionsForRide(userId: number, rideId: number): Offline
 
 export function enqueueOfflineAction(
   item: Omit<OfflineAction, 'id' | 'createdAt'>,
-): OfflineAction {
+): OfflineAction | null {
   const created: OfflineAction = {
     ...item,
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -110,8 +111,7 @@ export function enqueueOfflineAction(
       ),
   );
   next.push(created);
-  writeAll(next);
-  return created;
+  return writeAll(next) ? created : null;
 }
 
 export function clearOfflineQueue(): void {
@@ -140,13 +140,13 @@ export async function postOrQueue(opts: {
   label: string;
 }): Promise<{ queued: boolean }> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    enqueueOfflineAction({
+    if (!enqueueOfflineAction({
       userId: opts.userId,
       rideId: opts.rideId,
       path: opts.path,
       body: opts.body,
       label: opts.label,
-    });
+    })) throw new Error('Offline action could not be saved on this device.');
     return { queued: true };
   }
   try {
@@ -158,13 +158,13 @@ export async function postOrQueue(opts: {
     return { queued: false };
   } catch (err) {
     if (isOfflineNetworkError(err)) {
-      enqueueOfflineAction({
+      if (!enqueueOfflineAction({
         userId: opts.userId,
         rideId: opts.rideId,
         path: opts.path,
         body: opts.body,
         label: opts.label,
-      });
+      })) throw new Error('Offline action could not be saved on this device.', { cause: err });
       return { queued: true };
     }
     throw err;

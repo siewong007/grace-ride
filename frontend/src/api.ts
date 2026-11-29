@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import i18n from './i18n';
 import { clearClientSessionStorage } from './offlineSnapshot';
 export { clearClientSessionStorage };
@@ -291,9 +292,18 @@ if (typeof window !== 'undefined') {
 /** Fetch JSON for a path; re-fetch on `reload()` and optionally poll every `pollMs`.
  *  Responses for requests superseded by a newer path or reload are always ignored,
  *  so a slow reply for a previous path can never replace the current path's data. */
-export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: string[]) {
+export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: string[]): {
+  data: T | null;
+  error: string | null;
+  errorStatus?: number | null;
+  loading: boolean;
+  refreshing: boolean;
+  reload: () => Promise<void>;
+  setData: Dispatch<SetStateAction<T | null>>;
+} {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
   const [refreshing, setRefreshing] = useState(false);
   const pathRef = useRef(path);
@@ -328,12 +338,16 @@ export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: st
       if (isCurrent()) {
         setData(d);
         setError(null);
+        setErrorStatus(null);
       }
     } catch (e) {
       if ((e as Error)?.name === 'AbortError' || controller.signal.aborted) {
         return;
       }
-      if (isCurrent()) setError((e as Error).message);
+      if (isCurrent()) {
+        setError((e as Error).message);
+        setErrorStatus(e instanceof ApiError ? e.status : null);
+      }
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -410,5 +424,5 @@ export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: st
     };
   }, [path, pollMs, reload]);
 
-  return { data, error, loading, refreshing, reload, setData };
+  return { data, error, errorStatus, loading, refreshing, reload, setData };
 }

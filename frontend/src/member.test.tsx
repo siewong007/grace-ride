@@ -206,7 +206,7 @@ const mockApiMap: Record<string, unknown> = {
   '/events/10': mockEvent,
   '/events/10/signups': mockSignups,
   '/events/11': {
-    ...mockEvent, id: 11, my_signup: null, can_manage: false,
+    ...mockEvent, id: 11, starts_at: '2099-11-20T19:30:00', signup_deadline: '2099-11-19T23:59:59', my_signup: null, can_manage: false,
     join_as: [{ id: 2, name: 'Youth' }, { id: 3, name: 'Sports' }],
   },
   '/events/11/signups': [],
@@ -230,7 +230,7 @@ const mockApiMap: Record<string, unknown> = {
   '/reimbursements/7': mockReimb,
   '/help': [{ id: 3, subject: 'Driver arrived early', user_name: 'Grace Member', status: 'in_progress', updated_at: '2026-11-12T14:16:00' }],
   '/help/3': mockTicket,
-  '/notifications': mockNotifs,
+  '/notifications?limit=30': mockNotifs,
   [`/reports/monthly?month=${localMonth}&range=monthly&type=all`]: mockReport,
 };
 

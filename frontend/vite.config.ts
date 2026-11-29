@@ -8,6 +8,7 @@ import type { Plugin } from 'vite';
 // and dist/sw.js stamps the same id into its shell CacheStorage key.
 const BUILD_ID = (process.env.GITHUB_SHA ?? '').slice(0, 12) || Date.now().toString(36);
 const SW_PLACEHOLDER = '__GR_SW_BUILD_ID__';
+const SW_ASSETS_PLACEHOLDER = 'const BUILD_ASSETS = [];';
 
 function versionManifest(): Plugin {
   return {
@@ -28,7 +29,17 @@ function versionManifest(): Plugin {
       if (!src.includes(SW_PLACEHOLDER)) {
         throw new Error(`Expected ${SW_PLACEHOLDER} placeholder in ${swPath}`);
       }
-      fs.writeFileSync(swPath, src.replaceAll(SW_PLACEHOLDER, BUILD_ID), 'utf-8');
+      const assets = fs.readdirSync(path.join(outDir, 'assets'))
+        .map((name) => `/assets/${name}`);
+      if (!src.includes(SW_ASSETS_PLACEHOLDER)) {
+        throw new Error(`Expected ${SW_ASSETS_PLACEHOLDER} in ${swPath}`);
+      }
+      fs.writeFileSync(
+        swPath,
+        src.replaceAll(SW_PLACEHOLDER, BUILD_ID)
+          .replace(SW_ASSETS_PLACEHOLDER, `const BUILD_ASSETS = ${JSON.stringify(assets)};`),
+        'utf-8',
+      );
     },
   };
 }

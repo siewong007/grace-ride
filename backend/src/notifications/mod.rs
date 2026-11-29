@@ -7,6 +7,7 @@
 
 mod meta;
 mod outbox;
+pub mod resolve;
 mod ssrf;
 
 use std::collections::{HashMap, HashSet};
@@ -252,7 +253,10 @@ pub async fn notify_perm_except(
         .map(|(id,)| id)
         .filter(|id| exclude_user_id != Some(*id))
         .collect();
-    let meta = infer_meta(link, title.1);
+    let mut meta = infer_meta(link, title.1);
+    if meta.event_type.is_empty() {
+        meta.event_type = resolve::QUEUE_EVENT.to_string();
+    }
     notify_many_with(db, &ids, title, body, link, meta).await;
 }
 

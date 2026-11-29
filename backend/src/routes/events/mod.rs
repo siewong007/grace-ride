@@ -234,7 +234,7 @@ fn event_json(e: &EventRow, u: &CurrentUser) -> Value {
 
 #[derive(Deserialize)]
 struct ListQuery {
-    scope: Option<String>, // upcoming | past | managing
+    scope: Option<String>, // upcoming | past | managing | checkin
     before: Option<String>,
     limit: Option<i64>,
     hide_drafts: Option<bool>,
@@ -305,12 +305,23 @@ async fn list_events(
             }
         }
         Some("registered") => format!("{EVENT_SELECT} WHERE {visibility} AND ms.status = 'going' AND e.status NOT IN ('cancelled','draft') AND ($3 != '' OR TRUE) ORDER BY e.starts_at DESC LIMIT 100"),
+        Some("checkin") => format!("{EVENT_SELECT} WHERE {visibility} AND e.status = 'published' AND e.attendance_enabled = 1 AND e.starts_at >= $3 AND e.starts_at <= $4 ORDER BY e.starts_at LIMIT 50"),
         _ => format!("{EVENT_SELECT} WHERE {visibility} AND e.starts_at >= $3 AND e.status = 'published' ORDER BY e.starts_at LIMIT 100"),
     };
     let cutoff = now_str;
     let rows = if q.scope.as_deref() == Some("managing") {
         sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(&*sql))
             .bind(u.id)
+            .fetch_all(&st.db)
+            .await?
+    } else if q.scope.as_deref() == Some("checkin") {
+        let since = checkin::shift_hours(&cutoff, -12);
+        let until = checkin::shift_hours(&cutoff, 2);
+        sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(&*sql))
+            .bind(u.id)
+            .bind(&u.group_scope)
+            .bind(&since)
+            .bind(&until)
             .fetch_all(&st.db)
             .await?
     } else {
@@ -372,7 +383,7 @@ async fn get_event(
         .collect::<Vec<_>>());
     let my_ride: Option<(i64, String)> = sqlx::query_as(
         // Their own ride, not one they booked for a visitor; prefer outbound when round-trip.
-        "SELECT id, status FROM rides WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=0 AND status NOT IN ('cancelled')
+        "SELECT id, status FROM rides WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=0 AND leg <> 'return' AND status NOT IN ('cancelled')
          ORDER BY CASE WHEN leg='outbound' THEN 0 ELSE 1 END, id DESC LIMIT 1",
     )
     .bind(id)

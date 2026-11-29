@@ -30,6 +30,7 @@ import { useExportAll } from '../../components/useExportAll';
 import { fmtDateTime, fmtDay, REIMB_STATUS, rm, todayStr, useFormatT } from '../../format';
 import type { Reimb } from '../Reimbursements';
 import { ADMIN_HOME, useStaffNav } from '../../staffNav';
+import { isPayoutEligible } from '../../payoutEligibility';
 
 interface PaginatedReimbursements {
   items: Reimb[];
@@ -146,11 +147,13 @@ function List({ scope }: { scope: 'review' | 'payout' }) {
   ];
 
   const exporter = useExportAll<Reimb>();
+  const payoutExportQuery = new URLSearchParams(apiQuery);
+  payoutExportQuery.set('eligible_only', 'true');
   const handleExport = () =>
     scope === 'payout'
       ? exporter.run({
           path: '/reimbursements',
-          query: apiQuery,
+          query: payoutExportQuery,
           filename: `grace-ride-duitnow-batch-${todayStr()}`,
           headers: ['Claim ID', 'Payee Name', 'DuitNow / Account', 'Amount (MYR)', 'Applicant', 'Description', 'Status'],
           row: (r) => [r.id, r.payee_name || r.user.name, r.payee_phone || '', (r.amount_cents / 100).toFixed(2), r.user.name, r.description, r.status],
@@ -171,13 +174,13 @@ function List({ scope }: { scope: 'review' | 'payout' }) {
     if (scope === 'review' && r.status === 'pending' && (isSelf || isOwnRequest)) {
       return <span className="muted tiny">{t('reimb.ownRequest')}</span>;
     }
-    if (scope === 'payout' && r.status === 'approved' && isSelf) {
+    if (scope === 'payout' && !isPayoutEligible(r, me?.id ?? -1) && (isSelf || isOwnRequest || r.reviewer_id === me?.id)) {
       return <span className="muted tiny">{t('reimb.ownRequest')}</span>;
     }
     if (
       canAct &&
       ((scope === 'review' && r.status === 'pending') ||
-        (scope === 'payout' && r.status === 'approved'))
+        (scope === 'payout' && isPayoutEligible(r, me?.id ?? -1)))
     ) {
       return (
         <Button variant="primary" size="sm" onClick={() => setOpen(r)}>
@@ -633,13 +636,14 @@ interface PayoutBatch {
   status: 'open' | 'paid';
   paid_ref: string;
   created_by: string;
+  created_by_id: number;
   paid_by: string | null;
   paid_at: string | null;
 }
 
 function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
   const { t } = useTranslation('admin');
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const canPay = can('admin_reimb_pay', 'update');
   const { data: raw, reload } = useApi<PayoutBatch[]>('/reimbursements/batches');
   const batches = Array.isArray(raw) ? raw : [];
@@ -768,7 +772,7 @@ function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
                       >
                         {t('reimb.batchCancel')}
                       </Button>
-                      <Button
+                      {b.created_by_id !== me?.id && <Button
                         variant="primary"
                         size="sm"
                         onClick={() => {
@@ -778,7 +782,7 @@ function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
                         }}
                       >
                         {t('reimb.batchPayBtn')}
-                      </Button>
+                      </Button>}
                     </>
                   )}
                 </div>

@@ -192,6 +192,40 @@ pub(super) async fn read_all(
     Ok(Json(json!({ "ok": true, "unread": unread })))
 }
 
+#[derive(Deserialize)]
+pub(super) struct ReadPathReq {
+    path: String,
+}
+
+/// Opening a ride, event, help ticket, reimbursement or settlement page marks the
+/// member's own notifications about it read (never anyone else's).
+pub(super) async fn read_path(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Json(req): Json<ReadPathReq>,
+) -> AppResult<Json<Value>> {
+    let path = req.path.split(['?', '#']).next().unwrap_or("");
+    if path.len() > 200 {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
+    let changed = match crate::notifications::resolve::entity_from_path(path) {
+        Some(ea) => !crate::notifications::resolve::mark_entity_read(
+            &st.db,
+            u.id,
+            ea.entity_type,
+            ea.entity_id,
+            false,
+        )
+        .await
+        .is_empty(),
+        None => false,
+    };
+    let unread = count_unread(&st.db, u.id).await?;
+    Ok(Json(
+        json!({ "ok": true, "changed": changed, "unread": unread }),
+    ))
+}
+
 pub(super) async fn read_one(
     State(st): State<AppState>,
     u: CurrentUser,

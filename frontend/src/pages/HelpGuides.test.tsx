@@ -6,6 +6,7 @@ import Help from './Help';
 import HelpDetail from './HelpDetail';
 import HelpGuideDetail from './HelpGuideDetail';
 import HelpGuideEditor from './HelpGuideEditor';
+import { GuideRunnerProvider } from '../components/GuideRunner';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -482,5 +483,54 @@ describe('HelpGuideEditor', () => {
         }),
       );
     });
+  });
+
+  it('restores a new guide draft after a multi-step test walkthrough and keeps preview progress private', async () => {
+    mocks.allowed.add('admin_help.view');
+    mocks.allowed.add('admin_help.update');
+    sessionStorage.clear();
+    localStorage.clear();
+
+    render(
+      <MemoryRouter initialEntries={['/help/guides/new']}>
+        <GuideRunnerProvider>
+          <Routes>
+            <Route path="/help/guides/new" element={<HelpGuideEditor />} />
+            <Route path="/events" element={<div>events page</div>} />
+          </Routes>
+        </GuideRunnerProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(await screen.findByPlaceholderText('e.g. Plan transport for an event'), {
+      target: { value: 'Unsaved test guide' },
+    });
+    fireEvent.change(screen.getAllByLabelText('Step title (English)')[0], { target: { value: 'First preview step' } });
+    const firstLink = screen.getAllByLabelText('Link (in-app path, e.g. /admin/rides)')
+      .find((element) => element.tagName === 'SELECT');
+    if (!firstLink) throw new Error('Step link selector not found');
+    fireEvent.change(firstLink, { target: { value: '/events' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    fireEvent.change(screen.getAllByLabelText('Step title (English)')[1], { target: { value: 'Second preview step' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test walkthrough' }));
+    expect(await screen.findByText('events page')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'First preview step' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('heading', { name: 'Second preview step' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit walkthrough' }));
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'New guide' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('e.g. Plan transport for an event')).toHaveValue('Unsaved test guide');
+    expect(screen.getAllByLabelText('Step title (English)')[0]).toHaveValue('First preview step');
+    expect(screen.getAllByLabelText('Step title (English)')[1]).toHaveValue('Second preview step');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test walkthrough' }));
+    expect(await screen.findByRole('heading', { name: 'First preview step' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'New guide' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('e.g. Plan transport for an event')).toHaveValue('Unsaved test guide');
+    expect(Object.keys(localStorage).some((key) => key.startsWith('graceride_guide_') && key.endsWith('_done'))).toBe(false);
   });
 });

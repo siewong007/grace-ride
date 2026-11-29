@@ -5,6 +5,7 @@
 import { parseLocal } from './format';
 
 export interface CalendarEvent {
+  uid: string;
   title: string;
   description?: string;
   location?: string;
@@ -86,7 +87,7 @@ export function generateIcs(event: CalendarEvent): string {
     ? dtStart
     : formatLocalIcsDate(new Date(startDate.getTime() + durationMs));
 
-  const uid = `gr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}@graceride.cmc`;
+  const uid = `${event.uid}@graceride.cmc`;
 
   const lines = [
     'BEGIN:VCALENDAR',

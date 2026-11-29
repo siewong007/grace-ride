@@ -121,9 +121,7 @@ function getNotifIcon(n: Notif) {
 }
 
 function buildNotifsPath(unreadOnly: boolean, category: string, before?: number | null): string {
-  if (!unreadOnly && !category && before == null) {
-    return '/notifications';
-  }
+  if (!unreadOnly && !category && before == null) return '/notifications?limit=30';
   const params = new URLSearchParams({ limit: '30' });
   if (before != null) params.set('before', String(before));
   if (unreadOnly) params.set('unread_only', 'true');

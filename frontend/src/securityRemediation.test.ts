@@ -244,6 +244,7 @@ describe('BugHunter security remediation (frontend)', () => {
 
   it('generateIcs strips C0 controls and normalizes bare CR to escaped newlines', () => {
     const ics = generateIcs({
+      uid: 'event-1',
       title: 'Worship\rRide\x00\x07',
       description: 'Gate 4\r\nNote\x1fLine\x7fEnd',
       location: 'Main\rHall\x0bWing',

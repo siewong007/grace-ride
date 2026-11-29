@@ -461,7 +461,14 @@ beforeEach(() => {
   savedPlacesData = [];
   proxyRidersData = [];
   pushConfigData = undefined;
-  notifPrefsData = null;
+  notifPrefsData = {
+    driver_remind_mins: 60,
+    muted_categories: [],
+    quiet_hours_start: '',
+    quiet_hours_end: '',
+    hide_lock_details: false,
+    telegram_blocked: false,
+  };
   pushSubsData = null;
   familyData = {
     family: null,

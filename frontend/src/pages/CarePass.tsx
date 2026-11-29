@@ -59,13 +59,13 @@ export default function CarePass() {
   const { token } = useParams();
   const { t } = useTranslation('visit');
   const ft = useFormatT();
-  const { data, error, loading, reload } = useApi<CareStatus>(token ? `/care/${token}` : null);
+  const { data, error, errorStatus, loading, reload } = useApi<CareStatus>(token ? `/care/${token}` : null);
   const { busy, error: actErr, run } = useAction();
 
   const terminal = Boolean(
     data && ['completed', 'cancelled', 'no_show', 'alt_transport'].includes(data.status),
   );
-  const stopped = Boolean(error) || terminal;
+  const stopped = terminal || (errorStatus != null && errorStatus >= 400 && errorStatus < 500 && ![408, 425, 429].includes(errorStatus));
   useEffect(() => {
     if (!token || stopped) return;
     const id = setInterval(() => {

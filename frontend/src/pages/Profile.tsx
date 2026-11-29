@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
@@ -121,6 +121,7 @@ export default function Profile() {
     phone: me?.phone ?? '',
     optOut: me?.badges_opt_out ?? false,
   });
+  const previousMe = useRef(me);
   const [readinessPrompt, setReadinessPrompt] = useState(me?.readiness_prompt_mins ?? 45);
   const [autoLockMins, setAutoLockMins] = useState(() => {
     if (me?.auto_lock_mins != null) return me.auto_lock_mins;
@@ -144,16 +145,19 @@ export default function Profile() {
 
   useEffect(() => {
     if (me) {
-      setF({
-        name: me.name,
-        phone: me.phone ?? '',
-        optOut: me.badges_opt_out ?? false,
-      });
-      setReadinessPrompt(me.readiness_prompt_mins ?? 45);
-      if (me.auto_lock_mins != null) setAutoLockMins(me.auto_lock_mins);
-      setTelegramChatId(me.telegram_chat_id ?? '');
-      setWhatsappOptIn(Boolean(me.whatsapp_opt_in));
-      setPushOptIn(me.push_opt_in ?? true);
+      const previous = previousMe.current;
+      const switched = !previous || previous.id !== me.id;
+      setF((current) => ({
+        name: switched || current.name === previous.name ? me.name : current.name,
+        phone: switched || current.phone === (previous.phone ?? '') ? me.phone ?? '' : current.phone,
+        optOut: switched || current.optOut === (previous.badges_opt_out ?? false) ? me.badges_opt_out ?? false : current.optOut,
+      }));
+      previousMe.current = me;
+      setReadinessPrompt((current) => switched || current === (previous.readiness_prompt_mins ?? 45) ? me.readiness_prompt_mins ?? 45 : current);
+      if (me.auto_lock_mins != null) setAutoLockMins((current) => switched || current === previous.auto_lock_mins ? me.auto_lock_mins! : current);
+      setTelegramChatId((current) => switched || current === (previous.telegram_chat_id ?? '') ? me.telegram_chat_id ?? '' : current);
+      setWhatsappOptIn((current) => switched || current === Boolean(previous.whatsapp_opt_in) ? Boolean(me.whatsapp_opt_in) : current);
+      setPushOptIn((current) => switched || current === (previous.push_opt_in ?? true) ? me.push_opt_in ?? true : current);
     }
   }, [me]);
 
@@ -285,6 +289,7 @@ export default function Profile() {
 
   const savePersonal = () => put('/me', { name: f.name, phone: f.phone }).then(refresh);
   const savePreferences = async () => {
+    if (!isPending && (notifPrefsApi.loading || notifPrefsApi.error || !notifPrefs)) return;
     const cleanedTg = telegramChatId.trim();
     const serverTg = (notifPrefs?.telegram_chat_id ?? me.telegram_chat_id ?? '').trim();
     const disconnectedTg = Boolean(serverTg && !cleanedTg);
@@ -1049,6 +1054,7 @@ export default function Profile() {
               <div className="btn-row">
                 <Button
                   variant="primary"
+                  disabled={!isPending && (notifPrefsApi.loading || Boolean(notifPrefsApi.error) || !notifPrefs)}
                   onClick={() => {
                     void run(savePreferences, t('saved'));
                   }}
@@ -1427,10 +1433,15 @@ function BackupCodesModal({
   const { t } = useTranslation('profile');
   const [copied, setCopied] = useState(false);
 
-  const copy = () => {
-    void navigator.clipboard?.writeText(codes.join('\n')).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copy = async () => {
+    try {
+      if (!navigator.clipboard) return;
+      await navigator.clipboard.writeText(codes.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
   };
 
   return (
@@ -1491,10 +1502,15 @@ function TotpModal({
   }, [url]);
 
   if (backupCodes) {
-    const copy = () => {
-      void navigator.clipboard?.writeText(backupCodes.join('\n')).catch(() => {});
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+    const copy = async () => {
+      try {
+        if (!navigator.clipboard) return;
+        await navigator.clipboard.writeText(backupCodes.join('\n'));
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      } catch {
+        setCopied(false);
+      }
     };
     return (
       <Modal title={t('backupCodesTitle')} onClose={onDone}>

@@ -36,7 +36,7 @@ import {
   useAction,
   useConfirm,
 } from '../components/ui';
-import { EVENT_KIND, fmtDateTime, fmtTime, RIDE_STATUS, RIDE_STATUS_PASSENGER, useFormatT } from '../format';
+import { EVENT_KIND, fmtDateTime, fmtTime, parseLocal, RIDE_STATUS, RIDE_STATUS_PASSENGER, useFormatT } from '../format';
 import { EventIcon } from '../eventIcon';
 import { useTranslation } from 'react-i18next';
 import VisitorInvites from '../components/VisitorInvites';
@@ -88,7 +88,7 @@ export default function EventDetail() {
     shouldLoadDriverDay ? `/driver/schedule?from=${eventDay}&to=${eventDay}` : null,
   );
   const shouldLoadRiderUpcoming = Boolean(
-    e && can('rides') && e.my_signup?.status === 'going' && e.my_ride,
+    e && can('rides') && e.my_signup?.status === 'going' && (e.my_ride || e.my_return_ride),
   );
   const myUpcomingRides = useApi<Ride[]>(shouldLoadRiderUpcoming ? '/rides?scope=upcoming' : null);
 
@@ -101,12 +101,13 @@ export default function EventDetail() {
   const isDraft = e.status === 'draft';
   const isFull = e.capacity > 0 && e.going >= e.capacity;
   const attendanceEnabled = e.attendance_enabled !== false;
+  const signupOpen = open && (!e.signup_deadline || parseLocal(e.signup_deadline).getTime() >= Date.now()) && parseLocal(e.starts_at).getTime() > Date.now();
   const myDrivingForEvent = (Array.isArray(myDrivingDay.data) ? myDrivingDay.data : []).filter((r) => r.event?.id === e.id);
   const upcomingRidesList = Array.isArray(myUpcomingRides.data) ? myUpcomingRides.data : [];
   const fullOutbound = e.my_ride ? upcomingRidesList.find((r) => r.id === e.my_ride!.id) : undefined;
   const fullReturn = e.my_return_ride ? upcomingRidesList.find((r) => r.id === e.my_return_ride!.id) : undefined;
 
-  const hasTransport = Boolean(e.my_ride || myDrivingForEvent.length > 0);
+  const hasTransport = Boolean(e.my_ride || e.my_return_ride || myDrivingForEvent.length > 0);
   const selfTransport = !hasTransport && Boolean(e.my_signup?.self_transport);
   const preDrives = myDrivingForEvent
     .filter((r) => r.leg !== 'return' && r.pickup_at <= e.starts_at)
@@ -418,7 +419,7 @@ export default function EventDetail() {
           <ScheduleTimeline compact items={eventTimelineNodes} />
         </div>
 
-        {open && !signed && (
+        {signupOpen && !signed && (
           <>
             {mustChoose && (
               <fieldset className="join-as stack-sm">
@@ -611,6 +612,7 @@ export default function EventDetail() {
             onClick={() =>
               downloadIcs(
                 {
+                  uid: `event-${e.id}`,
                   title: e.title,
                   description: e.description,
                   location: e.location,
@@ -735,14 +737,14 @@ export default function EventDetail() {
                       {s.status === 'waitlist' && <Pill tone="warning">{t('waitlist')}</Pill>}
                     </div>
                     <div className="muted tiny">
-                      {s.need_ride && (
+                      {(s.need_ride || s.ride_status) && (
                         s.ride_status
                           ? t('needsRideWithStatus', { status: ft(`format:rideStatus.${s.ride_status}`) })
                           : t('needsRide')
                       )}
-                      {s.need_ride && s.offer_drive ? ' ' : ''}
+                      {(s.need_ride || s.ride_status) && s.offer_drive ? ' ' : ''}
                       {s.offer_drive && t('offersSeats', { n: s.offer_seats })}
-                      {!s.need_ride && !s.offer_drive && s.self_transport && t('goingOwnWay')}
+                      {!s.need_ride && !s.ride_status && !s.offer_drive && s.self_transport && t('goingOwnWay')}
                       {s.as_group && (
                         <>
                           {(s.need_ride || s.offer_drive || s.self_transport) ? ' · ' : ''}
@@ -887,6 +889,24 @@ export default function EventDetail() {
           </div>
         ) : (
           mainContent
+        )}
+
+        {!e.can_manage && canSeeSignups && !isDraft && (
+          <Card className="stack">
+            <h3>{t('manageTitle')}</h3>
+            <p className="muted small">{t('attendance', { attended: signupsAttended, total: active.length })}</p>
+            {!active.length ? <EmptyState title={t('noSignups')} /> : (
+              <div className="list">
+                {active.map((s) => (
+                  <div key={s.id} className="item">
+                    <span className="bold">{s.name}</span>
+                    {s.status === 'waitlist' && <Pill tone="warning">{t('waitlist')}</Pill>}
+                    {s.ride_status && <span className="muted small">{t('needsRideWithStatus', { status: ft(`format:rideStatus.${s.ride_status}`) })}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
         )}
 
         {showQrModal && (

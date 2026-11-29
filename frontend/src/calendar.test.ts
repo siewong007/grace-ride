@@ -9,6 +9,7 @@ describe('Calendar (.ics) generation', () => {
 
   it('generates a valid VCALENDAR with escaped text and UTC DTSTAMP', () => {
     const ics = generateIcs({
+      uid: 'event-42',
       title: 'Sunday Worship, Fellowship; & Ride',
       description: 'Pick up at gate.\r\nBring Bible, notebook.',
       location: 'PJ State CMC, Petaling Jaya',
@@ -34,6 +35,7 @@ describe('Calendar (.ics) generation', () => {
     expect(formatIcsDate('2026-11-15 09:30')).toBe('20261115T093000');
 
     const ics = generateIcs({
+      uid: 'event-3',
       title: 'Evening Cell',
       startsAt: '2026-11-15 09:30',
       durationMinutes: 120,
@@ -42,9 +44,19 @@ describe('Calendar (.ics) generation', () => {
     expect(ics).toContain('DTEND:20261115T113000');
 
     const invalid = generateIcs({
+      uid: 'event-4',
       title: 'Fallback Event',
       startsAt: 'not-a-date',
     });
     expect(invalid).toContain('SUMMARY:Fallback Event');
+  });
+
+  it('keeps an event UID stable when its details change and distinguishes different records', () => {
+    const base = { uid: 'event-12', title: 'Retreat', startsAt: '2026-11-15T09:30:00' };
+    const first = generateIcs(base).match(/^UID:(.+)$/m)?.[1];
+    const renamed = generateIcs({ ...base, title: 'Updated Retreat', startsAt: '2026-11-16T10:00:00' }).match(/^UID:(.+)$/m)?.[1];
+    const distinct = generateIcs({ ...base, uid: 'event-13' }).match(/^UID:(.+)$/m)?.[1];
+    expect(renamed).toBe(first);
+    expect(distinct).not.toBe(first);
   });
 });

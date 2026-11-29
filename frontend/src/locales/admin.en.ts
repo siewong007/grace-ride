@@ -217,6 +217,7 @@ export default {
     batchAssignRole: 'Assign role',
     batchConfirm: 'Approve all selected ({count})',
     batchApproveSuccess: 'Successfully approved {count} members',
+    batchApprovePartial: 'Batch approval: {count} succeeded; these failed and remain pending: {names}',
     batchClear: 'Clear selection',
     filterPending: 'Only pending',
     approveMember: 'Approve',

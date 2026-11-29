@@ -50,7 +50,10 @@ pub(super) async fn list_payout_batches(
          FROM payout_batches b
          JOIN users c ON c.id = b.created_by
          LEFT JOIN users p ON p.id = b.paid_by
-         ORDER BY b.id DESC LIMIT 50",
+         WHERE b.status = 'open' OR b.id IN (
+             SELECT id FROM payout_batches WHERE status = 'paid' ORDER BY id DESC LIMIT 50
+         )
+         ORDER BY b.id DESC",
     )
     .fetch_all(&st.db)
     .await?;

@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, clearClientSessionStorage, isSessionLocked, isStreamConnected, post, subscribe } from './api';
 import { clearAutoLock } from './offlineSnapshot';
 import { resetPushState, syncAppBadge } from './pushNotifications';
@@ -60,6 +60,9 @@ const Ctx = createContext<AuthCtx>(null as unknown as AuthCtx);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retryInitialLookup, setRetryInitialLookup] = useState(false);
+  const meRef = useRef(me);
+  meRef.current = me;
 
   const clearLocalAuth = useCallback(() => {
     setMe(null);
@@ -81,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
       setMe(await api<Me>('/auth/me'));
+      setRetryInitialLookup(false);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         syncAppBadge(0);
@@ -88,6 +92,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearAutoLock();
         clearClientSessionStorage();
         setMe(null);
+        setRetryInitialLookup(false);
+      } else if (!meRef.current) {
+        setRetryInitialLookup(true);
       }
     } finally {
       setLoading(false);
@@ -116,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [me?.unread]);
 
   useEffect(() => {
-    if (meId == null) return;
+    if (meId == null && !retryInitialLookup) return;
     let skipped = 0;
     const t = setInterval(() => {
       if (document.visibilityState !== 'visible' || isSessionLocked()) return;
@@ -133,14 +140,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (kind === 'notify' || kind === 'resume' || kind === 'unlocked') {
-        void refresh();
+        if (meId != null || retryInitialLookup) void refresh();
       }
     });
     return () => {
       clearInterval(t);
       unsub();
     };
-  }, [meId, refresh]);
+  }, [meId, refresh, retryInitialLookup]);
 
   const granted = useMemo(() => new Set(me?.permissions ?? []), [me?.permissions]);
   const can = useCallback((page: PageKey, act: Act = 'view') => granted.has(`${page}.${act}`), [granted]);

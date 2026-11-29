@@ -37,6 +37,8 @@ export interface Reimb {
   payee_name: string | null;
   payee_phone: string | null;
   status: string;
+  batch_id?: number | null;
+  reviewer_id?: number | null;
   review_note: string;
   reviewer: string | null;
   payee_verified: boolean;

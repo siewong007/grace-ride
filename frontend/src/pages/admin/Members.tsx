@@ -42,6 +42,7 @@ interface User {
   created_at: string;
   passkeys: number;
   groups: string;
+  group_ids?: number[];
   photo_file_id?: number | null;
   avatar_color?: string | null;
   avatar_icon?: string | null;
@@ -198,10 +199,10 @@ function MemberList() {
   }, [page, pageSize, queryString]);
 
   const users = Array.isArray(data) ? data : data?.items ?? [];
-  const editableUsers = users.filter((u) => editable(u));
+  const editableUsers = users.filter((u) => editable(u) && u.status === 'pending');
   const total = Array.isArray(data) ? data.length : data?.total ?? 0;
   const totalPages = Array.isArray(data) ? 1 : data?.total_pages ?? 1;
-  const selectedUsers = users.filter((u) => editable(u) && selectedIds.includes(u.id));
+  const selectedUsers = users.filter((u) => editable(u) && u.status === 'pending' && selectedIds.includes(u.id));
 
   const filterDefs: TableFilter[] = [
     { type: 'text', key: 'q', label: t('members.search') },
@@ -263,7 +264,7 @@ function MemberList() {
       headerClassName: 'col-select',
       cellClassName: 'col-select',
       render: (u) =>
-        editable(u) ? (
+        editable(u) && u.status === 'pending' ? (
           <input
             type="checkbox"
             aria-label={`Select ${u.name}`}
@@ -394,7 +395,7 @@ function MemberList() {
             itemKey={(u) => u.id}
             compactRow={(u) => (
               <>
-                {canEdit && editable(u) && (
+                {canEdit && editable(u) && u.status === 'pending' && (
                   <input
                     type="checkbox"
                     aria-label={`Select ${u.name}`}
@@ -534,8 +535,9 @@ function BatchApproveModal({
   const { data: groups } = useApi<Group[]>('/groups');
   const [selectedGroups, setSelectedGroups] = useState<number[]>([]);
   const [groupsTouched, setGroupsTouched] = useState(false);
-  const [role, setRole] = useState<string>('member');
+  const [role, setRole] = useState<string | null>(null);
   const { busy, error, run } = useAction();
+  const toast = useToast();
 
   const toggleGroup = (id: number) => {
     setGroupsTouched(true);
@@ -560,21 +562,27 @@ function BatchApproveModal({
       if (!ok) return;
     }
     run(async () => {
-      const payloadRoles = role === 'member' ? [] : [role];
-      await Promise.all(
+      const results = await Promise.allSettled(
         selectedUsers.map((u) =>
           put(`/admin/users/${u.id}`, {
-            roles: canAssign ? payloadRoles : u.roles,
+            roles: canAssign && role !== null ? (role === 'member' ? [] : [role]) : u.roles,
             status: 'active',
-            ...(groups && (groupsTouched || u.status === 'pending') ? { group_ids: selectedGroups } : {}),
+            ...(groups && groupsTouched ? { group_ids: selectedGroups } : {}),
             ...(viceNeedsAck && promotingAdmin && !u.roles.includes('admin')
               ? { president_acknowledged: true }
               : {}),
           }),
         ),
       );
+      const failed = results.flatMap((result, i) => result.status === 'rejected' ? [selectedUsers[i].name] : []);
+      const succeeded = results.length - failed.length;
       onSuccess();
-    }, t('members.batchApproveSuccess', { count: selectedUsers.length }));
+      if (failed.length) {
+        toast.error(t('members.batchApprovePartial', { count: succeeded, names: failed.join(', ') }));
+      } else {
+        toast(t('members.batchApproveSuccess', { count: succeeded }), 'success');
+      }
+    });
   };
 
   return (
@@ -694,14 +702,9 @@ function MemberFormModal({
     !me.roles.includes('superadmin');
   const promotingToAdmin = !user.roles.includes('admin') && roles.includes('admin');
 
-  const initialGroups = user.groups ? user.groups.split('、') : [];
-  const [gids, setGids] = useState<number[] | null>(
-    mode === 'edit' ? null : [],
-  );
-
-  const selectedG =
-    gids ??
-    (groups?.filter((g) => initialGroups.includes(g.name)).map((g) => g.id) ?? []);
+  const [gids, setGids] = useState<number[]>(mode === 'edit' ? user.group_ids ?? [] : []);
+  const [groupsTouched, setGroupsTouched] = useState(false);
+  const selectedG = gids;
 
   const { busy, error, run } = useAction();
 
@@ -712,6 +715,7 @@ function MemberFormModal({
   };
 
   const toggleGroup = (id: number) => {
+    setGroupsTouched(true);
     const next = selectedG.includes(id)
       ? selectedG.filter((x) => x !== id)
       : [...selectedG, id];
@@ -734,7 +738,7 @@ function MemberFormModal({
         put(`/admin/users/${user.id}`, {
           roles,
           status,
-          ...(groups ? { group_ids: selectedG } : {}),
+          ...(groupsTouched ? { group_ids: selectedG } : {}),
           ...(needsAck ? { president_acknowledged: true } : {}),
         }).then(onSuccess),
       mode === 'approve'

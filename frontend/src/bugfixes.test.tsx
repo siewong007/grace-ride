@@ -194,7 +194,7 @@ describe('Application bug-fix regressions', () => {
 
   it('Notifications deduplicates paginated items across refreshes and marks all as read', async () => {
     const user = userEvent.setup();
-    apiDataMap['/notifications'] = {
+    apiDataMap['/notifications?limit=30'] = {
       items: [
         { id: 10, title: 'Newest alert', body: 'Body 10', link: '/rides/1', read: false, created_at: '2026-11-18T09:00:00' },
       ],

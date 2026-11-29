@@ -48,6 +48,7 @@ interface EventData {
   title: string;
   starts_at: string;
   location: string;
+  area?: { id: number } | null;
   my_signup?: { status: string } | null;
 }
 
@@ -152,6 +153,7 @@ function RideNewForm() {
   const [saveProxyRider, setSaveProxyRider] = useState(false);
 
   const [date, setDate] = useState('');
+  const [returnDate, setReturnDate] = useState('');
   const [time, setTime] = useState('');
   const [tripType, setTripType] = useState<'outbound' | 'round' | 'return'>('outbound');
   const [includeReturn, setIncludeReturn] = useState(false);
@@ -211,16 +213,21 @@ function RideNewForm() {
       const retMins = Math.min(23 * 60 + 59, h * 60 + m + 120);
       const retHhmm = `${String(Math.floor(retMins / 60)).padStart(2, '0')}:${String(retMins % 60).padStart(2, '0')}`;
       setTime(retHhmm);
+      setDate(event.starts_at.slice(0, 10));
       setAddress(event.location);
-      setDestination(preferredPlace?.address || lastOwnRide?.pickup_address || '');
-      if (!area && preferredPlace?.area_id) setArea(String(preferredPlace.area_id));
+      setDestination(isProxy && proxyAppliedRef.current.address ? proxyAppliedRef.current.address : preferredPlace?.address || lastOwnRide?.pickup_address || '');
+      setArea(event.area?.id ? String(event.area.id) : preferredPlace?.area_id ? String(preferredPlace.area_id) : '');
     } else {
       const def = defaultOutboundDateTime(event.starts_at);
       setDate(def.date);
+      setReturnDate(def.date);
       setTime(def.time);
       setDestination(event.location);
       if (address === event.location) {
-        setAddress(preferredPlace?.address || lastOwnRide?.pickup_address || '');
+        setAddress(isProxy && proxyAppliedRef.current.address ? proxyAppliedRef.current.address : preferredPlace?.address || lastOwnRide?.pickup_address || '');
+        if (isProxy && proxyAppliedRef.current.area) setArea(proxyAppliedRef.current.area);
+        else if (preferredPlace?.area_id) setArea(String(preferredPlace.area_id));
+        else if (lastOwnRide?.area?.id) setArea(String(lastOwnRide.area.id));
       }
       if (newType === 'round') {
         const retMins = Math.min(23 * 60 + 59, Math.max(def.mins + 30, h * 60 + m + 120));
@@ -236,6 +243,7 @@ function RideNewForm() {
     const [h = 9, m = 0] = t2.split(':').map(Number);
     const def = defaultOutboundDateTime(event.starts_at);
     setDate(def.date);
+    setReturnDate(def.date);
     setTime(def.time);
     if (def.mins >= 12 * 60) {
       const retMins = Math.min(23 * 60 + 59, Math.max(def.mins + 30, h * 60 + m + 120));
@@ -303,13 +311,19 @@ function RideNewForm() {
     setRiderRelationship(fr.relationship || 'parent');
 
     const nextArea = fr.area_id ? String(fr.area_id) : '';
-    if (fr.area_id || prev.area === area) {
+    if (tripType === 'return') {
+      setArea(event?.area?.id ? String(event.area.id) : '');
+    } else if (fr.area_id || prev.area === area) {
       setArea(nextArea);
       setErrors((cur) => ({ ...cur, area: '' }));
     }
 
     const nextAddr = fr.pickup_address || '';
-    if (fr.pickup_address || prev.address === address) {
+    if (tripType === 'return') {
+      setAddress(event?.location ?? '');
+      if (nextAddr) setDestination(nextAddr);
+      if (event?.area?.id) setArea(String(event.area.id));
+    } else if (fr.pickup_address || prev.address === address) {
       setAddress(nextAddr);
       setErrors((cur) => ({ ...cur, address: '' }));
     }
@@ -342,7 +356,7 @@ function RideNewForm() {
 
   const applySavedPlace = (sp: SavedPlace) => {
     const prevNotes = savedPlaceAppliedRef.current.notes ?? '';
-    if (sp.area_id) {
+    if (sp.area_id && tripType !== 'return') {
       setArea(String(sp.area_id));
       setErrors((cur) => ({ ...cur, area: '' }));
     }
@@ -402,7 +416,7 @@ function RideNewForm() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
 
-    const returnInvalid = includeReturn && (!returnTime.trim() || (Boolean(time) && returnTime <= time));
+    const returnInvalid = includeReturn && (!returnTime.trim() || !returnDate || (Boolean(date && time) && `${returnDate}T${returnTime}` <= `${date}T${time}`));
     const saveAddrLabelMissing = canOfferSaveAddress && saveAddress && !saveAddressLabel.trim();
     const newErrors: Record<string, string> = {
       date: validateField('date', date),
@@ -497,7 +511,7 @@ function RideNewForm() {
         rider_phone: isProxy ? riderPhone.trim() : undefined,
         rider_relationship: isProxy ? riderRelationship : undefined,
         save_proxy_rider: isProxy ? saveProxyRider : false,
-        return_pickup_at: includeReturn && date && returnTime ? `${date}T${returnTime}` : undefined,
+        return_pickup_at: includeReturn && returnDate && returnTime ? `${returnDate}T${returnTime}` : undefined,
         return_pickup_area_id: includeReturn ? Number(area) : undefined,
         return_pickup_address: includeReturn ? destination.trim() : undefined,
         return_destination: includeReturn ? address.trim() : undefined,
@@ -722,6 +736,7 @@ function RideNewForm() {
                     value={date}
                     onChange={(e) => {
                       setDate(e.target.value);
+                      if (!includeReturn || returnDate === date) setReturnDate(e.target.value);
                       if (touched.date) setErrors((c) => ({ ...c, date: validateField('date', e.target.value) }));
                     }}
                     onBlur={(e) => handleBlur('date', e.target.value)}
@@ -758,6 +773,11 @@ function RideNewForm() {
             {tripType === 'round' && (
               <div className="form-grid two">
                 <div>
+                  <Field label={t('date')}>
+                    <input id="field-returnDate" className="input" type="date" min={date || todayStr()} value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+                  </Field>
+                </div>
+                <div>
                   <Field label={t('returnTime')} hint={t('returnHint')}>
                     <input
                       id="field-returnTime"
@@ -767,7 +787,7 @@ function RideNewForm() {
                       onChange={(e) => {
                         setReturnTime(e.target.value);
                         if (touched.returnTime) {
-                          const bad = !e.target.value.trim() || (Boolean(time) && e.target.value <= time);
+                          const bad = !e.target.value.trim() || (Boolean(date && time && returnDate) && `${returnDate}T${e.target.value}` <= `${date}T${time}`);
                           setErrors((cur) => ({
                             ...cur,
                             returnTime: bad
