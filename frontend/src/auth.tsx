@@ -2,6 +2,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { api, ApiError, clearClientSessionStorage, isSessionLocked, isStreamConnected, post, subscribe } from './api';
 import { clearAutoLock } from './offlineSnapshot';
 import { resetPushState, syncAppBadge } from './pushNotifications';
+import { closeTrayNotifications, REFRESH_EVENT, UNREAD_EVENT } from './notificationSync';
 import type { Act, Can, PageKey } from './perms';
 
 export interface Me {
@@ -118,9 +119,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Keep the unread badge fresh. Re-subscribe only when the signed-in user changes.
   const meId = me?.id;
 
+  const unread = me?.unread;
+  const prevUnreadRef = useRef<number | undefined>(undefined);
   useEffect(() => {
-    syncAppBadge(me?.unread ?? 0);
-  }, [me?.unread]);
+    syncAppBadge(unread ?? 0);
+    // The last unread item was just read: clear the tray. Only on that drop, not on every
+    // launch with nothing unread, so pushes that have no inbox row (trip chat) survive.
+    const prev = prevUnreadRef.current;
+    prevUnreadRef.current = unread;
+    if (unread === 0 && typeof prev === 'number' && prev > 0) closeTrayNotifications({ all: true });
+  }, [unread]);
+
+  useEffect(() => {
+    const onUnread = (e: Event) => {
+      const n = (e as CustomEvent<number>).detail;
+      if (typeof n === 'number' && Number.isFinite(n) && n >= 0) {
+        setMe((prev) => (prev && prev.unread !== n ? { ...prev, unread: n } : prev));
+      }
+    };
+    const onRefresh = () => {
+      void refresh();
+    };
+    window.addEventListener(UNREAD_EVENT, onUnread);
+    window.addEventListener(REFRESH_EVENT, onRefresh);
+    return () => {
+      window.removeEventListener(UNREAD_EVENT, onUnread);
+      window.removeEventListener(REFRESH_EVENT, onRefresh);
+    };
+  }, [refresh]);
 
   useEffect(() => {
     if (meId == null && !retryInitialLookup) return;

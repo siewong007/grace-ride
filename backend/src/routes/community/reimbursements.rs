@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::auth::CurrentUser;
 use crate::error::{bad, conflict, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
-use crate::notifications::notify_perm_except;
+use crate::notifications::notify_perm_except_for;
 use crate::perms::{Act, Page};
 use crate::state::AppState;
 use crate::util::{audit, fmt_rm, notify, now, require, require_one, Lang};
@@ -557,7 +557,7 @@ pub(super) async fn create_reimbursement(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    notify_perm_except(
+    notify_perm_except_for(
         &st.db,
         Page::AdminReimbReview,
         Act::Update,
@@ -572,6 +572,7 @@ pub(super) async fn create_reimbursement(
             &format!("{} · {}", u.name, fmt_rm(req.amount_cents)),
         ),
         "/admin/reimbursements",
+        ("reimbursement", id),
     )
     .await;
     audit(
@@ -641,7 +642,7 @@ pub(super) async fn resubmit_reimbursement(
         return Err(bad(u.lang, ErrorKey::OnlyReturnedReimbCanBeResubmitted));
     }
     tx.commit().await?;
-    notify_perm_except(
+    notify_perm_except_for(
         &st.db,
         Page::AdminReimbReview,
         Act::Update,
@@ -652,6 +653,7 @@ pub(super) async fn resubmit_reimbursement(
             &format!("{} · {}", u.name, fmt_rm(normalized.amount_cents)),
         ),
         "/admin/reimbursements",
+        ("reimbursement", id),
     )
     .await;
     audit(
@@ -845,7 +847,7 @@ pub(super) async fn review_reimbursement(
     )
     .await;
     if status == "approved" {
-        notify_perm_except(
+        notify_perm_except_for(
             &st.db,
             Page::AdminReimbPay,
             Act::Update,
@@ -856,6 +858,7 @@ pub(super) async fn review_reimbursement(
                 &format!("{} · {}", r_user_name, fmt_rm(r_amount_cents)),
             ),
             "/admin/reimbursements",
+            ("reimbursement", id),
         )
         .await;
     }

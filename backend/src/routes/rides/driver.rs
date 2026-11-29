@@ -273,7 +273,7 @@ pub(super) async fn driver_withdraw(
         r.pickup_at.replace('T', " "),
         reason
     );
-    crate::notifications::notify_traffic_for_event(
+    crate::notifications::notify_traffic_task_for_event(
         &st.db,
         r.event_created_by,
         None,

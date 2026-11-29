@@ -386,9 +386,15 @@ export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: st
       }
     };
     window.addEventListener('gr:session-unlocked', onUnlocked);
+    // Manual refresh (header button / pull-to-refresh in the installed app).
+    const onRefresh = () => {
+      void reload();
+    };
+    window.addEventListener('gr:refresh', onRefresh);
     if (!pollMs) {
       return () => {
         window.removeEventListener('gr:session-unlocked', onUnlocked);
+        window.removeEventListener('gr:refresh', onRefresh);
         abortRef.current?.abort();
         abortRef.current = null;
         requests.current++;
@@ -415,6 +421,7 @@ export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: st
     });
     return () => {
       window.removeEventListener('gr:session-unlocked', onUnlocked);
+      window.removeEventListener('gr:refresh', onRefresh);
       clearInterval(t);
       if (sseTimer !== null) clearTimeout(sseTimer);
       unsub();

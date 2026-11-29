@@ -122,7 +122,8 @@
 │   │   │   ├── mod.rs       # dispatch & formatting entry points
 │   │   │   ├── meta.rs      # categories, priorities, deep-link inference & unit tests
 │   │   │   ├── ssrf.rs      # DNS-pinned SSRF guards & HMAC-SHA256 webhook signing
-│   │   │   └── outbox.rs    # durable notification_deliveries outbox & channel workers
+│   │   │   ├── outbox.rs    # durable notification_deliveries outbox & channel workers
+│   │   │   └── resolve.rs   # auto-read on resolve: actor rule, staff_queue broadcasts, /notifications/read-path
 │   │   ├── perms.rs         # 73 permissions, 29 pages, 14 built-in roles, 5-tier role hierarchy
 │   │   ├── routing/         # OSRM geocoder / router integration directory module
 │   │   │   ├── mod.rs       # config, routing state, Haversine geometry
@@ -137,7 +138,7 @@
 │   │   ├── turnstile.rs     # opt-in Cloudflare Turnstile siteverify verifier & config
 │   │   ├── util.rs          # audit log, notify, require/require_one, fmt helpers, dyn_sql!
 │   │   └── web_push.rs      # VAPID web-push implementation
-│   ├── migrations/          # schema: frozen 0001_init.sql; next change is a new 0002_….sql
+│   ├── migrations/          # schema: frozen 0001_init.sql + 0002_notification_entity_unread.sql; next change is a new 0003_….sql
 │   ├── seed.sql             # unified SQL reference rows (settings, 13 areas, 4 groups, 32 guides); demo data is src/seed/
 │   ├── tests/               # 54 integration test files (uses TEST_DATABASE_URL; isolated schema per test)
 │   ├── .cargo/audit.toml    # suppressed cargo-audit advisories with justification
@@ -165,6 +166,7 @@
 │   │   ├── offlineSnapshot.ts / offlineQueue.ts # today's ride cache + offline trip status action queue
 │   │   ├── grokBotStudio.ts / fareSheet.ts / xlsxCodec.ts # avatar studio SVG/PNG helpers & fare XLSX/CSV codec
 │   │   ├── grokBotMotion.ts # Grok Bot motion engine: living idle, one-shot moves, shared rAF loop
+│   │   ├── notificationSync.ts # read-on-open, tray clearing (SW CLOSE_NOTIFICATIONS), gr:unread / gr:refresh events
 │   │   ├── appUpdate.ts     # SW registration + new-build detection (/version.json) for the update banner
 │   │   ├── webShare.ts      # native share sheet wrapper with WhatsApp/copy fallback
 │   │   ├── hooks/useWakeLock.ts # Screen Wake Lock during live trips and QR display/scan

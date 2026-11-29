@@ -2,7 +2,7 @@ import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Bell, Calendar, Car, CarFront, ChevronRight, ClipboardList, Clock, Fingerprint, HandCoins, Home,
-  LayoutGrid, LifeBuoy, MapPinned, PanelLeftClose, PanelLeftOpen, Route, Search, Receipt, ShieldAlert, User, Wallet, BarChart3, WifiOff,
+  LayoutGrid, LifeBuoy, MapPinned, PanelLeftClose, PanelLeftOpen, RefreshCw, Route, Search, Receipt, ShieldAlert, User, Wallet, BarChart3, WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { BackNavigationProvider, getDefaultBack, SwipeBackGesture, useOptionalBackNavigation, useSmartBack } from './BackNavigation';
@@ -18,6 +18,9 @@ import QuickJump, { useQuickJumpShortcut } from './QuickJump';
 import { useTranslation } from 'react-i18next';
 import { StaffNavContext, useStaffNav, waitingBadge } from '../staffNav';
 import { flushOfflineQueue, getOfflineQueue, useOfflineQueueTick } from '../offlineQueue';
+import { isStandalone } from '../pwaInstall';
+import { markEntityPageSeen } from '../notificationSync';
+import { PullToRefresh, useAppRefresh } from './PullToRefresh';
 
 interface NavItem {
   to: string;
@@ -166,6 +169,17 @@ function LayoutInner() {
     });
 
   const meId = me?.id;
+  // The installed app has no browser reload button or native pull-to-refresh.
+  const installed = useMemo(() => isStandalone(), []);
+  const appRefresh = useAppRefresh();
+  const hasUnread = (me?.unread ?? 0) > 0;
+  const hasUnreadRef = useRef(hasUnread);
+  hasUnreadRef.current = hasUnread;
+  useEffect(() => {
+    if (meId == null) return;
+    void markEntityPageSeen(loc.pathname, hasUnreadRef.current);
+  }, [loc.pathname, meId]);
+
   const runQueueSync = useCallback(async () => {
     if (!meId) return;
     setSyncingQueue(true);
@@ -475,6 +489,15 @@ function LayoutInner() {
                 />
               </>
             )}
+            {!pending && installed && (
+              <IconButton
+                icon={<RefreshCw size={20} className={appRefresh.refreshing ? 'spin' : undefined} />}
+                label={appRefresh.refreshing ? t('refreshing') : t('refresh')}
+                variant="ghost"
+                className="topbar-refresh"
+                onClick={appRefresh.refresh}
+              />
+            )}
             {!pending && (
               <IconButton
                 to="/notifications"
@@ -597,6 +620,7 @@ function LayoutInner() {
           onClose={() => setJumpOpen(false)}
         />
       )}
+      {installed && !pending && <PullToRefresh onRefresh={appRefresh.refresh} refreshing={appRefresh.refreshing} />}
       <SwipeBackGesture enabled={Boolean(effectiveBack)} onBack={smartBack.goBack} edgeOnly={mobileNav} />
       <SwipeTabsGesture
         enabled={mobileNav && bottomTabs.length > 1}

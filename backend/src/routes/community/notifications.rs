@@ -215,6 +215,8 @@ pub(super) async fn read_path(
             ea.entity_type,
             ea.entity_id,
             false,
+            // Everything that exists now has been seen on this page.
+            i64::MAX,
         )
         .await
         .is_empty(),

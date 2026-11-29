@@ -253,11 +253,54 @@ pub async fn notify_perm_except(
         .map(|(id,)| id)
         .filter(|id| exclude_user_id != Some(*id))
         .collect();
-    let mut meta = infer_meta(link, title.1);
+    let meta = queue_meta(link, title.1, None);
+    notify_many_with(db, &ids, title, body, link, meta).await;
+}
+
+/// Like [`notify_perm_except`], for a link that does not name the item (`/admin/reimbursements`):
+/// ties the broadcast to `entity` so it clears for every recipient once one of them handles it.
+#[allow(clippy::too_many_arguments)]
+pub async fn notify_perm_except_for(
+    db: &PgPool,
+    page: Page,
+    act: Act,
+    exclude_user_id: Option<i64>,
+    title: (&str, &str),
+    body: (&str, &str),
+    link: &str,
+    entity: (&'static str, i64),
+) {
+    let users: Vec<(i64,)> = sqlx::query_as(crate::dyn_sql!(
+        "SELECT u.id FROM users u WHERE u.status = 'active' AND ({})",
+        crate::perms::sql_holds("u", Perm(page, act))
+    ))
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let ids: Vec<i64> = users
+        .into_iter()
+        .map(|(id,)| id)
+        .filter(|id| exclude_user_id != Some(*id))
+        .collect();
+    let meta = queue_meta(link, title.1, Some(entity));
+    notify_many_with(db, &ids, title, body, link, meta).await;
+}
+
+/// Metadata for a role broadcast: marked as a shared queue item (see `resolve`), and tied to
+/// `entity` when the link alone does not identify it.
+fn queue_meta(link: &str, title_en: &str, entity: Option<(&'static str, i64)>) -> NotifMeta {
+    let mut meta = infer_meta(link, title_en);
     if meta.event_type.is_empty() {
         meta.event_type = resolve::QUEUE_EVENT.to_string();
     }
-    notify_many_with(db, &ids, title, body, link, meta).await;
+    if let Some((entity_type, entity_id)) = entity {
+        meta.entity_type = entity_type;
+        meta.entity_id = Some(entity_id);
+        if meta.tag.is_empty() {
+            meta.tag = format!("{}-{entity_id}", resolve::tag_prefix(entity_type));
+        }
+    }
+    meta
 }
 
 /// Notify only active traffic staff scoped to `event_created_by` (global transport leads via
@@ -269,6 +312,50 @@ pub async fn notify_traffic_for_event(
     title: (&str, &str),
     body: (&str, &str),
     link: &str,
+) {
+    traffic_broadcast(
+        db,
+        event_created_by,
+        exclude_user_id,
+        title,
+        body,
+        link,
+        false,
+    )
+    .await;
+}
+
+/// Like [`notify_traffic_for_event`], for a task one traffic staff member handles for everyone
+/// (approve a ride, find a new driver): marked as a shared queue item, so it clears for all
+/// once someone acts on the ride.
+pub async fn notify_traffic_task_for_event(
+    db: &PgPool,
+    event_created_by: Option<i64>,
+    exclude_user_id: Option<i64>,
+    title: (&str, &str),
+    body: (&str, &str),
+    link: &str,
+) {
+    traffic_broadcast(
+        db,
+        event_created_by,
+        exclude_user_id,
+        title,
+        body,
+        link,
+        true,
+    )
+    .await;
+}
+
+async fn traffic_broadcast(
+    db: &PgPool,
+    event_created_by: Option<i64>,
+    exclude_user_id: Option<i64>,
+    title: (&str, &str),
+    body: (&str, &str),
+    link: &str,
+    task: bool,
 ) {
     let users: Vec<(i64,)> = sqlx::query_as(crate::dyn_sql!(
         "SELECT u.id FROM users u
@@ -287,7 +374,11 @@ pub async fn notify_traffic_for_event(
         .map(|(id,)| id)
         .filter(|id| exclude_user_id != Some(*id))
         .collect();
-    let meta = infer_meta(link, title.1);
+    let meta = if task {
+        queue_meta(link, title.1, None)
+    } else {
+        infer_meta(link, title.1)
+    };
     notify_many_with(db, &ids, title, body, link, meta).await;
 }
 

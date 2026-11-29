@@ -242,6 +242,36 @@ self.addEventListener('message', (event) => {
   const msg = event.data;
   if (msg && msg.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  } else if (msg && msg.type === 'CLOSE_NOTIFICATIONS' && typeof self.registration.getNotifications === 'function') {
+    // Read in the app → drop the matching tray entries (all of them once nothing is unread).
+    const wantPath = typeof msg.path === 'string' ? msg.path : '';
+    const wantTag = typeof msg.tag === 'string' ? msg.tag : '';
+    event.waitUntil(
+      self.registration
+        .getNotifications()
+        .then((list) => {
+          for (const n of list) {
+            if (msg.all === true) {
+              // Trip-chat alerts have no inbox row, so "all read" says nothing about them.
+              if (!(typeof n.tag === 'string' && n.tag.startsWith('trip-chat-'))) n.close();
+              continue;
+            }
+            if (wantTag && n.tag === wantTag) {
+              n.close();
+              continue;
+            }
+            if (!wantPath) continue;
+            let path;
+            try {
+              path = new URL(safeTargetUrl(n.data && n.data.url)).pathname;
+            } catch {
+              continue;
+            }
+            if (path === wantPath || path.startsWith(wantPath + '/')) n.close();
+          }
+        })
+        .catch(() => {}),
+    );
   }
 });
 

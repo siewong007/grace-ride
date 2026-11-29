@@ -390,6 +390,7 @@ pub(super) async fn create_ride(
 
 /// Let drivers who serve the area know there's a new request. For an event ride matched
 /// to a group, only drivers in that group or a group above it are told.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn notify_area_drivers(
     st: &AppState,
     ride_id: i64,
@@ -413,6 +414,7 @@ pub(crate) async fn notify_area_drivers(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn notify_area_drivers_pool(
     db: &PgPool,
     ride_id: i64,
@@ -743,7 +745,7 @@ pub(super) async fn passenger_respond(
             r.d_name.clone().unwrap_or_default(),
             r.pickup_at.replace('T', " ")
         );
-        crate::notifications::notify_traffic_for_event(
+        crate::notifications::notify_traffic_task_for_event(
             &st.db,
             r.event_created_by,
             None,
