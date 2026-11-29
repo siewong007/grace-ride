@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { AlertCircle, Calendar, CarFront, Check, Eye, EyeOff, Plus, QrCode, Search } from 'lucide-react';
 import { api, post, useApi } from '../api';
 import { useAuth } from '../auth';
+import { canApprovePlan } from '../perms';
+import type { TrafficEventPlan } from './admin/TrafficHub';
 import { downloadIcs } from '../calendar';
 import type { Ride } from '../components/RideCard';
 import { EventManageCard } from '../components/event/EventManageCard';
@@ -209,21 +211,37 @@ export default function Events() {
   const [quickRsvp, setQuickRsvp] = useState<QuickRsvpState | null>(null);
 
   const upcomingRes = useApi<EventItem[]>('/events?scope=upcoming');
-  const checkinRes = useApi<EventItem[]>('/events?scope=checkin');
+  const checkinRes = useApi<EventItem[]>('/events?scope=checkin', 60000);
   const managingRes = useApi<EventItem[]>(canCreateEvent ? '/events?scope=managing' : null);
 
   const loadTransport = scope === 'upcoming' || scope === 'my';
+  // Registered events stay available after start, even if check-in is disabled.
+  const registeredRes = useApi<EventItem[]>(loadTransport ? '/events?scope=registered' : null, 60000);
+  const trafficPlans = useApi<TrafficEventPlan[]>(loadTransport && can('admin_plan') ? '/admin/traffic/plans' : null, 30000);
   const myRidesRes = useApi<Ride[]>(canRides && loadTransport ? '/rides?scope=upcoming' : null);
 
-  const today = todayStr();
-  const horizonDate = new Date();
+  const [eventClock, setEventClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!loadTransport) return;
+    const refreshClock = () => {
+      if (document.visibilityState === 'visible') setEventClock(Date.now());
+    };
+    const timer = window.setInterval(refreshClock, 30000);
+    document.addEventListener('visibilitychange', refreshClock);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshClock);
+    };
+  }, [loadTransport]);
+  const today = localDate(new Date(eventClock));
+  const horizonDate = new Date(eventClock);
   horizonDate.setDate(horizonDate.getDate() + 60);
   const horizon = localDate(horizonDate);
   const myDrivingRes = useApi<Ride[]>(
     canDrive && loadTransport ? `/driver/schedule?from=${today}&to=${horizon}` : null,
   );
   const openRequests = useApi<Ride[]>(
-    canDrive && scope === 'upcoming' ? '/driver/requests?mine_areas=true' : null,
+    canDrive && loadTransport ? '/driver/requests?mine_areas=true' : null,
   );
 
   const myRides = useMemo(
@@ -394,25 +412,26 @@ export default function Events() {
     [ridesByEvent, drivesByEvent, ft, t],
   );
 
-  const todayEvent = useMemo(
-    () =>
-      [...upcomingEvents, ...(Array.isArray(checkinRes.data) ? checkinRes.data : [])].find(
-        (e) =>
-          e.status === 'published' &&
-          e.my_signup?.status === 'going' &&
-          (e.starts_at.slice(0, 10) === today || (Array.isArray(checkinRes.data) && checkinRes.data.some((active) => active.id === e.id))),
-      ) ?? null,
-    [upcomingEvents, checkinRes.data, today],
-  );
-
-  const todayBannerVisible = Boolean(todayEvent) && (scope === 'upcoming' || scope === 'my');
-  const todayBannerHasScan = Boolean(
-    todayBannerVisible &&
-      todayEvent &&
-      todayEvent.attendance_enabled !== false &&
-      Array.isArray(checkinRes.data) && checkinRes.data.some((active) => active.id === todayEvent.id) &&
-      todayEvent.my_signup?.attended !== 1,
-  );
+  const todayPlans = (Array.isArray(trafficPlans.data) ? trafficPlans.data : [])
+    .filter((plan) => plan.status === 'published' && plan.starts_at.slice(0, 10) === today)
+    .sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.id - b.id);
+  const reviewPlan = canApprovePlan(me?.roles)
+    ? todayPlans.find((plan) => plan.pending_draft_count > 0)
+    : undefined;
+  const staffPlan = reviewPlan ?? todayPlans.find((plan) => plan.unassigned_count > 0);
+  const todayEvent = useMemo(() => {
+    const candidates = [...upcomingEvents, ...(Array.isArray(registeredRes.data) ? registeredRes.data : []),
+      ...(Array.isArray(checkinRes.data) ? checkinRes.data : [])]
+      .filter((e) => e.status === 'published' && e.my_signup?.status === 'going' && e.starts_at.slice(0, 10) === today)
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.id - b.id);
+    return candidates.find((e) => e.id === staffPlan?.id)
+      ?? candidates.find((e) => (drivesByEvent.get(e.id) ?? []).some((r) => !['completed', 'alt_transport'].includes(r.status)))
+      ?? candidates.find((e) => parseLocal(e.starts_at).getTime() >= eventClock)
+      ?? candidates[0] ?? null;
+  }, [upcomingEvents, registeredRes.data, checkinRes.data, today, staffPlan?.id, drivesByEvent, eventClock]);
+  const todayBannerHasScan = Boolean(loadTransport && (!staffPlan || staffPlan.id === todayEvent?.id) &&
+    todayEvent && todayEvent.attendance_enabled !== false && todayEvent.my_signup?.attended !== 1 &&
+    (Array.isArray(checkinRes.data) ? checkinRes.data.some((active) => active.id === todayEvent.id) : Boolean(todayEvent.my_signup?.pass_code)));
   const hasAnyAttendanceEvent =
     !upcomingLoaded || (Array.isArray(checkinRes.data) && checkinRes.data.some((e) => e.attendance_enabled !== false));
   const showHeaderScan = hasAnyAttendanceEvent && !todayBannerHasScan;
@@ -1039,15 +1058,36 @@ export default function Events() {
       : []),
   ];
 
-  const todayBannerEl = todayBannerVisible && todayEvent ? (
+  const focusEvent = staffPlan && staffPlan.id !== todayEvent?.id ? staffPlan : todayEvent;
+  const liveRide = todayEvent ? ridesByEvent.get(todayEvent.id) : undefined;
+  const hasPickup = todayEvent && (drivesByEvent.get(todayEvent.id) ?? [])
+    .some((r) => !['completed', 'alt_transport'].includes(r.status));
+  const nextPassengerRide = [liveRide?.outbound, liveRide?.returnRide].find((r) => r && r.status !== 'completed');
+  const todayStarted = Boolean(todayEvent && parseLocal(todayEvent.starts_at).getTime() <= eventClock);
+  const staffDraft = staffPlan?.latest_draft;
+  const showDraft = staffDraft && ['draft', 'returned', 'pending_approval'].includes(staffDraft.status);
+  const staffHref = staffPlan && `/admin/events/${staffPlan.id}/plan${showDraft ? `?draft=${staffDraft.id}` : ''}`;
+  const todayAction = staffPlan && staffHref ? {
+    to: staffHref, label: reviewPlan ? t('todayReviewPlan') : t('todayResolveRiders', { count: staffPlan.unassigned_count }),
+  } : todayEvent && hasPickup ? {
+    to: `/drive?event=${todayEvent.id}`, label: t('todayOpenPickup'),
+  } : nextPassengerRide ? {
+    to: `/rides/${nextPassengerRide.id}`, label: t('openRide'),
+  } : todayEvent && can('drive', 'create') && (openRequestsCountByEvent[todayEvent.id] ?? 0) > 0 ? {
+    to: `/events/${todayEvent.id}?drive=1`, label: t('todayOpenRequests'),
+  } : todayEvent && !liveRide?.returnRide && can('rides', 'create') && !todayEvent.my_signup?.self_transport && (!liveRide?.outbound || todayStarted) ? {
+    to: `/rides/new?event=${todayEvent.id}${todayStarted ? '&leg=return' : ''}`,
+    label: todayStarted ? t('todayRequestReturn') : t('needRideBtn'),
+  } : undefined;
+  const todayBannerEl = loadTransport && focusEvent ? (
     <EventTodayBanner
-      event={todayEvent}
-      transportSummary={getTransportSummary(todayEvent)}
-      outboundRideId={ridesByEvent.get(todayEvent.id)?.outbound?.id}
-      drivingCount={(drivesByEvent.get(todayEvent.id) ?? []).length}
-      canRequestRide={can('rides', 'create')}
-      onShowPass={() => setPassModalEvent(todayEvent)}
-      onScan={() => setScanEvent(todayEvent as EventFull)}
+      event={focusEvent}
+      signup={focusEvent.id === todayEvent?.id ? todayEvent.my_signup : null}
+      transportSummary={todayEvent && focusEvent.id === todayEvent.id ? getTransportSummary(todayEvent) : null}
+      action={todayAction}
+      canScan={todayBannerHasScan}
+      onShowPass={() => todayEvent && setPassModalEvent(todayEvent)}
+      onScan={() => todayEvent && setScanEvent(todayEvent as EventFull)}
     />
   ) : null;
 

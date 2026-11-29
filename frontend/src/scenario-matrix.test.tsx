@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   lock: vi.fn(),
   useApiData: new Map<string, unknown>(),
   useApiErrors: new Map<string, string>(),
+  useApiStatuses: new Map<string, number>(),
+  setData: vi.fn(),
 }));
 
 let mockMe: {
@@ -85,6 +87,8 @@ vi.mock('./api', () => ({
     data: pathStr ? (mocks.useApiData.get(pathStr) ?? null) : null,
     loading: false,
     error: pathStr ? (mocks.useApiErrors.get(pathStr) ?? null) : null,
+    errorStatus: pathStr ? (mocks.useApiStatuses.get(pathStr) ?? null) : null,
+    setData: mocks.setData,
     reload: mocks.reload,
   }),
   subscribe: () => () => {},
@@ -107,6 +111,7 @@ describe('Scenario Matrix — Frontend Components & Service Worker', () => {
     vi.clearAllMocks();
     mocks.useApiData.clear();
     mocks.useApiErrors.clear();
+    mocks.useApiStatuses.clear();
     mocks.api.mockResolvedValue({ items: [], next_before: null });
     mocks.post.mockResolvedValue({ ok: true });
     mocks.put.mockResolvedValue({ ok: true });
@@ -166,6 +171,7 @@ describe('Scenario Matrix — Frontend Components & Service Worker', () => {
 
     it('renders closed state cleanly when link expired or revoked', () => {
       mocks.useApiErrors.set('/care/expiredtok', 'Care pass has closed');
+      mocks.useApiStatuses.set('/care/expiredtok', 400);
       render(
         <MemoryRouter initialEntries={['/care/expiredtok']}>
           <Routes>

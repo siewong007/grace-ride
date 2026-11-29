@@ -89,6 +89,10 @@ export default {
     pickedUpOnWay: 'Picked up — on the way to {dest}',
     readinessLabel: 'Confirm readiness on behalf of the rider',
     riderReady: '{name} is ready',
+    reconnectingTitle: 'Reconnecting…',
+    lastKnownStatus: 'Last known status',
+    reconnectingHint: 'This page will try to update automatically. The current ride status may have changed.',
+    retry: 'Try now',
     closedTitle: 'Safe-arrival link closed',
   },
 };

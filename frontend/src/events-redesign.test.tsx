@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ApiError, api, post, put } from './api';
 import i18n from './i18n';
-import { todayStr } from './format';
+import { localDate, todayStr } from './format';
 import EventForm from './pages/EventForm';
 import Events, { type EventItem } from './pages/Events';
 import EventDetail from './pages/EventDetail';
@@ -13,6 +13,7 @@ import { ConfirmProvider, ToastProvider } from './components/ui';
 
 let mockApiData: Record<string, unknown> = {};
 let mockPermissions: Record<string, boolean> = {};
+let mockRoles: string[] = [];
 
 vi.mock('./api', async () => {
   const actual = await vi.importActual<typeof import('./api')>('./api');
@@ -39,7 +40,7 @@ vi.mock('./api', async () => {
 
 vi.mock('./auth', () => ({
   useAuth: () => ({
-    me: { id: 2, name: 'Grace Member' },
+    me: { id: 2, name: 'Grace Member', roles: mockRoles },
     can: (page: string, act = 'view') => mockPermissions[`${page}.${act}`] ?? true,
     loading: false,
   }),
@@ -87,16 +88,68 @@ beforeEach(() => {
     '/driver/requests?mine_areas=true': [],
   };
   mockPermissions = {};
+  mockRoles = [];
 });
 
 describe('Events tab redesign', () => {
+  it('keeps an already-started registered event on Today and opens a return booking', () => {
+    const today = todayStr();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(`${today}T13:00:00`).getTime());
+    try {
+      mockApiData['/events?scope=registered'] = [makeEvent({
+        starts_at: `${today}T10:00:00`,
+        attendance_enabled: false,
+        my_signup: { status: 'going', need_ride: false, offer_drive: false, attended: 0 },
+      })];
+      render(<ToastProvider><MemoryRouter initialEntries={['/events?tab=my']}><Events /></MemoryRouter></ToastProvider>);
+      const banner = screen.getByRole('region', { name: /today/i });
+      expect(within(banner).getByRole('link', { name: /request a return ride/i }))
+        .toHaveAttribute('href', '/rides/new?event=10&leg=return');
+      expect(within(banner).queryByRole('button', { name: /scan qr/i })).not.toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    [['traffic_head'], 'Review plan for approval'],
+    [['traffic'], 'Resolve unmatched riders (3)'],
+  ])('uses the right staff action for %j without requiring an RSVP', (roles, action) => {
+    mockRoles = roles;
+    mockApiData['/admin/traffic/plans'] = [{
+      id: 10, title: 'Sunday event', kind: 'worship', location: 'Hall', status: 'published',
+      starts_at: `${todayStr()}T10:00:00`, unassigned_count: 3, pending_draft_count: 1,
+      latest_draft: { id: 42, status: 'pending_approval' },
+    }];
+    render(<ToastProvider><MemoryRouter initialEntries={['/events']}><Events /></MemoryRouter></ToastProvider>);
+    expect(within(screen.getByRole('region', { name: /today/i })).getByRole('link', { name: action }))
+      .toHaveAttribute('href', '/admin/events/10/plan?draft=42');
+  });
+
+  it('opens the event-specific pickup list for an assigned driver', () => {
+    const today = todayStr();
+    mockApiData['/events?scope=registered'] = [makeEvent({
+      starts_at: `${today}T10:00:00`,
+      attendance_enabled: false,
+      my_signup: { status: 'going', need_ride: false, offer_drive: true, attended: 0 },
+    })];
+    const horizon = new Date();
+    horizon.setDate(horizon.getDate() + 60);
+    mockApiData[`/driver/schedule?from=${today}&to=${localDate(horizon)}`] = [
+      { id: 71, event: { id: 10 }, status: 'confirmed', pickup_at: `${today}T09:45:00` },
+    ];
+    render(<ToastProvider><MemoryRouter initialEntries={['/events']}><Events /></MemoryRouter></ToastProvider>);
+    expect(within(screen.getByRole('region', { name: /today/i })).getByRole('link', { name: /open pickup list/i }))
+      .toHaveAttribute('href', '/drive?event=10');
+  });
+
   it('shows Today banner with pass and scan buttons when attendance is enabled, and hides them when disabled', () => {
     const today = todayStr();
     mockApiData['/events?scope=upcoming'] = [
       makeEvent({
         id: 1,
         title: 'Sunday Morning Worship',
-        starts_at: `${today}T09:30:00`,
+        starts_at: `${today}T23:59:59`,
         location: 'Main Sanctuary',
         attendance_enabled: true,
         my_signup: {
@@ -128,7 +181,7 @@ describe('Events tab redesign', () => {
       makeEvent({
         id: 1,
         title: 'Sunday Morning Worship',
-        starts_at: `${today}T09:30:00`,
+        starts_at: `${today}T23:59:59`,
         location: 'Main Sanctuary',
         attendance_enabled: false,
         my_signup: {

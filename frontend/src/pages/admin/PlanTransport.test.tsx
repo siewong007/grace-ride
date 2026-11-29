@@ -138,6 +138,95 @@ describe('PlanTransport draft & traffic lead approval', () => {
     expect(postSpy).toHaveBeenCalledWith('/admin/events/5/plan/return', { notes: 'Need to adjust route' });
   });
 
+  it('previews only return riders with initials, zones, cars and seats on the whiteboard', async () => {
+    (authMod.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      can: () => true,
+      me: { id: 2, name: 'Member Bob', roles: ['traffic_member'] },
+    });
+    vi.spyOn(apiMod, 'useApi').mockReturnValue({
+      data: {
+        ...planFixture,
+        rides: [
+          ...planFixture.rides,
+          {
+            ...planFixture.rides[0],
+            id: 12,
+            leg: 'return',
+            paired_ride_id: 11,
+            passenger: { id: 21, name: 'Catherine Lee (Amanda Tan \u4ee3\u8ba2)' },
+            pickup_address: '25 Private Lane',
+            assistance: 'Wheelchair assistance',
+            notes: 'Gate code 4921',
+            driver_id: 30,
+            seats: 2,
+          },
+          {
+            ...planFixture.rides[0],
+            id: 13,
+            leg: 'return',
+            passenger: { id: 22, name: 'Cheryl Low' },
+            pickup_address: 'Church Hall',
+            area: { id: 2, name: 'Church zone' },
+            driver_id: null,
+          },
+        ],
+        draft: null,
+      },
+      error: null,
+      loading: false,
+      refreshing: false,
+      reload: vi.fn(),
+      setData: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/events/5/plan']}>
+        <Routes>
+          <Route path="/admin/events/:id/plan" element={<PlanTransport />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /return whiteboard/i }));
+
+    const dialog = screen.getByRole('dialog', { name: /return whiteboard/i });
+    const table = within(dialog).getByRole('table', { name: /return whiteboard/i });
+    const rows = within(table).getAllByRole('row');
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveTextContent('C.L. 1');
+    expect(rows[1]).toHaveTextContent('SS2');
+    expect(rows[1]).toHaveTextContent('Car 1 · D.G.');
+    expect(within(rows[1]).getByRole('cell', { name: '2' })).toBeInTheDocument();
+    expect(rows[2]).toHaveTextContent('C.L. 2');
+    expect(rows[2]).toHaveTextContent('Confirm with driver');
+    expect(rows[2]).toHaveTextContent('Unassigned');
+    const printButton = within(dialog).getByRole('button', { name: /print or save pdf/i });
+    expect(printButton).toBeEnabled();
+    const privateDetails = /Uncle Lim|Catherine|Cheryl|Amanda|Private Lane|wheelchair|4921|church hall|church zone|VAA 1111/i;
+    expect(dialog).not.toHaveTextContent(privateDetails);
+
+    let printText = '';
+    const append = document.body.append.bind(document.body);
+    const mockAppend = vi.spyOn(document.body, 'append').mockImplementation((...nodes) => {
+      append(...nodes);
+      const frame = nodes.find((node): node is HTMLIFrameElement => node instanceof HTMLIFrameElement);
+      if (!frame?.contentWindow) return;
+      const printWindow = frame.contentWindow;
+      vi.spyOn(printWindow, 'focus').mockImplementation(() => {});
+      vi.spyOn(printWindow, 'print').mockImplementation(() => {
+        printText = frame.contentDocument?.body.textContent ?? '';
+        printWindow.dispatchEvent(new Event('afterprint'));
+      });
+    });
+    try {
+      await userEvent.click(printButton);
+      expect(printText).toContain('Car 1 · D.G.');
+      expect(printText).not.toMatch(privateDetails);
+      expect(document.querySelector('iframe')).not.toBeInTheDocument();
+    } finally {
+      mockAppend.mockRestore();
+    }
+  });
+
   it('allows traffic group member to export assignment image and view high-quality preview modal', async () => {
     (authMod.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
       can: () => true,

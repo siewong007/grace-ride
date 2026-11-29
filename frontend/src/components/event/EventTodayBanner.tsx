@@ -7,42 +7,31 @@ import type { EventItem } from '../../pages/Events';
 import { Button, Pill } from '../ui';
 
 export function EventTodayBanner({
-  event,
-  transportSummary,
-  outboundRideId,
-  drivingCount,
-  canRequestRide,
-  onShowPass,
-  onScan,
+  event, signup, transportSummary, action, canScan, onShowPass, onScan,
 }: {
-  event: EventItem;
+  event: Pick<EventItem, 'id' | 'title' | 'icon' | 'kind' | 'starts_at' | 'location'>;
+  signup: EventItem['my_signup'];
   transportSummary: string | null;
-  outboundRideId?: number;
-  drivingCount: number;
-  canRequestRide: boolean;
+  action?: { to: string; label: string };
+  canScan: boolean;
   onShowPass: () => void;
   onScan: () => void;
 }) {
   const { t } = useTranslation('events');
   const ft = useFormatT();
 
-  const attendanceEnabled = event.attendance_enabled !== false;
-  const attended = attendanceEnabled && event.my_signup?.attended === 1;
-  const selfTransport = Boolean(event.my_signup?.self_transport);
-  const canShowPass = attendanceEnabled && !attended && Boolean(event.my_signup?.pass_code);
-  const canScan = attendanceEnabled && !attended;
-  const hasAttendanceActions = canShowPass || canScan;
-  const transportVariant = hasAttendanceActions ? 'secondary' : 'primary';
+  const attended = signup?.attended === 1;
+  const canShowPass = canScan && Boolean(signup?.pass_code);
+  const eyebrow = t('todayEyebrow', { time: fmtTime(event.starts_at, ft) });
 
   return (
-    <section className="focus-surface focus-surface--today" aria-label={t('todayEyebrow', { time: fmtTime(event.starts_at, ft) })}>
+    <section className="focus-surface focus-surface--today" aria-label={eyebrow}>
       <div className="row between nowrap">
-        <span className="home-focus-eyebrow">{t('todayEyebrow', { time: fmtTime(event.starts_at, ft) })}</span>
-        <Pill tone="success">
-          {attended ? t('statusAttended', { ns: 'eventDetail' }) : t('signedUp')}
-        </Pill>
+        <span className="home-focus-eyebrow">{eyebrow}</span>
+        {signup?.status === 'going' && (
+          <Pill tone="success">{attended ? t('statusAttended', { ns: 'eventDetail' }) : t('signedUp')}</Pill>
+        )}
       </div>
-
       <div className="stack-xs">
         <Link to={`/events/${event.id}`} className="bold event-today-title">
           <span className="event-title-with-icon">
@@ -58,40 +47,19 @@ export function EventTodayBanner({
           </div>
         )}
       </div>
-
       <div className="btn-row">
+        {action && <Button variant="primary" size="sm" to={action.to}>{action.label}</Button>}
         {canShowPass && (
-          <Button variant="primary" size="sm" icon={<QrCode size={16} />} onClick={onShowPass}>
+          <Button variant={action ? 'secondary' : 'primary'} size="sm" icon={<QrCode size={16} />} onClick={onShowPass}>
             {t('showMyPass')}
           </Button>
         )}
         {canScan && (
-          <Button
-            variant={canShowPass ? 'secondary' : 'primary'}
-            size="sm"
-            icon={<QrCode size={16} />}
-            onClick={onScan}
-          >
+          <Button variant={action || canShowPass ? 'secondary' : 'primary'} size="sm" icon={<QrCode size={16} />} onClick={onScan}>
             {t('scanToAttend', { ns: 'eventDetail' })}
           </Button>
         )}
-        {outboundRideId ? (
-          <Button variant={transportVariant} size="sm" to={`/rides/${outboundRideId}`}>
-            {t('openRide')}
-          </Button>
-        ) : drivingCount > 0 ? (
-          <Button variant={transportVariant} size="sm" to="/drive">
-            {t('openItinerary')}
-          </Button>
-        ) : canRequestRide && !selfTransport ? (
-          <Button variant={transportVariant} size="sm" to={`/rides/new?event=${event.id}`}>
-            {t('needRideBtn')}
-          </Button>
-        ) : (
-          <Button variant={hasAttendanceActions ? 'ghost' : 'primary'} size="sm" to={`/events/${event.id}`}>
-            {t('viewDetails')}
-          </Button>
-        )}
+        {!action && !canScan && <Button variant="primary" size="sm" to={`/events/${event.id}`}>{t('viewDetails')}</Button>}
       </div>
     </section>
   );

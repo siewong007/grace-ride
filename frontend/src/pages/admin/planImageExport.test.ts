@@ -345,6 +345,20 @@ describe('planImageExport', () => {
       expect(mockCtx.fillText).toHaveBeenCalled();
     });
 
+    it('never draws full names, detailed addresses, vehicle plates, assistance or notes to the public image', () => {
+      renderPlanToCanvas({
+        plan: mockPlan,
+        draft: { 101: 1, 102: 1, 103: 2, 104: null },
+        t: mockT,
+        formatT: mockFormatT,
+      });
+      const text = mockCtx.fillText.mock.calls.map(([value]) => value).join(' ');
+      expect(text).toContain('E.W.');
+      expect(text).toContain('Petaling Jaya');
+      expect(text).not.toMatch(/Elder Wong|Brother Barnabas|15 Jalan|Needs help boarding|VAA 1234|Grace Community Church|Wheelchair/i);
+      expect(mockPlan.rides[0].pickup_address).toContain('15 Jalan');
+    });
+
     it('draws rounded rect using arcTo fallback when roundRect is missing', () => {
       const fallbackCtx = {
         beginPath: vi.fn(),

@@ -15,6 +15,8 @@ export default function Drive() {
   const { t } = useTranslation('drive');
   const { can } = useAuth();
   const [searchParams] = useSearchParams();
+  const eventParam = searchParams.get('event');
+  const eventId = eventParam && /^[1-9]\d*$/.test(eventParam) ? Number(eventParam) : undefined;
   const paramTab = searchParams.get('tab') === 'settings' ? 'settings' : 'schedule';
   const [tab, setTab] = useState<'schedule' | 'settings'>(paramTab);
 
@@ -41,7 +43,7 @@ export default function Drive() {
           { value: 'settings', label: t('settings') },
         ]}
       />
-      {tab === 'schedule' && <DriveSchedule />}
+      {tab === 'schedule' && <DriveSchedule key={eventId ?? 'all'} eventId={eventId} />}
       {tab === 'settings' && <DriveSettings />}
     </Page>
   );

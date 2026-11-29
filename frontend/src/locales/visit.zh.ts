@@ -87,6 +87,10 @@ export default {
     pickedUpOnWay: '已上车，正在前往 {dest}',
     readinessLabel: '替乘车人确认准备状态',
     riderReady: '{name} 已准备好',
+    reconnectingTitle: '正在重新连接…',
+    lastKnownStatus: '上次确认的状态',
+    reconnectingHint: '页面会自动尝试更新，行程状态可能已变化。',
+    retry: '立即重试',
     closedTitle: '安全状态链接已关闭',
   },
 };

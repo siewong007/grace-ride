@@ -316,6 +316,13 @@ describe('RideNew page', () => {
     }
   });
 
+  it('opens a Today return-ride link in return-only mode with the event as pickup', async () => {
+    render(<MemoryRouter initialEntries={['/rides/new?event=1&leg=return']}><RideNew /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: /return only/i })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /detailed pickup address/i })).toHaveValue('Grace Hall'));
+    expect(screen.getByRole('combobox', { name: /destination/i })).not.toHaveValue('Grace Hall');
+  });
+
   it('posts a next-day return for an overnight round trip', async () => {
     const postMock = vi.mocked(post);
     postMock.mockClear();

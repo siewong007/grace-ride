@@ -155,7 +155,6 @@ const mockTicket = {
 
 const today = new Date();
 const localMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-const localDay = `${localMonth}-${String(today.getDate()).padStart(2, '0')}`;
 
 const mockNotifs = [
   {
@@ -164,8 +163,8 @@ const mockNotifs = [
     body: 'Your ride to Sunday Service is confirmed',
     link: '/rides/42',
     read: false,
-    // Local date: toISOString() is UTC and names yesterday before 08:00 in UTC+8.
-    created_at: `${localDay}T09:00:00`,
+    // Use an instant in the current Kuala Lumpur day, regardless of the test machine's time zone.
+    created_at: today.toISOString(),
   },
   {
     id: 2,

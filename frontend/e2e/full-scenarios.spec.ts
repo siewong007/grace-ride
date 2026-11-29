@@ -325,6 +325,26 @@ test.describe('Public zero-login journeys (iPhone 13)', () => {
     expect(calls[0]).toEqual({ status: 'ready' });
   });
 
+  test('caregiver link reconnects without showing private trip details during an outage', async ({ context, page }) => {
+    await installMemberRoutes(context);
+    let failNext = false;
+    await page.route('**/api/care/caretok123', (route) => {
+      if (!failNext) return route.fallback();
+      failNext = false;
+      return route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+    });
+    await page.goto('/care/caretok123');
+    await expect(page.getByText('Brother Silas')).toBeVisible();
+
+    failNext = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('gr:refresh')));
+    await expect(page.getByRole('heading', { name: /reconnecting/i })).toBeVisible();
+    await expect(page.getByText('Last known status')).toBeVisible();
+    await expect(page.getByText('Brother Silas')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Try now' }).click();
+    await expect(page.getByText('Brother Silas')).toBeVisible();
+  });
+
   test('visitor /visit/:token claim transition & a11y', async ({ context, page }) => {
     await installMemberRoutes(context);
     await openAndAudit(page, '/visit/visittok123', '.visit-title');

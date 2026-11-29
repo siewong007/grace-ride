@@ -17,6 +17,7 @@ import {
   History,
   Lock,
   Plus,
+  Printer,
   Repeat,
   RotateCcw,
   Save,
@@ -71,6 +72,7 @@ import {
   summarizeDraftDiff,
 } from './planLogic';
 import PlanVisitors, { VisitorLine, visitorTotals } from './PlanVisitors';
+import ReturnWhiteboard from './ReturnWhiteboard';
 
 const DRAG_TYPE = 'application/x-grace-ride';
 
@@ -103,6 +105,7 @@ export default function PlanTransport() {
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [lastArrangeResult, setLastArrangeResult] = useState<ArrangeResult | null>(null);
   const [showPostEventReimb, setShowPostEventReimb] = useState(false);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -998,6 +1001,13 @@ export default function PlanTransport() {
             <div className={`btn-row plan-toolbar-secondary${mobileToolsOpen ? ' is-mobile-open' : ''}`}>
               <Button
                 variant="secondary"
+                icon={<Printer size={16} />}
+                onClick={() => setWhiteboardOpen(true)}
+              >
+                {t('whiteboardTitle')}
+              </Button>
+              <Button
+                variant="secondary"
                 icon={<Download size={16} />}
                 onClick={openExportModal}
                 loading={exporting}
@@ -1264,6 +1274,15 @@ export default function PlanTransport() {
           eventId={plan.event.id}
           onClose={() => setShowPostEventReimb(false)}
           onSuccess={() => reload()}
+        />
+      )}
+
+      {whiteboardOpen && (
+        <ReturnWhiteboard
+          plan={plan}
+          draft={draft}
+          isDraft={dirty || Boolean(activeDraft && activeDraft.status !== 'approved')}
+          onClose={() => setWhiteboardOpen(false)}
         />
       )}
 

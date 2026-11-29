@@ -37,13 +37,13 @@ import {
 import { loadTodayRidesSnapshot, saveTodayRidesSnapshot } from '../../offlineSnapshot';
 import { getQueuedActionsForRide, postOrQueue, useOfflineQueueTick } from '../../offlineQueue';
 
-export function DriveSchedule() {
+export function DriveSchedule({ eventId }: { eventId?: number }) {
   const { t } = useTranslation('drive');
   const ft = useFormatT();
   const toast = useToast();
   const confirm = useConfirm();
   const { me, can } = useAuth();
-  const [range, setRange] = useState<'day' | 'week'>('day');
+  const [range, setRange] = useState<'day' | 'week'>(eventId ? 'week' : 'day');
   const [withdrawRide, setWithdrawRide] = useState<Ride | null>(null);
 
   const from = todayStr();
@@ -58,7 +58,10 @@ export function DriveSchedule() {
   const { busy, error: actErr, run } = useAction();
   const queueTick = useOfflineQueueTick();
   const offlineSnap = !data && error && me?.id ? loadTodayRidesSnapshot(me.id) : null;
-  const scheduleRides = data ?? (offlineSnap ? offlineSnap.rides.filter((r) => r.viewer?.is_driver) : null);
+  const scheduleRides = useMemo(() => {
+    const rides = data ?? (offlineSnap ? offlineSnap.rides.filter((r) => r.viewer?.is_driver) : null);
+    return eventId ? rides?.filter((r) => r.event?.id === eventId) ?? null : rides;
+  }, [data, offlineSnap, eventId]);
   const active = scheduleRides?.some((r) => r.status === 'in_progress');
 
   useEffect(() => {

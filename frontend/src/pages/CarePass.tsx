@@ -57,25 +57,60 @@ function CareShell({ children }: { children: React.ReactNode }) {
 
 export default function CarePass() {
   const { token } = useParams();
+  // Reset the request and all cached status before another link can render.
+  return <CarePassContent key={token} token={token} />;
+}
+
+function CarePassContent({ token }: { token?: string }) {
   const { t } = useTranslation('visit');
   const ft = useFormatT();
-  const { data, error, errorStatus, loading, reload } = useApi<CareStatus>(token ? `/care/${token}` : null);
+  const { data, error, errorStatus, loading, refreshing, reload, setData } = useApi<CareStatus>(token ? `/care/${token}` : null);
   const { busy, error: actErr, run } = useAction();
 
   const terminal = Boolean(
     data && ['completed', 'cancelled', 'no_show', 'alt_transport'].includes(data.status),
   );
-  const stopped = terminal || (errorStatus != null && errorStatus >= 400 && errorStatus < 500 && ![408, 425, 429].includes(errorStatus));
+  const closed = errorStatus != null &&
+    errorStatus >= 400 && errorStatus < 500 && ![408, 425, 429].includes(errorStatus);
+  const stopped = closed || (terminal && !error);
+  useEffect(() => {
+    // A revoked or expired link must not fall back to its cached ride on a later fetch error.
+    if (closed) setData(null);
+  }, [closed, setData]);
   useEffect(() => {
     if (!token || stopped) return;
-    const id = setInterval(() => {
+    const retry = () => {
       if (document.visibilityState === 'visible') void reload();
-    }, 15000);
-    return () => clearInterval(id);
+    };
+    const id = setInterval(retry, 15000);
+    window.addEventListener('online', retry);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('online', retry);
+    };
   }, [token, stopped, reload]);
 
   if (loading && !data) return <CareShell><Spinner /></CareShell>;
-  if (error || !data) {
+  if (token && !closed && error) {
+    return (
+      <CareShell>
+        <h1 className="visit-title">{t('care.reconnectingTitle')}</h1>
+        <Notice icon={<Clock size={18} />}>
+          {data ? (
+            <div className="stack-xs">
+              <span>{t('care.lastKnownStatus')}</span>
+              <span><StatusPill map={RIDE_STATUS_PASSENGER} status={data.status} /></span>
+              <span>{t('care.reconnectingHint')}</span>
+            </div>
+          ) : t('care.reconnectingHint')}
+        </Notice>
+        <Button variant="secondary" disabled={refreshing} onClick={() => void reload()}>
+          {t('care.retry')}
+        </Button>
+      </CareShell>
+    );
+  }
+  if (closed || !data || (terminal && data.status !== 'completed')) {
     return (
       <CareShell>
         <div className="stack-sm">
@@ -145,7 +180,7 @@ export default function CarePass() {
           <dt><MapPin size={16} aria-hidden="true" /> {t('care.route')}</dt>
           <dd>{data.area.name} → {data.destination}</dd>
         </div>
-        {data.driver && (
+        {!terminal && data.driver && (
           <>
             <div>
               <dt><UserRound size={16} aria-hidden="true" /> {t('driver')}</dt>

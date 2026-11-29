@@ -156,3 +156,23 @@ for (const viewport of viewports) {
     }
   });
 }
+
+test('a started event without check-in keeps a return ride action on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route('**/api/events?*', async (route) => {
+    const scope = new URL(route.request().url()).searchParams.get('scope');
+    return route.fulfill({ status: 200, json: scope === 'registered' ? [
+      { ...mockEvent, starts_at: '2026-11-24T09:00:00', attendance_enabled: false },
+    ] : [] });
+  });
+  await page.route('**/api/events/27', (route) => route.fulfill({
+    status: 200,
+    json: { ...mockEvent, starts_at: '2026-11-24T09:00:00', attendance_enabled: false },
+  }));
+  await page.goto('/events');
+  const today = page.getByRole('region', { name: /^Today/ });
+  await expect(today).toBeVisible();
+  await today.getByRole('link', { name: 'Request a return ride' }).click();
+  await expect(page).toHaveURL(/\/rides\/new\?event=27&leg=return/);
+  await expect(page.getByRole('button', { name: /return only/i })).toHaveAttribute('aria-pressed', 'true');
+});

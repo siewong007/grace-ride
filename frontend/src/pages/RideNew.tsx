@@ -120,6 +120,7 @@ function RideNewForm() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const eventId = params.get('event');
+  const startWithReturn = useRef(params.get('leg') === 'return').current;
   const { data: areas } = useApi<Area[]>('/areas');
   const { data: event } = useApi<EventData>(
     eventId ? `/events/${eventId}` : null,
@@ -155,7 +156,7 @@ function RideNewForm() {
   const [date, setDate] = useState('');
   const [returnDate, setReturnDate] = useState('');
   const [time, setTime] = useState('');
-  const [tripType, setTripType] = useState<'outbound' | 'round' | 'return'>('outbound');
+  const [tripType, setTripType] = useState<'outbound' | 'round' | 'return'>(startWithReturn ? 'return' : 'outbound');
   const [includeReturn, setIncludeReturn] = useState(false);
   const [returnTime, setReturnTime] = useState('12:30');
   const [area, setArea] = useState('');
@@ -239,6 +240,16 @@ function RideNewForm() {
   const [prefilled, setPrefilled] = useState(false);
   useEffect(() => {
     if (!event || prefilled) return;
+    if (tripType === 'return') {
+      const startMs = parseLocalEventTime(event.starts_at)?.getTime() ?? Date.now();
+      const pickup = new Date(Math.max(startMs + 120 * 60_000, Date.now() + 15 * 60_000));
+      setDate(localDate(pickup));
+      setTime(`${String(pickup.getHours()).padStart(2, '0')}:${String(pickup.getMinutes()).padStart(2, '0')}`);
+      setAddress(event.location);
+      if (event.area?.id) setArea(String(event.area.id));
+      setPrefilled(true);
+      return;
+    }
     const [, t2 = '09:00'] = event.starts_at.split(/[T ]/);
     const [h = 9, m = 0] = t2.split(':').map(Number);
     const def = defaultOutboundDateTime(event.starts_at);
@@ -251,7 +262,7 @@ function RideNewForm() {
     }
     setDestination(event.location);
     setPrefilled(true);
-  }, [event, prefilled]);
+  }, [event, prefilled, tripType]);
 
   useEffect(() => {
     if (prefilledPlaceRef.current || isProxy || area || address || tripType === 'return') return;

@@ -4,6 +4,7 @@
 import { fmtDateTime, fmtTime } from '../../format';
 import { downloadDataUrl } from '../../lib/download';
 import { Draft, Plan, PlanDriver, PlanRide } from './planLogic';
+import { makeShareablePlan } from './planSharePrivacy';
 
 const CANVAS_WIDTH = 1200;
 const PAD = 56;
@@ -426,7 +427,7 @@ export function measurePlanLayout(
     isApprovedOverride ?? (plan.draft?.status === 'approved' || plan.event.status === 'confirmed');
 
   const eventTitle = plan.event.title || t('title');
-  const eventSubtitle = `${fmtDateTime(plan.event.starts_at, formatT)} \u00b7 ${plan.event.location || ''}`;
+  const eventSubtitle = [fmtDateTime(plan.event.starts_at, formatT), plan.event.location].filter(Boolean).join(' · ');
   const statusBadge = {
     text: isApproved ? t('officialArrangement') : t('draftArrangement'),
     tone: (isApproved ? 'success' : 'amber') as 'success' | 'amber',
@@ -1247,7 +1248,8 @@ export function renderPlanToCanvas(options: PlanImageExportOptions): HTMLCanvasE
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context not available');
 
-  const layout = measurePlanLayout(ctx, plan, draft, t, formatT, isApproved);
+  const shareable = makeShareablePlan(plan, (number) => t('whiteboardCarNumber', { number }));
+  const layout = measurePlanLayout(ctx, shareable, draft, t, formatT, isApproved);
 
   canvas.width = Math.round(layout.width * scale);
   canvas.height = Math.round(layout.height * scale);
