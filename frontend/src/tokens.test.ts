@@ -2,9 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+function loadCssWithImports(filePath: string, seen = new Set<string>()): string {
+  const abs = path.resolve(filePath);
+  if (seen.has(abs)) return '';
+  seen.add(abs);
+  const raw = fs.readFileSync(abs, 'utf-8');
+  return raw.replace(/^\s*@import\s+['"]([^'"]+)['"]\s*;\s*$/gm, (_m, rel: string) =>
+    loadCssWithImports(path.resolve(path.dirname(abs), rel), seen),
+  );
+}
+
 describe('Design Tokens & Visual Language (Phase 3)', () => {
   const cssPath = path.resolve(__dirname, 'styles.css');
-  const css = fs.readFileSync(cssPath, 'utf-8');
+  const css = loadCssWithImports(cssPath);
 
   it('defines all required design tokens in :root', () => {
     const requiredTokens = [

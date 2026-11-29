@@ -8,20 +8,10 @@ use tracing_subscriber::{
 };
 
 fn redact_capability_substrings(input: &str) -> String {
-    const PREFIXES: &[&str] = &[
-        "/api/invites/",
-        "/api/visit/",
-        "/api/care/",
-        "/api/calendar/",
-        "/api/push/telegram/webhook/",
-        "/invite/",
-        "/visit/",
-        "/care/",
-    ];
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < input.len() {
-        if let Some(prefix) = PREFIXES
+        if let Some(prefix) = grace_ride::CAPABILITY_PATH_PREFIXES
             .iter()
             .copied()
             .find(|p| input[i..].starts_with(p) && input.len() > i + p.len())

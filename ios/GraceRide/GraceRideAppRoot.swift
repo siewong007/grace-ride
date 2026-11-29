@@ -341,7 +341,7 @@ private struct MainShellView: View {
         case .home:
             selectedTab = .home
             homeStack = []
-        case .rides where homeStack.isEmpty && selectedTab == .rides:
+        case .rides where selectedTab == .rides && ridesStack.isEmpty:
             ridesStack = []
         case .events where selectedTab == .events && eventsStack.isEmpty:
             eventsStack = []

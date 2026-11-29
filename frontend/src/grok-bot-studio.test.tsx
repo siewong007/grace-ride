@@ -191,8 +191,7 @@ describe('Grok Bot Studio', () => {
 
   it('renders GrokBotSvg in global <Avatar> and integrates Grok Studio tab in AvatarEditor', async () => {
     const { container } = render(<Avatar name="Grace" icon="grokbot:droplet:curious:ink" size="lg" />);
-    const svg = container.querySelector('svg.grokbot-svg');
-    expect(svg).not.toBeNull();
+    await waitFor(() => expect(container.querySelector('svg.grokbot-svg')).not.toBeNull());
     expect(container.querySelector('.avatar.avatar-grokbot')).not.toBeNull();
 
     const onSaved = vi.fn().mockResolvedValue(undefined);

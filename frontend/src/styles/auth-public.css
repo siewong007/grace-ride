@@ -1,0 +1,607 @@
+/* Sign-in: one centred card at every size. */
+.login-page-wrap {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6) var(--space-4);
+  background: var(--bg);
+}
+.login-split { width: 100%; max-width: 440px; }
+@media (max-width: 639px) {
+  .login-page-wrap { align-items: start; padding: var(--space-5) var(--space-4); }
+  .login-split .auth-card { border: none; padding: 0; background: transparent; }
+}
+@media (min-width: 768px) { .login-split .auth-card { padding: var(--space-8); } }
+.auth-title { font-size: var(--fs-2xl); }
+.terms-title { font-size: var(--fs-2xl); }
+
+/* Recognized device passkey banner */
+.passkey-device-line { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); }
+.passkey-device-line svg { flex: none; color: var(--primary); }
+.passkey-device-email { font-size: var(--fs-md); color: var(--text); overflow-wrap: anywhere; }
+
+/* Secondary sign-in choices: quiet links in one centred row. */
+.auth-alt-actions { display: flex; flex-wrap: wrap; justify-content: center; column-gap: var(--space-5); }
+.auth-alt-actions { margin-top: calc(-1 * var(--space-2)); }
+.auth-alt-actions .link-btn { min-height: var(--tap); font-size: var(--fs-sm); font-weight: 500; }
+.auth-alt-actions .link-btn:disabled { opacity: 0.5; cursor: default; }
+.auth-footnote { display: grid; gap: var(--space-1); margin-top: var(--space-6); text-align: center; font-size: var(--fs-sm); }
+.auth-footnote p { color: var(--muted); }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.btn-google {
+  gap: var(--space-2);
+}
+/* The size and language buttons sit together, not pushed apart. */
+.public-display-bar .lang-toggle { margin-left: 0; }
+
+/* Dev account picker dashed frame */
+.dev-account-frame {
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  background: var(--surface-2);
+}
+.dev-frame-header {
+  margin-bottom: var(--space-2);
+}
+.dev-badge {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--warning);
+  letter-spacing: 0.05em;
+  background: var(--warning-soft);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+/* Stepper & progress bar */
+.stepper-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.stepper-info {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+.progress-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--surface-2);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width var(--dur) var(--ease);
+  border-radius: var(--radius-pill);
+}
+.progress-fill.step-1 { width: 33.33%; }
+.progress-fill.step-2 { width: 66.67%; }
+.progress-fill.step-3 { width: 100%; }
+
+.field-error {
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  margin-top: 2px;
+}
+.input.invalid {
+  border-color: var(--danger);
+}
+.passkey-explainer-card {
+  background: var(--primary-soft);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  gap: var(--space-3);
+  align-items: center;
+}
+.passkey-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.passkey-explainer-text {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  margin: 0;
+}
+
+/* Terms readable measure & sticky bar */
+.terms-measure {
+  max-width: 68ch;
+  width: 100%;
+  min-width: 0;
+  margin: 0 auto;
+}
+.terms-intro {
+  font-size: var(--fs-md);
+  line-height: 1.6;
+}
+.terms-gate-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.terms-gate-container {
+  flex: 1;
+  padding: var(--space-6) var(--space-4) calc(var(--space-8) + 90px);
+}
+.terms-sticky-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: var(--space-3) var(--space-4) calc(env(safe-area-inset-bottom) + var(--space-3));
+  box-shadow: var(--shadow-md);
+  z-index: 30;
+}
+.terms-sticky-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.terms-scroll {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: var(--space-3);
+}
+
+/* Open-source notices: one folded row per package, the licence text in a readable pre. */
+.licence-item {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.licence-item > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+  list-style: none;
+}
+.licence-item > summary::-webkit-details-marker { display: none; }
+.licence-item > summary::after {
+  content: '›';
+  color: var(--muted);
+  transition: transform .15s;
+}
+.licence-item[open] > summary { border-bottom: 1px solid var(--border); }
+.licence-item[open] > summary::after { transform: rotate(90deg); }
+.licence-name { min-width: 0; overflow-wrap: anywhere; }
+/* Long SPDX expressions ("MIT OR SEE LICENSE IN FEEL-FREE.md") get one line, then an ellipsis. */
+.licence-item > summary .pill {
+  display: inline-block;
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.licence-text {
+  margin: 0;
+  padding: var(--space-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  font-family: var(--font);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text);
+}
+
+/* Not Found page */
+.not-found-page {
+  display: grid;
+  place-items: center;
+  min-height: calc(100vh - 120px);
+  padding: var(--space-6) var(--space-4);
+}
+.not-found-card {
+  text-align: center;
+  align-items: center;
+}
+.not-found-icon-wrap {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  margin: 0 auto var(--space-2);
+  color: var(--muted);
+}
+.not-found-actions {
+  justify-content: center;
+  width: 100%;
+  gap: var(--space-3);
+}
+.spinner { display: grid; place-items: center; margin: var(--space-10) auto; }
+/* Fade the loading mark in after a beat, so quick loads never flash it. */
+.spinner { animation: spinner-in .2s .2s cubic-bezier(.4, 0, .2, 1) both; }
+@keyframes spinner-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Animated loading mark, from the logo kit's animation/grace-ride-loading-mark.svg.
+   The whole mark is on screen ~1s after it appears; nothing starts off-screen or is clipped.
+   --lm-d shifts the intro past the .spinner fade-in so a quick load never shows a half-built mark.
+   Keyframes are named gr-lm-* so they can't collide with the boot splash's gr-splash-* ones in index.html. */
+.loading-mark { display: block; overflow: visible; --lm-d: .2s; }
+.lm-arc { fill: none; stroke: var(--logo-blue); stroke-width: 5; stroke-dasharray: 94 94; animation: gr-lm-arc .55s calc(var(--lm-d) + .4s) cubic-bezier(.4, 0, .2, 1) both; }
+.lm-dot { fill: var(--logo-blue); transform-box: view-box; animation: gr-lm-pop .25s calc(var(--lm-d) + .4s) cubic-bezier(.2, .8, .2, 1) both; }
+.lm-dot-l { transform-origin: 41.76px 150.04px; }
+.lm-dot-r { transform-origin: 198.24px 150.04px; }
+.lm-ping { fill: none; stroke: var(--logo-blue); stroke-width: 2; transform-box: view-box; transform-origin: 120px 213px; animation: gr-lm-ping 2.4s calc(var(--lm-d) + .95s) infinite both; }
+.lm-ping-2 { animation-delay: calc(var(--lm-d) + 2.15s); }
+.lm-ground { fill: none; stroke: var(--logo-blue); stroke-width: 2.5; transform-box: view-box; transform-origin: 120px 213px; animation: gr-lm-ground .45s calc(var(--lm-d) + .3s) cubic-bezier(.2, .8, .2, 1) both; }
+.lm-drop { fill: var(--logo-red); animation: gr-lm-drop .6s var(--lm-d) cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes gr-lm-drop { from { transform: translateY(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes gr-lm-ground { from { transform: scaleX(0); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes gr-lm-ping { 0% { transform: scale(.6); opacity: 0; } 10% { opacity: .6; } 60%, 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes gr-lm-arc { from { stroke-dashoffset: 94; } to { stroke-dashoffset: 0; } }
+@keyframes gr-lm-pop { from { transform: scale(0); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .lm-arc, .lm-dot, .lm-ping, .lm-ground, .lm-drop { animation: none; }
+  .lm-arc { stroke-dasharray: none; }
+  .lm-ping { opacity: 0; }
+}
+
+/* "Grace Ride" wordmark: Jost Bold + Light. Jost's space is 0.3em; word-spacing narrows it
+   to the kit's 0.125em gap while keeping a real space for screen readers and copy/paste. */
+.wordmark { font-family: var(--font-brand); font-weight: 300; line-height: 1; letter-spacing: -0.01em; word-spacing: -0.175em; white-space: nowrap; }
+.wordmark-grace { font-weight: 700; color: var(--logo-red); }
+.wordmark-ride { font-weight: 300; color: var(--logo-blue); }
+.wordmark.is-mono .wordmark-grace, .wordmark.is-mono .wordmark-ride { color: inherit; }
+
+/* Logo mark (the kit's small-size drawing, from the app icon). is-mono = white / one-colour version. */
+.logo-mark { display: block; flex: none; }
+.logo-mark-arc { fill: none; stroke: var(--logo-blue); stroke-width: 9; }
+.logo-mark-ground { fill: none; stroke: var(--logo-blue); stroke-width: 4.5; }
+.logo-mark-dot { fill: var(--logo-blue); }
+.logo-mark-cross { fill: var(--logo-red); }
+.logo-mark.is-mono .logo-mark-arc, .logo-mark.is-mono .logo-mark-ground { stroke: currentColor; }
+.logo-mark.is-mono .logo-mark-dot, .logo-mark.is-mono .logo-mark-cross { fill: currentColor; }
+.logo-mark.is-mono .logo-mark-ping { stroke: currentColor; }
+
+/* Animated logo mark (sidebar / top bar): the loading mark's intro (cross lands, ground
+   spreads, arc sweeps up from the dots), then an idle loop: every 6s the cross hops and a
+   ripple spreads from its foot as it lands. fill-box + center keeps each origin on its own shape. */
+.logo-mark.is-animated { overflow: visible; transition: transform var(--dur) var(--ease); }
+.logo-mark.is-animated .logo-mark-cross { animation: gr-lm-drop .6s cubic-bezier(.2, .8, .2, 1) both, gr-mark-hop 6s 1.6s ease-in-out infinite; }
+.logo-mark.is-animated .logo-mark-ground { transform-box: fill-box; transform-origin: center; animation: gr-lm-ground .45s .3s cubic-bezier(.2, .8, .2, 1) both; }
+.logo-mark.is-animated .logo-mark-arc { stroke-dasharray: 1 1; animation: gr-mark-arc .55s .4s cubic-bezier(.4, 0, .2, 1) both; }
+.logo-mark.is-animated .logo-mark-dot { transform-box: fill-box; transform-origin: center; animation: gr-lm-pop .25s .4s cubic-bezier(.2, .8, .2, 1) both; }
+.logo-mark-ping { fill: none; stroke: var(--logo-blue); stroke-width: 3; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.logo-mark.is-animated .logo-mark-ping { animation: gr-mark-ping 6s 1.6s ease-out infinite both; }
+.logo-mark.is-animated .logo-mark-ping-2 { animation-delay: 1.95s; }
+.sidebar-brand:hover .logo-mark.is-animated, .topbar-brand:hover .logo-mark.is-animated { transform: translateY(-2px) rotate(-4deg); }
+@keyframes gr-mark-arc { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes gr-mark-hop {
+  0%, 14%, 100% { transform: none; }
+  5% { transform: translateY(-14px); }
+  10% { transform: translateY(0); }
+  12% { transform: translateY(-3px); }
+}
+@keyframes gr-mark-ping {
+  0%, 9% { transform: scale(.6); opacity: 0; }
+  11% { opacity: .55; }
+  35%, 100% { transform: scale(2.4); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo-mark.is-animated, .logo-mark.is-animated * { animation: none !important; transition: none !important; }
+  .logo-mark.is-animated .logo-mark-arc { stroke-dasharray: none; }
+  .logo-mark.is-animated .logo-mark-ping { display: none; }
+  .sidebar-brand:hover .logo-mark.is-animated, .topbar-brand:hover .logo-mark.is-animated { transform: none; }
+}
+.auth-brand { gap: var(--space-2); }
+.auth-brand .wordmark { font-size: var(--fs-xl); }
+.receipt-thumb { width: 100%; max-height: 260px; object-fit: contain; border-radius: var(--radius-sm); background: var(--surface-2); }
+.page-head .btn-row > .btn { flex: 0 0 auto; }
+
+/* A pair of header actions that must fit a phone (Events: Scan + Create). */
+.page-head-action-pair {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .page-head-actions {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  /* Don't let a nowrap cluster push the page sideways. */
+  .page-head-actions .row.nowrap {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .page-head-action-pair {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    align-items: stretch;
+    width: 100%;
+  }
+  .page-head-action-pair > .btn {
+    min-width: 0;
+    width: 100%;
+    white-space: normal;
+    text-align: center;
+    justify-content: center;
+    padding-inline: var(--space-2);
+    font-size: var(--fs-sm);
+    line-height: 1.25;
+    height: auto;
+    min-height: var(--tap);
+  }
+  .page-head-action-pair > .btn > .page-head-action-label {
+    min-width: 0;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+  .tabs { max-width: 100%; }
+}
+
+
+.other-methods {
+  margin-top: var(--space-4);
+  font-size: var(--fs-sm);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.other-methods a {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+/* Session Inactivity Auto-Lock & Backup Codes */
+.lock-screen-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  animation: fadeIn 0.2s ease-out;
+}
+.lock-card {
+  max-width: 420px;
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-3);
+  animation: lockCardIn var(--dur-med) var(--ease-spring) both;
+}
+.lock-card.is-shaking {
+  animation: lockShake 320ms var(--ease-standard);
+}
+@keyframes lockCardIn {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes lockShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+}
+.lock-card { gap: var(--space-6); max-width: 400px; padding: var(--space-8, 40px) var(--space-6); }
+.lock-card h3 { font-size: var(--fs-lg, 20px); margin-bottom: var(--space-1); }
+.lock-avatar { position: relative; display: inline-flex; transform: scale(1.35); margin: var(--space-3) 0; }
+.lock-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  border: 2px solid var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lock-stack { width: 100%; max-width: 400px; display: flex; flex-direction: column; align-items: center; gap: var(--space-4); }
+.lock-switch { color: #fff; font-weight: 500; opacity: 0.85; }
+.lock-switch:hover { opacity: 1; }
+.lock-links { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); margin-top: var(--space-2); }
+.lock-links .link-btn { font-size: var(--fs-md, 16px); padding: var(--space-2) var(--space-4); }
+.lock-links .link-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.lock-links .muted-link { color: var(--muted, #64748b); font-weight: 500; font-size: var(--fs-sm, 13px); }
+.backup-codes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+.backup-code-item {
+  font-family: monospace;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  background: var(--surface-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  letter-spacing: 0.05em;
+  text-align: center;
+  border: 1px solid var(--border);
+}
+
+
+
+/* Visitor page (/visit/:token): one card, the ride and nothing else. */
+.visit-card { gap: var(--space-4); }
+.visit-title { font-size: var(--fs-xl); line-height: 1.3; }
+.visit-stage { color: var(--primary); }
+.visit-facts { display: grid; gap: var(--space-2); margin: 0; }
+.visit-facts > div { display: flex; justify-content: space-between; gap: var(--space-3); padding-block: var(--space-2); border-bottom: 1px solid var(--border); }
+.visit-facts dt { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+.visit-facts dd { margin: 0; text-align: end; font-weight: 600; overflow-wrap: anywhere; }
+.visit-ready > .btn { flex: 1 1 0; }
+.group-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); flex: 0 0 auto; }
+.group-actions > .btn { width: auto; flex: 0 0 auto; }
+.group-row { flex-wrap: wrap; }
+.group-row > .grow { flex: 1 1 10rem; min-width: 10rem; }
+
+/* Public & first-run display comfort */
+.public-display-bar { gap: var(--space-1); }
+.text-size-toggle { font-weight: 700; min-width: var(--tap); min-height: var(--tap); }
+.home-comfort { border-color: var(--primary); }
+
+/* New-member checklists (waiting room on /me, Getting started on Home). */
+.onboard-card { border-color: var(--primary); }
+.onboard-steps { list-style: none; margin: 0; padding: 0; }
+.onboard-step, .onboard-link { display: flex; align-items: center; gap: var(--space-3); }
+.onboard-link { flex: 1; min-height: 44px; color: inherit; text-decoration: none; }
+.onboard-link:hover .bold { text-decoration: underline; }
+.onboard-link > svg:last-child { transition: transform var(--dur-fast) var(--ease-standard); }
+.onboard-link:hover > svg:last-child { transform: translateX(3px); }
+.onboard-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.onboard-icon { flex: none; color: var(--muted); transition: color var(--dur-med) var(--ease), transform var(--dur-med) var(--ease-spring); }
+.onboard-icon.done { color: var(--success); }
+.onboard-icon.waiting { color: var(--warning); }
+.onboard-done-title { color: var(--muted); text-decoration: line-through; }
+
+/* PWA Add to Home Screen step-by-step guides */
+.pwa-guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.pwa-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-2);
+}
+.pwa-guide-step-num {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-ink, #ffffff);
+  font-weight: 700;
+  font-size: var(--fs-xs, 12px);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.pwa-guide-step-content {
+  flex: 1;
+  font-size: var(--fs-sm, 14px);
+  line-height: 1.5;
+}
+
+.pwa-step2-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-2);
+  text-align: left;
+}
+
+.notif-push-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.notif-push-banner-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.notif-push-banner-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--primary-soft);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.notif-push-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+
+/* ---- Not found: clean centred ---- */
+.not-found-page {
+  min-height: calc(100vh - 100px);
+  display: grid;
+  place-items: center;
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+}
+.not-found-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* Cloudflare Turnstile human verification widget */
+.turnstile-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.turnstile-slot {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}

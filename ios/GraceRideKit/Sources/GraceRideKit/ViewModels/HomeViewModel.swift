@@ -5,7 +5,6 @@ import Observation
 @Observable
 public final class HomeViewModel {
     private let container: AppContainer
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
     nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
     nonisolated(unsafe) private var networkTask: Task<Void, Never>?
 
@@ -43,7 +42,6 @@ public final class HomeViewModel {
     }
 
     deinit {
-        loadTask?.cancel()
         realtimeTask?.cancel()
         networkTask?.cancel()
     }
@@ -77,7 +75,6 @@ public final class HomeViewModel {
     }
 
     private func load(first: Bool) async {
-        loadTask?.cancel()
         loading = first && me == nil
         refreshing = !first
 

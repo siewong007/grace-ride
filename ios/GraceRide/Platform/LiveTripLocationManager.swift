@@ -202,6 +202,10 @@ public final class LiveTripLocationManager: NSObject, CLLocationManagerDelegate 
         authorizationStatus = current
         guard current == .notDetermined else { return current }
         return await withCheckedContinuation { cont in
+            if let prev = self.authContinuation {
+                self.authContinuation = nil
+                prev.resume(returning: self.manager.authorizationStatus)
+            }
             self.authContinuation = cont
             self.manager.requestWhenInUseAuthorization()
         }

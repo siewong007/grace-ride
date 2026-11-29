@@ -499,7 +499,9 @@ pub fn require_one(u: &CurrentUser, any: &[(Page, Act)]) -> AppResult<()> {
 }
 
 pub fn fmt_rm(cents: i64) -> String {
-    format!("RM {}.{:02}", cents / 100, (cents % 100).abs())
+    let abs = cents.unsigned_abs();
+    let sign = if cents < 0 { "-" } else { "" };
+    format!("{sign}RM {}.{:02}", abs / 100, abs % 100)
 }
 
 /// Escape `%`, `_`, and `\` for `ILIKE ... ESCAPE '\'`.
@@ -616,5 +618,15 @@ mod phone_key_tests {
         assert!(check_phone(Lang::En, "012-345 6789").is_ok());
         assert!(check_phone(Lang::En, "123").is_err());
         assert!(check_phone(Lang::En, &"1".repeat(21)).is_err());
+    }
+
+    #[test]
+    fn fmt_rm_preserves_sign_on_sub_ringgit_negative_amounts() {
+        use super::fmt_rm;
+        assert_eq!(fmt_rm(0), "RM 0.00");
+        assert_eq!(fmt_rm(50), "RM 0.50");
+        assert_eq!(fmt_rm(-50), "-RM 0.50");
+        assert_eq!(fmt_rm(1250), "RM 12.50");
+        assert_eq!(fmt_rm(-1250), "-RM 12.50");
     }
 }

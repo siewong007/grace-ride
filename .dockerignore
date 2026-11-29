@@ -12,6 +12,7 @@ frontend/dist
 
 # Local backups, archives & indexes
 backups
+osrm-data
 .codegraph
 *.zip
 *.mp4

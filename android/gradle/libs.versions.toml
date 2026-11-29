@@ -9,7 +9,6 @@ navigation = "2.9.5"
 retrofit = "2.11.0"
 okhttp = "4.12.0"
 serializationJson = "1.9.0"
-retrofitKxConverter = "1.0.0"
 coroutines = "1.11.0"
 coil = "2.7.0"
 browser = "1.9.0"
@@ -53,7 +52,7 @@ zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCo
 play-services-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version.ref = "codeScanner" }
 androidx-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
-retrofit-kx-serialization = { group = "com.jakewharton.retrofit", name = "retrofit2-kotlinx-serialization-converter", version.ref = "retrofitKxConverter" }
+retrofit-kx-serialization = { group = "com.squareup.retrofit2", name = "converter-kotlinx-serialization", version.ref = "retrofit" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-sse = { group = "com.squareup.okhttp3", name = "okhttp-sse", version.ref = "okhttp" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }

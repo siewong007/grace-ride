@@ -27,15 +27,7 @@ pub(crate) use reports::{parse_report_month, BADGE_KEYS};
 
 /// Escape LIKE wildcards so a search term is matched literally.
 pub(super) fn like_pattern(q: &str) -> String {
-    let esc: String = q
-        .trim()
-        .chars()
-        .flat_map(|c| match c {
-            '%' | '_' | '\\' => vec!['\\', c],
-            _ => vec![c],
-        })
-        .collect();
-    format!("%{esc}%")
+    format!("%{}%", crate::util::escape_like(q.trim()))
 }
 
 pub fn router() -> Router<AppState> {

@@ -51,7 +51,6 @@ import FamilySection from './family/FamilySection';
 import ProxyRidersSection from './family/ProxyRidersSection';
 import SavedAddressesSection from './SavedAddressesSection';
 import type { SavedPlace } from '../types/domain';
-import QRCode from 'qrcode';
 import { useTranslation } from 'react-i18next';
 
 type SectionKey = 'personal' | 'preferences' | 'places' | 'calendar' | 'security';
@@ -1479,7 +1478,11 @@ function TotpModal({
   // The QR is drawn in the browser from the otpauth link, so the secret never goes to a third party.
   useEffect(() => {
     let live = true;
-    QRCode.toDataURL(url, { margin: 1, width: 192, errorCorrectionLevel: 'M' })
+    import('qrcode')
+      .then((mod) => {
+        const toDataURL = (mod as unknown as { default?: typeof mod }).default?.toDataURL ?? mod.toDataURL;
+        return toDataURL(url, { margin: 1, width: 192, errorCorrectionLevel: 'M' });
+      })
       .then((d) => live && setQr(d))
       .catch(() => live && setQr(null));
     return () => {

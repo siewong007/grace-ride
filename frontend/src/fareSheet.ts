@@ -1,4 +1,5 @@
 import type { AreaFare, FareArea } from './pages/admin/AreaFares';
+import { escapeCsvCell, triggerBlobDownload } from './lib/download';
 import {
   buildXlsxWorkbook,
   colIndexToLetters,
@@ -77,30 +78,6 @@ export function isValidAreaName(s: string): boolean {
     if (code < 32 || code === 127) return false;
   }
   return true;
-}
-
-function escapeCsvCell(s: string): string {
-  const trimmed = s.trimStart();
-  const neutralized =
-    s.startsWith('\t') ||
-    s.startsWith('\r') ||
-    trimmed.startsWith('=') ||
-    trimmed.startsWith('+') ||
-    trimmed.startsWith('-') ||
-    trimmed.startsWith('@') ||
-    trimmed.startsWith('|') ||
-    trimmed.startsWith('%')
-      ? `'${s}`
-      : s;
-  if (
-    neutralized.includes(',') ||
-    neutralized.includes('"') ||
-    neutralized.includes('\n') ||
-    neutralized.includes('\r')
-  ) {
-    return `"${neutralized.replace(/"/g, '""')}"`;
-  }
-  return neutralized;
 }
 
 export function buildFaresCsv(
@@ -787,13 +764,4 @@ export async function readFareFile(
   };
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
+export { triggerBlobDownload };

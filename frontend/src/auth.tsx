@@ -144,8 +144,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const granted = useMemo(() => new Set(me?.permissions ?? []), [me?.permissions]);
   const can = useCallback((page: PageKey, act: Act = 'view') => granted.has(`${page}.${act}`), [granted]);
+  const ctxValue = useMemo(
+    () => ({ me, loading, refresh, clearLocalAuth, can }),
+    [me, loading, refresh, clearLocalAuth, can],
+  );
 
-  return <Ctx.Provider value={{ me, loading, refresh, clearLocalAuth, can }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={ctxValue}>{children}</Ctx.Provider>;
 }
 
 export const useAuth = () => useContext(Ctx);

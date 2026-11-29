@@ -51,8 +51,4 @@ public enum GrColors {
     public static let infoSoft = Color.adaptive(light: 0xEEF3FB, dark: 0x1B2432)
 
     public static let brandRed = Color(hex: 0xE8462F)
-
-    public static let surfaceColors: (bg: Color, card: Color, subtle: Color, border: Color, text: Color, muted: Color) = (
-        bg, surfaceLowest, surface2, border, text, muted
-    )
 }

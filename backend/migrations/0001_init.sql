@@ -1,41 +1,39 @@
--- 恩典同行 Grace Ride — schema
+-- 恩典同行 Grace Ride — canonical database schema
 --
--- One migration creates the whole schema and the reference rows the API expects
--- (reimbursement rates and system settings). Demo members are inserted by seed::run.
+-- Single baseline schema migration (`0001_init.sql`). Reference data (system
+-- settings, default service areas, built-in groups, starter help guides) lives
+-- in `backend/seed.sql`, applied right after migrations (`lib.rs`). Dev/test
+-- demo fixtures live in `backend/src/seed/`.
 --
--- It replaced six earlier histories on 2026-11-17, and on 2026-11-21 it absorbed
--- every later numbered file (0002–0025) into this one. Consolidating fixes databases
--- whose history was numbered by a sibling branch (families ran as 0015 there, 0021
--- here): their recorded 0001 no longer matches, so the history is cleared and this
--- script replays over the existing tables. A database whose recorded 0001 is not this
--- file has its _sqlx_migrations history cleared at start-up and this script runs over
--- the existing tables (lib.rs::classify_history). So every statement here must be
--- repeatable and must keep existing rows:
---   • CREATE … IF NOT EXISTS, ADD COLUMN IF NOT EXISTS, guarded DO blocks;
---   • no DROP COLUMN, no TRUNCATE, no unguarded DELETE;
---   • a rule that existing rows might break is added NOT VALID, then validated; a
---     failed validation is a warning, not a failed deploy. Find those rules with
---     SELECT conrelid::regclass, conname FROM pg_constraint WHERE NOT convalidated;
--- This file is frozen again (tests/schema_baseline.rs). Later changes are 0002, 0003, …
+-- Migration policy:
+--   • Put new incremental changes in numbered files `0002_<name>.sql`, `0003_…`.
+--   • Keep this file frozen (`tests/schema_baseline.rs` pins its SHA-256).
+--   • Whenever you intentionally reset/squash migrations back into one script,
+--     `lib.rs::classify_history` detects the updated `0001` checksum on existing
+--     databases, clears `_sqlx_migrations`, and replays this idempotent script
+--     without losing rows:
+--       – CREATE … IF NOT EXISTS, ADD COLUMN IF NOT EXISTS, guarded DO blocks;
+--       – no DROP COLUMN, no TRUNCATE, no DELETE of live user rows;
+--       – CHECK/FK rules that existing rows might break are added NOT VALID and
+--         validated via `pg_temp.add_check` (check violations warn instead of
+--         aborting startup; inspect with
+--         SELECT conrelid::regclass, conname FROM pg_constraint WHERE NOT convalidated).
 --
 -- Conventions:
---   • Times are local text, YYYY-MM-DD"T"HH24:MI[:SS], in the app's zone. The zone is
---     APP_TIMEZONE (default Asia/Kuala_Lumpur); the app copies it into
---     system_settings.timezone, and app_now() writes in it.
---   • Money is integer cents (RM 0.01)
---   • Booleans are BIGINT 0/1, except geocode_cache.approx,
---     guide_workflows.published and guide_feedback.helpful (BOOLEAN)
---   • Role lists are comma-separated TEXT on users.roles; member_roles mirrors them
---   • Emails are stored lowercase
---   • demo_batch stamps seed rows so they can be wiped without touching live data
+--   • Times are local text `YYYY-MM-DD"T"HH24:MI[:SS]` in `APP_TIMEZONE`
+--     (default `Asia/Kuala_Lumpur`, synced into `system_settings.timezone`).
+--   • Money is integer cents (RM 0.01).
+--   • Booleans are `BIGINT 0/1`, except `biometric_credentials.attested`,
+--     `geocode_cache.approx`, `guide_workflows.published`, `guide_feedback.helpful`.
+--   • Role lists are comma-separated TEXT on `users.roles`; `member_roles` mirrors them.
+--   • Emails are stored lowercase.
+--   • `demo_batch` stamps synthetic seed rows so `seed reset` never touches live data.
 
 -- =====================================================================
--- Helpers
+-- 1. Session & Upgrade Helper Functions
 -- =====================================================================
 
--- "Now" as the app stores it: local text in the zone recorded in
--- system_settings.timezone. Used as the default for every created_at/updated_at,
--- so a row written from psql gets the same kind of time as one written by the app.
+-- "Now" as the app stores it: local text in `system_settings.timezone`.
 CREATE OR REPLACE FUNCTION app_now() RETURNS text
 LANGUAGE plpgsql STABLE
 SET search_path FROM CURRENT
@@ -49,8 +47,8 @@ BEGIN
 END
 $$;
 
--- Add a CHECK rule that holds for new rows at once, then validate existing rows.
--- An existing row that breaks it leaves the rule unvalidated, with a warning.
+-- Add a CHECK rule for new rows immediately, then validate existing rows.
+-- Failed validation on legacy data warns and leaves `NOT convalidated`.
 CREATE OR REPLACE FUNCTION pg_temp.add_check(tbl regclass, name text, expr text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -67,7 +65,7 @@ BEGIN
 END
 $$;
 
--- Text that was meant to be JSON; anything that isn't is kept as a JSON string.
+-- Convert legacy text to JSONB, wrapping non-JSON strings safely.
 CREATE OR REPLACE FUNCTION pg_temp.as_jsonb(v text, what text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -79,8 +77,10 @@ END
 $$;
 
 -- =====================================================================
--- Demo seed bookkeeping (referenced by demo_batch foreign keys below)
+-- 2. Canonical Table Definitions (Final Production Shape)
 -- =====================================================================
+
+-- --- Seed Bookkeeping ---
 
 CREATE TABLE IF NOT EXISTS demo_batches (
     batch      TEXT NOT NULL PRIMARY KEY,
@@ -89,36 +89,44 @@ CREATE TABLE IF NOT EXISTS demo_batches (
     created_at TEXT NOT NULL DEFAULT (app_now())
 );
 
--- =====================================================================
--- Auth & members
--- =====================================================================
+-- --- Auth, Members & Credentials ---
 
 CREATE TABLE IF NOT EXISTS users (
-    id              BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    name            TEXT NOT NULL,
-    email           TEXT NOT NULL UNIQUE,
-    verification_token TEXT,
+    id                         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name                       TEXT NOT NULL,
+    email                      TEXT NOT NULL UNIQUE,
+    verification_token         TEXT,
     verification_token_expires TEXT,
-    phone           TEXT NOT NULL DEFAULT '',
-    photo_file_id   BIGINT,                         -- soft ref to files.id (set after upload)
-    roles           TEXT NOT NULL DEFAULT '',       -- comma-separated role keys
-    status          TEXT NOT NULL DEFAULT 'active', -- active | pending | disabled
-    password_hash   TEXT,
-    totp_secret     TEXT,
-    totp_enabled    BIGINT NOT NULL DEFAULT 0,
-    totp_last_step  BIGINT NOT NULL DEFAULT 0,
-    webauthn_uuid   TEXT NOT NULL,
-    badges_opt_out  BIGINT NOT NULL DEFAULT 0,
-    carpool_enabled BIGINT NOT NULL DEFAULT 0,
-    spare_seats     BIGINT NOT NULL DEFAULT 1,
-    lang            TEXT NOT NULL DEFAULT 'zh' CHECK (lang IN ('zh','en')),
-    terms_accepted_at TEXT,
-    demo_batch      TEXT,
-    created_at      TEXT NOT NULL DEFAULT (app_now()),
-    readiness_prompt_mins BIGINT NOT NULL DEFAULT 45,
-    gate_wait_mins  BIGINT NOT NULL DEFAULT 5,
-    totp_backup_codes TEXT,
-    auto_lock_mins  BIGINT NOT NULL DEFAULT 0,
+    phone                      TEXT NOT NULL DEFAULT '',
+    photo_file_id              BIGINT,                         -- FK added after `files`
+    roles                      TEXT NOT NULL DEFAULT '',       -- comma-separated role keys
+    status                     TEXT NOT NULL DEFAULT 'active', -- active | pending | disabled
+    password_hash              TEXT,
+    totp_secret                TEXT,
+    totp_enabled               BIGINT NOT NULL DEFAULT 0,
+    totp_last_step             BIGINT NOT NULL DEFAULT 0,
+    totp_backup_codes          TEXT,
+    webauthn_uuid              TEXT NOT NULL,
+    badges_opt_out             BIGINT NOT NULL DEFAULT 0,
+    carpool_enabled            BIGINT NOT NULL DEFAULT 0,
+    spare_seats                BIGINT NOT NULL DEFAULT 1,
+    lang                       TEXT NOT NULL DEFAULT 'zh' CHECK (lang IN ('zh', 'en')),
+    terms_accepted_at          TEXT,
+    terms_version              INTEGER NOT NULL DEFAULT 3,
+    readiness_prompt_mins      BIGINT NOT NULL DEFAULT 45,
+    gate_wait_mins             BIGINT NOT NULL DEFAULT 5,
+    auto_lock_mins             BIGINT NOT NULL DEFAULT 0,
+    caregiver_user_id          BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    telegram_chat_id           TEXT NOT NULL DEFAULT '',
+    whatsapp_opt_in            BIGINT NOT NULL DEFAULT 0,
+    push_opt_in                BIGINT NOT NULL DEFAULT 1,
+    calendar_token_hash        TEXT,
+    onboarding_dismissed_at    TEXT,
+    avatar_color               TEXT,
+    avatar_icon                TEXT,
+    last_privileged_at         TEXT,
+    demo_batch                 TEXT,
+    created_at                 TEXT NOT NULL DEFAULT (app_now()),
     CONSTRAINT chk_users_phone CHECK (
         phone = '' OR (length(trim(phone)) >= 10 AND length(trim(phone)) <= 20)
     ),
@@ -132,71 +140,79 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE TABLE IF NOT EXISTS vehicles (
-    user_id      BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    model        TEXT NOT NULL,
-    color        TEXT NOT NULL,
-    plate        TEXT NOT NULL,
-    seats        BIGINT NOT NULL DEFAULT 4,
-    demo_batch   TEXT,
-    vehicle_type TEXT NOT NULL DEFAULT 'standard' CHECK (vehicle_type IN ('standard', 'other')),
-    CONSTRAINT chk_vehicle_seats CHECK (seats > 0 AND seats <= 8),
+    id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    model         TEXT NOT NULL,
+    color         TEXT NOT NULL,
+    plate         TEXT NOT NULL,
+    seats         BIGINT NOT NULL DEFAULT 4,
+    vehicle_type  TEXT NOT NULL DEFAULT 'standard' CHECK (vehicle_type IN ('standard', 'other')),
+    is_active     BIGINT NOT NULL DEFAULT 1,
+    wheelchair_ok BIGINT NOT NULL DEFAULT 0,
+    low_step      BIGINT NOT NULL DEFAULT 0,
+    child_seat    BIGINT NOT NULL DEFAULT 0,
+    demo_batch    TEXT,
+    created_at    TEXT NOT NULL DEFAULT (app_now()),
+    updated_at    TEXT NOT NULL DEFAULT (app_now()),
+    CONSTRAINT chk_vehicle_seats CHECK (seats >= 1 AND seats <= 9),
     CONSTRAINT chk_vehicle_color CHECK (length(trim(color)) >= 1),
     CONSTRAINT chk_vehicle_plate CHECK (length(trim(plate)) >= 1),
     CONSTRAINT fk_vehicles_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
-CREATE TABLE IF NOT EXISTS invites (
-    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    token       TEXT NOT NULL UNIQUE,
-    kind        TEXT NOT NULL DEFAULT 'invite',    -- invite | recovery
-    email       TEXT NOT NULL,
-    name        TEXT NOT NULL DEFAULT '',
-    roles       TEXT NOT NULL DEFAULT '',
-    group_ids   JSONB NOT NULL DEFAULT '[]'::jsonb, -- group ids the invite adds
-    user_id     BIGINT REFERENCES users(id),       -- set for recovery invites
-    created_by  BIGINT NOT NULL REFERENCES users(id),
-    expires_at  TEXT NOT NULL,
-    used_at     TEXT,
-    demo_batch  TEXT,
-    created_at  TEXT NOT NULL DEFAULT (app_now()),
-    CONSTRAINT fk_invites_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
-);
-
 CREATE TABLE IF NOT EXISTS passkeys (
-    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    cred_id     TEXT NOT NULL UNIQUE,
-    passkey     TEXT NOT NULL,
-    label       TEXT NOT NULL DEFAULT '',
-    demo_batch  TEXT,
-    created_at  TEXT NOT NULL DEFAULT (app_now()),
-    last_used   TEXT,
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    cred_id    TEXT NOT NULL UNIQUE,
+    passkey    TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    demo_batch TEXT,
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    last_used  TEXT,
     CONSTRAINT chk_passkey_label CHECK (length(trim(label)) >= 0),
     CONSTRAINT fk_passkeys_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
-CREATE TABLE IF NOT EXISTS sessions (
-    token       TEXT PRIMARY KEY,                  -- SHA-256 hash of the cookie value
-    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    mfa_ok      BIGINT NOT NULL DEFAULT 0,
-    expires_at  TEXT NOT NULL,
-    created_at  TEXT NOT NULL DEFAULT (app_now())
+CREATE TABLE IF NOT EXISTS biometric_credentials (
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    cred_id    TEXT NOT NULL UNIQUE,
+    public_key BYTEA NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    attested   BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    last_used  TEXT,
+    updated_at TEXT NOT NULL DEFAULT (app_now()),
+    CONSTRAINT chk_biometric_cred_id CHECK (length(trim(cred_id)) >= 16 AND length(trim(cred_id)) <= 128),
+    CONSTRAINT chk_biometric_pubkey_len CHECK (octet_length(public_key) = 65),
+    CONSTRAINT chk_biometric_label CHECK (char_length(label) <= 60)
 );
 
--- user_id has no foreign key: a sign-in for an unknown email still gets a decoy challenge.
+CREATE TABLE IF NOT EXISTS sessions (
+    token                TEXT PRIMARY KEY,                  -- SHA-256 hash of cookie value
+    user_id              BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mfa_ok               BIGINT NOT NULL DEFAULT 0,
+    failed_totp_attempts BIGINT NOT NULL DEFAULT 0,
+    locked_at            TEXT,
+    last_seen_at         TEXT NOT NULL DEFAULT (app_now()),
+    expires_at           TEXT NOT NULL,
+    created_at           TEXT NOT NULL DEFAULT (app_now())
+);
+
+-- `user_id` has no FK so unknown emails still receive a decoy challenge.
 CREATE TABLE IF NOT EXISTS auth_challenges (
-    id          TEXT PRIMARY KEY,
-    user_id     BIGINT NOT NULL,
-    kind        TEXT NOT NULL,                     -- reg | auth
-    state       TEXT NOT NULL,
-    created_at  TEXT NOT NULL DEFAULT (app_now())
+    id         TEXT PRIMARY KEY,
+    user_id    BIGINT NOT NULL,
+    kind       TEXT NOT NULL, -- reg | auth | reauth | bio_reg | bio_login | bio_reauth | google_totp
+    state      TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (app_now())
 );
 
 CREATE TABLE IF NOT EXISTS recovery_requests (
     id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     email       TEXT NOT NULL,
     reason      TEXT NOT NULL DEFAULT '',
-    status      TEXT NOT NULL DEFAULT 'pending',   -- pending | awaiting_second | approved | rejected | superseded
+    status      TEXT NOT NULL DEFAULT 'pending', -- pending | awaiting_second | approved | rejected | superseded
     resolved_by BIGINT REFERENCES users(id),
     created_at  TEXT NOT NULL DEFAULT (app_now())
 );
@@ -209,8 +225,16 @@ CREATE TABLE IF NOT EXISTS login_failures (
 );
 
 CREATE TABLE IF NOT EXISTS oauth_states (
-    state      TEXT PRIMARY KEY,
-    created_at TEXT NOT NULL DEFAULT (app_now())
+    state         TEXT PRIMARY KEY,
+    purpose       TEXT NOT NULL DEFAULT 'login',
+    user_id       BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    code_verifier TEXT NOT NULL DEFAULT '',
+    redirect_to   TEXT NOT NULL DEFAULT '/',
+    lang          TEXT NOT NULL DEFAULT 'zh',
+    email_hint    TEXT NOT NULL DEFAULT '',
+    nonce_hash    TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (app_now()),
+    CONSTRAINT chk_oauth_states_purpose CHECK (purpose IN ('login', 'link', 'password_reset'))
 );
 
 CREATE TABLE IF NOT EXISTS oauth_accounts (
@@ -223,15 +247,30 @@ CREATE TABLE IF NOT EXISTS oauth_accounts (
     UNIQUE (provider, provider_user_id)
 );
 
--- =====================================================================
--- Geography & groups
--- =====================================================================
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (app_now())
+);
+
+-- --- Geography, Groups & Families ---
 
 CREATE TABLE IF NOT EXISTS areas (
     id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE,
     active     BIGINT NOT NULL DEFAULT 1,
     demo_batch TEXT
+);
+
+CREATE TABLE IF NOT EXISTS area_fares (
+    id           BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    area_a_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    area_b_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
+    updated_at   TEXT NOT NULL DEFAULT (app_now()),
+    CONSTRAINT chk_area_fares_order CHECK (area_a_id <= area_b_id),
+    CONSTRAINT uq_area_fares_pair UNIQUE (area_a_id, area_b_id)
 );
 
 CREATE TABLE IF NOT EXISTS driver_areas (
@@ -245,11 +284,10 @@ CREATE TABLE IF NOT EXISTS groups (
     id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '',
-    is_all      BIGINT NOT NULL DEFAULT 0,         -- "全体会员": every active member is in it
-    demo_batch  TEXT,
+    is_all      BIGINT NOT NULL DEFAULT 0, -- built-in "全体会员"
+    is_visitor  BIGINT NOT NULL DEFAULT 0, -- built-in "访客"
     parent_id   BIGINT REFERENCES groups(id) ON DELETE SET NULL,
-    -- The built-in group visitors join as. Not a driving group: visitor rides match the host's group.
-    is_visitor  BIGINT NOT NULL DEFAULT 0
+    demo_batch  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS group_members (
@@ -259,9 +297,47 @@ CREATE TABLE IF NOT EXISTS group_members (
     PRIMARY KEY (group_id, user_id)
 );
 
--- =====================================================================
--- Files
--- =====================================================================
+CREATE TABLE IF NOT EXISTS families (
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name       TEXT NOT NULL,
+    owner_id   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS family_members (
+    family_id  BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    PRIMARY KEY (family_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS family_requests (
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    family_id  BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS invites (
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    token      TEXT NOT NULL UNIQUE,
+    kind       TEXT NOT NULL DEFAULT 'invite', -- invite | recovery | family
+    email      TEXT NOT NULL,
+    name       TEXT NOT NULL DEFAULT '',
+    phone      TEXT NOT NULL DEFAULT '',
+    roles      TEXT NOT NULL DEFAULT '',
+    group_ids  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    family_id  BIGINT REFERENCES families(id) ON DELETE CASCADE,
+    user_id    BIGINT REFERENCES users(id),
+    created_by BIGINT NOT NULL REFERENCES users(id),
+    expires_at TEXT NOT NULL,
+    used_at    TEXT,
+    demo_batch TEXT,
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    CONSTRAINT fk_invites_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
+);
+
+-- --- Files & Area Photos ---
 
 CREATE TABLE IF NOT EXISTS files (
     id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
@@ -274,26 +350,43 @@ CREATE TABLE IF NOT EXISTS files (
     created_at    TEXT NOT NULL DEFAULT (app_now())
 );
 
--- =====================================================================
--- Events
--- =====================================================================
+CREATE TABLE IF NOT EXISTS area_photos (
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    area_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    file_id    BIGINT NOT NULL UNIQUE REFERENCES files(id) ON DELETE CASCADE,
+    caption    TEXT NOT NULL DEFAULT '' CHECK (length(caption) <= 120),
+    sort_order BIGINT NOT NULL DEFAULT 0,
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    updated_at TEXT NOT NULL DEFAULT (app_now()),
+    demo_batch TEXT
+);
+
+-- --- Events & Transport Planning ---
 
 CREATE TABLE IF NOT EXISTS events (
-    id               BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    title            TEXT NOT NULL,
-    kind             TEXT NOT NULL DEFAULT 'other', -- badminton | bowling | kayak | walk | other
-    description      TEXT NOT NULL DEFAULT '',
-    starts_at        TEXT NOT NULL,
-    location         TEXT NOT NULL DEFAULT '',
-    capacity         BIGINT NOT NULL DEFAULT 0,    -- 0 = unlimited
-    cost_note        TEXT NOT NULL DEFAULT '',
-    signup_deadline  TEXT,
-    status           TEXT NOT NULL DEFAULT 'published', -- published | cancelled | finished
-    created_by       BIGINT NOT NULL REFERENCES users(id),
-    reminder_sent    BIGINT NOT NULL DEFAULT 0,
-    demo_batch       TEXT,
-    created_at       TEXT NOT NULL DEFAULT (app_now()),
-    CONSTRAINT chk_events_kind CHECK (kind IN ('badminton','bowling','kayak','walk','other')),
+    id                 BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    title              TEXT NOT NULL,
+    kind               TEXT NOT NULL DEFAULT 'other', -- badminton | bowling | kayak | walk | other
+    icon               TEXT,
+    description        TEXT NOT NULL DEFAULT '',
+    starts_at          TEXT NOT NULL,
+    location           TEXT NOT NULL DEFAULT '',
+    area_id            BIGINT REFERENCES areas(id) ON DELETE SET NULL,
+    capacity           BIGINT NOT NULL DEFAULT 0,    -- 0 = unlimited
+    cost_note          TEXT NOT NULL DEFAULT '',
+    signup_deadline    TEXT,
+    status             TEXT NOT NULL DEFAULT 'published', -- draft | published | cancelled | finished
+    photo_file_id      BIGINT,                         -- FK added below
+    attendance_enabled BIGINT NOT NULL DEFAULT 1,
+    checkin_code       TEXT,
+    series_id          TEXT,
+    mileage_claimable  BIGINT NOT NULL DEFAULT 0,
+    created_by         BIGINT NOT NULL REFERENCES users(id),
+    reminder_sent      BIGINT NOT NULL DEFAULT 0,
+    demo_batch         TEXT,
+    created_at         TEXT NOT NULL DEFAULT (app_now()),
+    CONSTRAINT chk_events_kind CHECK (kind IN ('badminton', 'bowling', 'kayak', 'walk', 'other')),
     CONSTRAINT chk_events_capacity CHECK (capacity >= 0),
     CONSTRAINT chk_events_cost_note CHECK (length(cost_note) <= 100),
     CONSTRAINT fk_events_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
@@ -306,7 +399,6 @@ CREATE TABLE IF NOT EXISTS event_groups (
     PRIMARY KEY (event_id, group_id)
 );
 
--- The "joining as" choices an organiser narrowed an event to. None = the audience and its sub-groups.
 CREATE TABLE IF NOT EXISTS event_attribution_groups (
     event_id BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
     group_id BIGINT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
@@ -314,76 +406,115 @@ CREATE TABLE IF NOT EXISTS event_attribution_groups (
 );
 
 CREATE TABLE IF NOT EXISTS event_signups (
-    id           BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    event_id     BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-    user_id      BIGINT NOT NULL REFERENCES users(id),
-    status       TEXT NOT NULL DEFAULT 'going',    -- going | waitlist | cancelled
-    need_ride    BIGINT NOT NULL DEFAULT 0,
-    offer_drive  BIGINT NOT NULL DEFAULT 0,
-    offer_seats  BIGINT NOT NULL DEFAULT 0,
-    attended     BIGINT,                           -- NULL unknown, 0 absent, 1 attended
-    demo_batch   TEXT,
-    created_at   TEXT NOT NULL DEFAULT (app_now()),
-    as_group_id  BIGINT REFERENCES groups(id) ON DELETE SET NULL,
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    event_id       BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    user_id        BIGINT NOT NULL REFERENCES users(id),
+    status         TEXT NOT NULL DEFAULT 'going', -- going | waitlist | cancelled
+    need_ride      BIGINT NOT NULL DEFAULT 0,
+    self_transport BIGINT NOT NULL DEFAULT 0,
+    offer_drive    BIGINT NOT NULL DEFAULT 0,
+    offer_seats    BIGINT NOT NULL DEFAULT 0,
+    attended       BIGINT,                        -- NULL unknown, 0 absent, 1 attended
+    pass_code      TEXT,
+    as_group_id    BIGINT REFERENCES groups(id) ON DELETE SET NULL,
+    demo_batch     TEXT,
+    created_at     TEXT NOT NULL DEFAULT (app_now()),
     UNIQUE (event_id, user_id),
     CONSTRAINT fk_event_signups_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
--- =====================================================================
--- Rides, trips & live location
--- =====================================================================
+CREATE TABLE IF NOT EXISTS event_plan_drafts (
+    id              BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    event_id        BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    version         BIGINT NOT NULL DEFAULT 1,
+    label           TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'draft',
+    assignments     TEXT NOT NULL DEFAULT '[]',
+    visitors        TEXT NOT NULL DEFAULT '[]',
+    created_by      BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    updated_by      BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    locked_by       BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    locked_at       TEXT,
+    lock_expires_at TEXT,
+    submitted_by    BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    submitted_at    TEXT,
+    reviewed_by     BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at     TEXT,
+    review_notes    TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL DEFAULT (app_now()),
+    updated_at      TEXT NOT NULL DEFAULT (app_now())
+);
 
--- A trip is the group of confirmed rides one driver takes to one place together; its
--- id is the id of the ride that started it (routes::rides::assign_trip). The app sets
--- rides.trip_id directly and a trigger adds the trips row first. Deleting a trip
--- removes its chat and unlinks its rides.
+CREATE TABLE IF NOT EXISTS plan_visitors (
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    event_id       BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    name           TEXT NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+    phone          TEXT NOT NULL DEFAULT '',
+    notes          TEXT NOT NULL DEFAULT '',
+    area_id        BIGINT REFERENCES areas(id) ON DELETE SET NULL,
+    pickup_address TEXT NOT NULL DEFAULT '',
+    seats          BIGINT NOT NULL DEFAULT 1 CHECK (seats BETWEEN 1 AND 8),
+    leg            TEXT NOT NULL DEFAULT 'outbound' CHECK (leg IN ('outbound', 'return')),
+    driver_id      BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_by     BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at     TEXT NOT NULL DEFAULT (app_now()),
+    updated_at     TEXT NOT NULL DEFAULT (app_now()),
+    demo_batch     TEXT
+);
+
+-- --- Rides, Trips, Live Tracking & Passes ---
+
 CREATE TABLE IF NOT EXISTS trips (
     id         BIGINT PRIMARY KEY,
     created_at TEXT NOT NULL DEFAULT (app_now())
 );
 
 CREATE TABLE IF NOT EXISTS rides (
-    id                BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    passenger_id      BIGINT NOT NULL REFERENCES users(id),
-    driver_id         BIGINT REFERENCES users(id),
-    event_id          BIGINT REFERENCES events(id),
-    pickup_at         TEXT NOT NULL,
-    pickup_area_id    BIGINT NOT NULL REFERENCES areas(id),
-    pickup_address    TEXT NOT NULL DEFAULT '',
-    destination       TEXT NOT NULL DEFAULT '',
-    seats             BIGINT NOT NULL DEFAULT 1,
-    assistance        TEXT NOT NULL DEFAULT '',
-    notes             TEXT NOT NULL DEFAULT '',
-    status            TEXT NOT NULL DEFAULT 'pending_driver',
-    -- pending_driver → pending_passenger → pending_approval → confirmed → in_progress → completed
-    -- side: pending_driver_confirm | cancelled | no_show | alt_transport
-    trip_id           BIGINT,
-    needs_attention   BIGINT NOT NULL DEFAULT 0,
-    attention_reason  TEXT NOT NULL DEFAULT '',
-    approved_by       BIGINT REFERENCES users(id),
-    started_at        TEXT,
-    picked_up_at      TEXT,
-    completed_at      TEXT,
-    reminder_sent     BIGINT NOT NULL DEFAULT 0,
-    demo_batch        TEXT,
-    created_at        TEXT NOT NULL DEFAULT (app_now()),
-    updated_at        TEXT NOT NULL DEFAULT (app_now()),
-    distance_km       BIGINT,
+    id                         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    passenger_id               BIGINT NOT NULL REFERENCES users(id),
+    driver_id                  BIGINT REFERENCES users(id),
+    event_id                   BIGINT REFERENCES events(id),
+    pickup_at                  TEXT NOT NULL,
+    pickup_area_id             BIGINT NOT NULL REFERENCES areas(id),
+    pickup_address             TEXT NOT NULL DEFAULT '',
+    destination                TEXT NOT NULL DEFAULT '',
+    seats                      BIGINT NOT NULL DEFAULT 1,
+    assistance                 TEXT NOT NULL DEFAULT '',
+    notes                      TEXT NOT NULL DEFAULT '',
+    status                     TEXT NOT NULL DEFAULT 'pending_driver',
+    trip_id                    BIGINT,
+    leg                        TEXT NOT NULL DEFAULT 'outbound',
+    paired_ride_id             BIGINT REFERENCES rides(id) ON DELETE SET NULL,
+    supper_choice              TEXT NOT NULL DEFAULT 'unspecified'
+        CHECK (supper_choice IN ('unspecified', 'supper', 'direct_home')),
+    needs_attention            BIGINT NOT NULL DEFAULT 0,
+    attention_reason           TEXT NOT NULL DEFAULT '',
+    approved_by                BIGINT REFERENCES users(id),
+    started_at                 TEXT,
+    picked_up_at               TEXT,
+    completed_at               TEXT,
+    reminder_sent              BIGINT NOT NULL DEFAULT 0,
+    driver_reminder_sent       BIGINT NOT NULL DEFAULT 0,
+    distance_km                BIGINT,
     reimbursement_amount_cents BIGINT NOT NULL DEFAULT 0,
-    readiness_status  TEXT NOT NULL DEFAULT 'unconfirmed'
+    mileage_receipt_needed     BIGINT NOT NULL DEFAULT 0,
+    reimbursement_excluded     BIGINT NOT NULL DEFAULT 0,
+    readiness_status           TEXT NOT NULL DEFAULT 'unconfirmed'
         CHECK (readiness_status IN ('unconfirmed', 'ready', 'delayed_5m', 'delayed_10m', 'unable_to_join')),
-    readiness_updated_at TEXT,
-    delay_minutes     BIGINT NOT NULL DEFAULT 0,
-    arrived_at_gate_at TEXT,
-    is_proxy          BIGINT NOT NULL DEFAULT 0,
-    rider_name        TEXT NOT NULL DEFAULT '',
-    rider_phone       TEXT NOT NULL DEFAULT '',
-    rider_relationship TEXT NOT NULL DEFAULT '',
-    -- Copied from the signup when the ride is made, so reports keep the group someone came as.
-    as_group_id       BIGINT REFERENCES groups(id) ON DELETE SET NULL,
+    readiness_updated_at       TEXT,
+    delay_minutes              BIGINT NOT NULL DEFAULT 0,
+    arrived_at_gate_at         TEXT,
+    is_proxy                   BIGINT NOT NULL DEFAULT 0,
+    rider_name                 TEXT NOT NULL DEFAULT '',
+    rider_phone                TEXT NOT NULL DEFAULT '',
+    rider_relationship         TEXT NOT NULL DEFAULT '',
+    as_group_id                BIGINT REFERENCES groups(id) ON DELETE SET NULL,
+    demo_batch                 TEXT,
+    created_at                 TEXT NOT NULL DEFAULT (app_now()),
+    updated_at                 TEXT NOT NULL DEFAULT (app_now()),
     CONSTRAINT chk_rides_status CHECK (status IN (
-        'pending_driver','pending_passenger','pending_approval','pending_driver_confirm',
-        'confirmed','in_progress','completed','cancelled','no_show','alt_transport'
+        'pending_driver', 'pending_passenger', 'pending_approval', 'pending_driver_confirm',
+        'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show', 'alt_transport'
     )),
     CONSTRAINT chk_rides_seats CHECK (seats >= 1 AND seats <= 15),
     CONSTRAINT chk_rides_assistance CHECK (
@@ -392,13 +523,55 @@ CREATE TABLE IF NOT EXISTS rides (
     CONSTRAINT fk_rides_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS ride_change_drafts (
+    id                     BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    ride_id                BIGINT NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
+    version                BIGINT NOT NULL DEFAULT 1,
+    action                 TEXT NOT NULL CHECK (action IN ('approve', 'reassign', 'return', 'alt_transport', 'reimbursement_excluded')),
+    driver_id              BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reason                 TEXT NOT NULL DEFAULT '',
+    reimbursement_excluded BIGINT CHECK (reimbursement_excluded IS NULL OR reimbursement_excluded IN (0, 1)),
+    status                 TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'pending_approval', 'approved', 'returned', 'superseded')),
+    created_by             BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    updated_by             BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    locked_by              BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    locked_at              TEXT,
+    lock_expires_at        TEXT,
+    submitted_by           BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    submitted_at           TEXT,
+    reviewed_by            BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at            TEXT,
+    review_notes           TEXT NOT NULL DEFAULT '',
+    created_at             TEXT NOT NULL DEFAULT (app_now()),
+    updated_at             TEXT NOT NULL DEFAULT (app_now())
+);
+
 CREATE TABLE IF NOT EXISTS ride_messages (
     id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    trip_id    BIGINT NOT NULL,                    -- foreign key to trips added below
+    trip_id    BIGINT NOT NULL,                    -- FK to trips added below
     user_id    BIGINT REFERENCES users(id),        -- NULL = system message
     body       TEXT NOT NULL,
     demo_batch TEXT,
     created_at TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS ride_message_reactions (
+    message_id BIGINT NOT NULL REFERENCES ride_messages(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji      TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    updated_at TEXT NOT NULL DEFAULT (app_now()),
+    PRIMARY KEY (message_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS ride_chat_reads (
+    trip_id           BIGINT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    last_delivered_id BIGINT NOT NULL DEFAULT 0,
+    last_read_id      BIGINT NOT NULL DEFAULT 0,
+    created_at        TEXT NOT NULL DEFAULT (app_now()),
+    updated_at        TEXT NOT NULL DEFAULT (app_now()),
+    PRIMARY KEY (trip_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS driver_locations (
@@ -417,24 +590,61 @@ CREATE TABLE IF NOT EXISTS passenger_locations (
     updated_at TEXT NOT NULL DEFAULT (app_now())
 );
 
-CREATE TABLE IF NOT EXISTS proxy_riders (
-    id           BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name         TEXT NOT NULL,
-    phone        TEXT NOT NULL DEFAULT '',
-    relationship TEXT NOT NULL DEFAULT '',
-    notes        TEXT NOT NULL DEFAULT '',
-    created_at   TEXT NOT NULL DEFAULT (app_now()),
-    updated_at   TEXT NOT NULL DEFAULT (app_now())
+CREATE TABLE IF NOT EXISTS saved_places (
+    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label      TEXT NOT NULL,
+    area_id    BIGINT REFERENCES areas(id) ON DELETE SET NULL,
+    address    TEXT NOT NULL,
+    gate_notes TEXT NOT NULL DEFAULT '',
+    lat        DOUBLE PRECISION,
+    lng        DOUBLE PRECISION,
+    is_default BIGINT NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (app_now()),
+    updated_at TEXT NOT NULL DEFAULT (app_now())
 );
 
--- A one-time link for a visitor's journey to an event. Only the token's hash is kept.
+CREATE TABLE IF NOT EXISTS proxy_riders (
+    id                BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name              TEXT NOT NULL,
+    phone             TEXT NOT NULL DEFAULT '',
+    relationship      TEXT NOT NULL DEFAULT '',
+    notes             TEXT NOT NULL DEFAULT '',
+    area_id           BIGINT REFERENCES areas(id) ON DELETE SET NULL,
+    pickup_address    TEXT NOT NULL DEFAULT '',
+    gate_notes        TEXT NOT NULL DEFAULT '',
+    caregiver_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at        TEXT NOT NULL DEFAULT (app_now()),
+    updated_at        TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS recurring_ride_schedules (
+    id                  BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind                TEXT NOT NULL CHECK (kind IN ('passenger', 'driver')),
+    label               TEXT NOT NULL DEFAULT '',
+    weekday             BIGINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    pickup_time         TEXT NOT NULL CHECK (pickup_time ~ '^\d{2}:\d{2}$'),
+    area_id             BIGINT NOT NULL REFERENCES areas(id),
+    pickup_address      TEXT NOT NULL DEFAULT '',
+    destination         TEXT NOT NULL DEFAULT '',
+    seats               BIGINT NOT NULL DEFAULT 1 CHECK (seats BETWEEN 1 AND 8),
+    assistance          TEXT NOT NULL DEFAULT '',
+    notes               TEXT NOT NULL DEFAULT '',
+    lead_days           BIGINT NOT NULL DEFAULT 3 CHECK (lead_days BETWEEN 1 AND 14),
+    active              BIGINT NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    last_generated_date TEXT,
+    created_at          TEXT NOT NULL DEFAULT (app_now()),
+    updated_at          TEXT NOT NULL DEFAULT (app_now())
+);
+
 CREATE TABLE IF NOT EXISTS visitor_passes (
     id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     token_hash    TEXT NOT NULL UNIQUE,
     event_id      BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
     host_id       BIGINT NOT NULL REFERENCES users(id),
-    host_group_id BIGINT NOT NULL REFERENCES groups(id),
+    host_group_id BIGINT REFERENCES groups(id) ON DELETE SET NULL,
     ride_id       BIGINT REFERENCES rides(id) ON DELETE SET NULL,
     name          TEXT NOT NULL,
     phone         TEXT NOT NULL DEFAULT '',
@@ -446,26 +656,103 @@ CREATE TABLE IF NOT EXISTS visitor_passes (
     created_at    TEXT NOT NULL DEFAULT (app_now())
 );
 
--- The browser that claimed a pass. Like `sessions`, keyed by the cookie token's hash.
 CREATE TABLE IF NOT EXISTS visitor_sessions (
     token_hash TEXT PRIMARY KEY,
     pass_id    BIGINT NOT NULL REFERENCES visitor_passes(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL
 );
 
--- =====================================================================
--- Community (notifications, announcements, help, guides)
--- =====================================================================
+CREATE TABLE IF NOT EXISTS caregiver_passes (
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    token_hash  TEXT NOT NULL UNIQUE,
+    ride_id     BIGINT NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
+    created_by  BIGINT NOT NULL REFERENCES users(id),
+    label       TEXT NOT NULL DEFAULT '',
+    valid_until TEXT NOT NULL,
+    closed_at   TEXT,
+    created_at  TEXT NOT NULL DEFAULT (app_now())
+);
+
+-- --- Community, Notifications, Help & Audit ---
 
 CREATE TABLE IF NOT EXISTS notifications (
-    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL DEFAULT '',
+    link        TEXT NOT NULL DEFAULT '',
+    category    TEXT NOT NULL DEFAULT 'general',
+    event_type  TEXT NOT NULL DEFAULT '',
+    priority    TEXT NOT NULL DEFAULT 'normal',
+    entity_type TEXT NOT NULL DEFAULT '',
+    entity_id   BIGINT,
+    read_at     TEXT,
+    demo_batch  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id              BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    notification_id BIGINT REFERENCES notifications(id) ON DELETE SET NULL,
+    user_id         BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel         TEXT NOT NULL,
+    target_id       BIGINT,
+    target_ref      TEXT NOT NULL DEFAULT '',
+    title           TEXT NOT NULL,
+    body            TEXT NOT NULL DEFAULT '',
+    link            TEXT NOT NULL DEFAULT '',
+    category        TEXT NOT NULL DEFAULT 'general',
+    priority        TEXT NOT NULL DEFAULT 'normal',
+    tag             TEXT NOT NULL DEFAULT '',
+    badge_count     BIGINT,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    attempts        BIGINT NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL DEFAULT (app_now()),
+    last_error      TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL DEFAULT (app_now()),
+    delivered_at    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS user_notification_prefs (
+    user_id            BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    muted_categories   TEXT NOT NULL DEFAULT '[]',
+    quiet_hours_start  TEXT NOT NULL DEFAULT '',
+    quiet_hours_end    TEXT NOT NULL DEFAULT '',
+    hide_lock_details  BIGINT NOT NULL DEFAULT 0,
+    driver_remind_mins BIGINT NOT NULL DEFAULT 60,
+    telegram_blocked   BIGINT NOT NULL DEFAULT 0,
+    updated_at         TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id                BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint          TEXT NOT NULL UNIQUE,
+    p256dh            TEXT NOT NULL DEFAULT '',
+    auth              TEXT NOT NULL DEFAULT '',
+    user_agent        TEXT NOT NULL DEFAULT '',
+    last_delivered_at TEXT,
+    device_label      TEXT NOT NULL DEFAULT '',
+    session_token     TEXT REFERENCES sessions(token) ON DELETE CASCADE,
+    created_at        TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS telegram_link_tokens (
+    token_hash TEXT PRIMARY KEY,
     user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title      TEXT NOT NULL,
-    body       TEXT NOT NULL DEFAULT '',
-    link       TEXT NOT NULL DEFAULT '',
-    read_at    TEXT,
-    demo_batch TEXT,
+    expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS mobile_push_tokens (
+    id                BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform          TEXT NOT NULL,
+    provider          TEXT NOT NULL DEFAULT 'fcm',
+    token             TEXT NOT NULL UNIQUE,
+    device_label      TEXT NOT NULL DEFAULT '',
+    last_delivered_at TEXT,
+    created_at        TEXT NOT NULL DEFAULT (app_now())
 );
 
 CREATE TABLE IF NOT EXISTS announcements (
@@ -473,9 +760,16 @@ CREATE TABLE IF NOT EXISTS announcements (
     title      TEXT NOT NULL,
     body       TEXT NOT NULL,
     pinned     BIGINT NOT NULL DEFAULT 0,
+    targeted   BIGINT NOT NULL DEFAULT 0,
     created_by BIGINT NOT NULL REFERENCES users(id),
     demo_batch TEXT,
     created_at TEXT NOT NULL DEFAULT (app_now())
+);
+
+CREATE TABLE IF NOT EXISTS announcement_groups (
+    announcement_id BIGINT NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
+    group_id        BIGINT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (announcement_id, group_id)
 );
 
 CREATE TABLE IF NOT EXISTS help_tickets (
@@ -483,12 +777,12 @@ CREATE TABLE IF NOT EXISTS help_tickets (
     user_id     BIGINT NOT NULL REFERENCES users(id),
     ride_id     BIGINT REFERENCES rides(id),
     subject     TEXT NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'open',      -- open | answered | closed
+    status      TEXT NOT NULL DEFAULT 'open', -- open | answered | closed
+    assignee_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
     demo_batch  TEXT,
     created_at  TEXT NOT NULL DEFAULT (app_now()),
     updated_at  TEXT NOT NULL DEFAULT (app_now()),
-    assignee_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    CONSTRAINT chk_help_tickets_status CHECK (status IN ('open','answered','closed'))
+    CONSTRAINT chk_help_tickets_status CHECK (status IN ('open', 'answered', 'closed'))
 );
 
 CREATE TABLE IF NOT EXISTS help_replies (
@@ -496,20 +790,21 @@ CREATE TABLE IF NOT EXISTS help_replies (
     ticket_id  BIGINT NOT NULL REFERENCES help_tickets(id) ON DELETE CASCADE,
     user_id    BIGINT NOT NULL REFERENCES users(id),
     body       TEXT NOT NULL,
+    file_id    BIGINT REFERENCES files(id) ON DELETE SET NULL,
     demo_batch TEXT,
-    created_at TEXT NOT NULL DEFAULT (app_now()),
-    file_id    BIGINT REFERENCES files(id) ON DELETE SET NULL
+    created_at TEXT NOT NULL DEFAULT (app_now())
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
-    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    actor_id   BIGINT REFERENCES users(id),
-    action     TEXT NOT NULL,
-    entity     TEXT NOT NULL,
-    entity_id  BIGINT,
-    detail     TEXT NOT NULL DEFAULT '',
-    demo_batch TEXT,
-    created_at TEXT NOT NULL DEFAULT (app_now())
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    actor_id    BIGINT REFERENCES users(id),
+    action      TEXT NOT NULL,
+    entity      TEXT NOT NULL,
+    entity_id   BIGINT,
+    entity_name TEXT NOT NULL DEFAULT '',
+    detail      TEXT NOT NULL DEFAULT '',
+    demo_batch  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (app_now())
 );
 
 CREATE TABLE IF NOT EXISTS guide_workflows (
@@ -535,54 +830,72 @@ CREATE TABLE IF NOT EXISTS guide_feedback (
     PRIMARY KEY (guide_id, user_id)
 );
 
--- =====================================================================
--- Finance: reimbursements, rates, event settlements
--- =====================================================================
+-- --- Finance: Payout Batches, Reimbursements & Activity Settlements ---
+
+CREATE TABLE IF NOT EXISTS payout_batches (
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    month       TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    total_cents BIGINT NOT NULL DEFAULT 0,
+    claim_count BIGINT NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid')),
+    paid_ref    TEXT NOT NULL DEFAULT '',
+    created_by  BIGINT NOT NULL REFERENCES users(id),
+    paid_by     BIGINT REFERENCES users(id),
+    paid_at     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (app_now())
+);
 
 CREATE TABLE IF NOT EXISTS reimbursements (
-    id              BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id         BIGINT NOT NULL REFERENCES users(id),
-    ride_id         BIGINT REFERENCES rides(id),
-    amount_cents    BIGINT NOT NULL,
-    description     TEXT NOT NULL DEFAULT '',
-    receipt_file_id BIGINT NOT NULL REFERENCES files(id),
-    payee_name      TEXT NOT NULL DEFAULT '',
-    payee_phone     TEXT NOT NULL DEFAULT '',
-    status          TEXT NOT NULL DEFAULT 'pending', -- pending | returned | rejected | approved | paid
-    review_note     TEXT NOT NULL DEFAULT '',
-    reviewed_by     BIGINT REFERENCES users(id),
-    payee_verified  BIGINT NOT NULL DEFAULT 0,
-    paid_ref        TEXT NOT NULL DEFAULT '',
-    paid_by         BIGINT REFERENCES users(id),
-    paid_at         TEXT,
-    demo_batch      TEXT,
-    created_at      TEXT NOT NULL DEFAULT (app_now()),
-    updated_at      TEXT NOT NULL DEFAULT (app_now()),
+    id                  BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id             BIGINT NOT NULL REFERENCES users(id),
+    ride_id             BIGINT REFERENCES rides(id),
+    event_id            BIGINT REFERENCES events(id) ON DELETE SET NULL,
+    destination_area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL,
+    trip_type           TEXT NOT NULL DEFAULT 'standard',
+    kind                TEXT NOT NULL DEFAULT 'grab',
+    plan_visitor_id     BIGINT REFERENCES plan_visitors(id) ON DELETE RESTRICT,
+    special_reason      TEXT NOT NULL DEFAULT '',
+    requested_by        BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    amount_cents        BIGINT NOT NULL,
+    description         TEXT NOT NULL DEFAULT '',
+    receipt_file_id     BIGINT REFERENCES files(id),
+    payee_name          TEXT NOT NULL DEFAULT '',
+    payee_phone         TEXT NOT NULL DEFAULT '',
+    status              TEXT NOT NULL DEFAULT 'pending', -- pending | returned | rejected | approved | paid
+    review_note         TEXT NOT NULL DEFAULT '',
+    reviewed_by         BIGINT REFERENCES users(id),
+    payee_verified      BIGINT NOT NULL DEFAULT 0,
+    batch_id            BIGINT REFERENCES payout_batches(id) ON DELETE SET NULL,
+    paid_ref            TEXT NOT NULL DEFAULT '',
+    paid_by             BIGINT REFERENCES users(id),
+    paid_at             TEXT,
+    demo_batch          TEXT,
+    created_at          TEXT NOT NULL DEFAULT (app_now()),
+    updated_at          TEXT NOT NULL DEFAULT (app_now()),
     CONSTRAINT chk_reimbursements_status CHECK (
-        status IN ('pending','returned','rejected','approved','paid')
+        status IN ('pending', 'returned', 'rejected', 'approved', 'paid')
     ),
     CONSTRAINT chk_reimbursements_amount CHECK (amount_cents >= 0),
     CONSTRAINT fk_reimbursements_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
--- reimbursement_rates was retired by the area-fares change (former 0016); the
--- DROP below removes it from older databases.
-
 CREATE TABLE IF NOT EXISTS settlements (
-    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    event_id       BIGINT NOT NULL REFERENCES events(id),
-    created_by     BIGINT NOT NULL REFERENCES users(id),
-    title          TEXT NOT NULL,
-    split_mode     TEXT NOT NULL DEFAULT 'equal',  -- equal | custom
-    subsidy_cents  BIGINT NOT NULL DEFAULT 0,
-    payee_name     TEXT NOT NULL DEFAULT '',
-    payee_account  TEXT NOT NULL DEFAULT '',
-    due_date       TEXT,
-    status         TEXT NOT NULL DEFAULT 'draft', -- draft | published | closed
-    version        BIGINT NOT NULL DEFAULT 1,
-    demo_batch     TEXT,
-    created_at     TEXT NOT NULL DEFAULT (app_now()),
-    updated_at     TEXT NOT NULL DEFAULT (app_now()),
+    id               BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    event_id         BIGINT NOT NULL REFERENCES events(id),
+    created_by       BIGINT NOT NULL REFERENCES users(id),
+    title            TEXT NOT NULL,
+    split_mode       TEXT NOT NULL DEFAULT 'equal', -- equal | custom
+    subsidy_cents    BIGINT NOT NULL DEFAULT 0,
+    payee_name       TEXT NOT NULL DEFAULT '',
+    payee_account    TEXT NOT NULL DEFAULT '',
+    payee_qr_file_id BIGINT REFERENCES files(id) ON DELETE SET NULL,
+    due_date         TEXT,
+    status           TEXT NOT NULL DEFAULT 'draft', -- draft | published | closed
+    version          BIGINT NOT NULL DEFAULT 1,
+    demo_batch       TEXT,
+    created_at       TEXT NOT NULL DEFAULT (app_now()),
+    updated_at       TEXT NOT NULL DEFAULT (app_now()),
     CONSTRAINT chk_settlements_subsidy CHECK (subsidy_cents >= 0),
     CONSTRAINT fk_settlements_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
@@ -598,37 +911,36 @@ CREATE TABLE IF NOT EXISTS settlement_items (
 );
 
 CREATE TABLE IF NOT EXISTS settlement_shares (
-    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    settlement_id  BIGINT NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
-    user_id        BIGINT NOT NULL REFERENCES users(id),
-    amount_cents   BIGINT NOT NULL,
-    status         TEXT NOT NULL DEFAULT 'unpaid', -- unpaid | pending | confirmed | needs_info
-    proof_file_id  BIGINT REFERENCES files(id),
-    txn_ref        TEXT NOT NULL DEFAULT '',
-    paid_date      TEXT,
-    note           TEXT NOT NULL DEFAULT '',
-    demo_batch     TEXT,
-    updated_at     TEXT NOT NULL DEFAULT (app_now()),
+    id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    settlement_id BIGINT NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
+    user_id       BIGINT NOT NULL REFERENCES users(id),
+    amount_cents  BIGINT NOT NULL,
+    paid_cents    BIGINT NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'unpaid', -- unpaid | pending | confirmed | needs_info
+    proof_file_id BIGINT REFERENCES files(id),
+    txn_ref       TEXT NOT NULL DEFAULT '',
+    paid_date     TEXT,
+    note          TEXT NOT NULL DEFAULT '',
+    demo_batch    TEXT,
+    updated_at    TEXT NOT NULL DEFAULT (app_now()),
     UNIQUE (settlement_id, user_id),
     CONSTRAINT chk_settlement_shares_amount CHECK (amount_cents >= 0),
     CONSTRAINT fk_settlement_shares_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS settlement_revisions (
-    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    settlement_id  BIGINT NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
-    version        BIGINT NOT NULL,
-    snapshot       JSONB NOT NULL,                 -- the bill as it stood at this revision
-    reason         TEXT NOT NULL DEFAULT '',
-    created_by     BIGINT NOT NULL REFERENCES users(id),
-    demo_batch     TEXT,
-    created_at     TEXT NOT NULL DEFAULT (app_now()),
+    id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    settlement_id BIGINT NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
+    version       BIGINT NOT NULL,
+    snapshot      JSONB NOT NULL,
+    reason        TEXT NOT NULL DEFAULT '',
+    created_by    BIGINT NOT NULL REFERENCES users(id),
+    demo_batch    TEXT,
+    created_at    TEXT NOT NULL DEFAULT (app_now()),
     CONSTRAINT fk_settlement_revisions_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
--- =====================================================================
--- Roles, secrets, geocoding, settings
--- =====================================================================
+-- --- Roles, Secrets, Geocoding & Settings ---
 
 CREATE TABLE IF NOT EXISTS roles (
     key         TEXT PRIMARY KEY CHECK (key ~ '^[a-z][a-z0-9_]{0,31}$'),
@@ -648,15 +960,19 @@ CREATE TABLE IF NOT EXISTS permission_catalog (
     permission TEXT PRIMARY KEY
 );
 
--- One row per member per role they hold, kept in step with users.roles by the
--- triggers below. Permission checks read this table, so a listed name that is not a
--- role grants nothing, and deleting a role removes it from every member at once.
--- The built-in `member` role is held by everyone and is not listed here.
--- (Not named user_roles: an older, narrower table of that name is dropped below.)
 CREATE TABLE IF NOT EXISTS member_roles (
     user_id  BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role_key TEXT   NOT NULL REFERENCES roles(key) ON DELETE CASCADE,
     PRIMARY KEY (user_id, role_key)
+);
+
+CREATE TABLE IF NOT EXISTS user_badge_icons (
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    badge_key  TEXT NOT NULL,
+    icon       TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (app_now()),
+    updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY (user_id, badge_key)
 );
 
 CREATE TABLE IF NOT EXISTS app_secrets (
@@ -679,30 +995,184 @@ CREATE TABLE IF NOT EXISTS system_settings (
     updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL
 );
 
--- The normalised user_roles table only allowed five role names. Membership lives in
--- users.roles (mirrored into member_roles). Drop the leftover if an old database has it.
+-- Retired legacy tables removed from older databases.
 DROP TABLE IF EXISTS user_roles;
+DROP TABLE IF EXISTS reimbursement_rates;
 
 -- =====================================================================
--- Upgrading an older database. CREATE TABLE IF NOT EXISTS leaves an existing table
--- as it was, so columns and types added since the table first appeared are brought
--- in here. On a new database every statement in this section does nothing.
+-- 3. Idempotent Legacy Upgrade Reconciliation (Replay-Safe)
 -- =====================================================================
+-- When replaying `0001_init.sql` over an older database, `CREATE TABLE IF NOT EXISTS`
+-- leaves existing tables untouched. Every column addition, type migration, PK/FK
+-- upgrade, and backfill below reconciles older schemas without dropping rows.
 
+-- 3a. Missing columns added after initial launch
 ALTER TABLE users ADD COLUMN IF NOT EXISTS readiness_prompt_mins BIGINT NOT NULL DEFAULT 45;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS gate_wait_mins BIGINT NOT NULL DEFAULT 5;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_backup_codes TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_lock_mins BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS caregiver_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS whatsapp_opt_in BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS push_opt_in BIGINT NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS calendar_token_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_color TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_icon TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_privileged_at TEXT;
 
-ALTER TABLE vehicles
-    ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT 'standard'
-        CHECK (vehicle_type IN ('standard', 'other'));
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'terms_version'
+    ) THEN
+        ALTER TABLE users ADD COLUMN terms_version INTEGER NOT NULL DEFAULT 3;
+        UPDATE users SET terms_version = 1 WHERE terms_accepted_at IS NOT NULL;
+    ELSE
+        ALTER TABLE users ALTER COLUMN terms_version SET DEFAULT 3;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'onboarding_dismissed_at'
+    ) THEN
+        ALTER TABLE users ADD COLUMN onboarding_dismissed_at TEXT DEFAULT '2026-11-19T00:00:00';
+        ALTER TABLE users ALTER COLUMN onboarding_dismissed_at DROP DEFAULT;
+        UPDATE users SET onboarding_dismissed_at = NULL WHERE status = 'pending';
+    END IF;
+END $$;
+
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS id BIGINT GENERATED BY DEFAULT AS IDENTITY;
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS is_active BIGINT NOT NULL DEFAULT 1;
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT 'standard' CHECK (vehicle_type IN ('standard', 'other'));
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS wheelchair_ok BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS low_step BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS child_seat BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT (app_now());
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT (app_now());
+
+DO $$
+DECLARE
+    pk_name text;
+    pk_cols text[];
+BEGIN
+    SELECT c.conname, array_agg(a.attname::text ORDER BY u.ord)
+    INTO pk_name, pk_cols
+    FROM pg_constraint c
+    CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+    WHERE c.conrelid = 'vehicles'::regclass AND c.contype = 'p'
+    GROUP BY c.conname;
+
+    IF pk_name IS NOT NULL AND pk_cols IS DISTINCT FROM ARRAY['id'] THEN
+        EXECUTE format('ALTER TABLE vehicles DROP CONSTRAINT %I', pk_name);
+        pk_name := NULL;
+    END IF;
+    IF pk_name IS NULL THEN
+        ALTER TABLE vehicles ADD CONSTRAINT vehicles_pkey PRIMARY KEY (id);
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicle_seats'
+          AND pg_get_constraintdef(oid) NOT LIKE '%9%'
+    ) THEN
+        ALTER TABLE vehicles DROP CONSTRAINT chk_vehicle_seats;
+    END IF;
+END $$;
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS locked_at TEXT;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen_at TEXT NOT NULL DEFAULT (app_now());
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS failed_totp_attempts BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE biometric_credentials ADD COLUMN IF NOT EXISTS attested BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE oauth_states
+    ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'login',
+    ADD COLUMN IF NOT EXISTS user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS code_verifier TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS redirect_to TEXT NOT NULL DEFAULT '/',
+    ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'zh',
+    ADD COLUMN IF NOT EXISTS email_hint TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS nonce_hash TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES groups(id) ON DELETE SET NULL;
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS is_visitor BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS family_id BIGINT REFERENCES families(id) ON DELETE CASCADE;
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS photo_file_id BIGINT;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS icon TEXT;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS series_id TEXT;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS mileage_claimable BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'events' AND column_name = 'checkin_code'
+    ) THEN
+        ALTER TABLE events ADD COLUMN attendance_enabled BIGINT NOT NULL DEFAULT 1;
+        ALTER TABLE events ADD COLUMN checkin_code TEXT;
+        UPDATE events
+        SET checkin_code = substr(md5(random()::text || id::text), 1, 10)
+        WHERE checkin_code IS NULL;
+    END IF;
+END $$;
+
+ALTER TABLE event_signups ADD COLUMN IF NOT EXISTS as_group_id BIGINT REFERENCES groups(id) ON DELETE SET NULL;
+ALTER TABLE event_signups ADD COLUMN IF NOT EXISTS self_transport BIGINT NOT NULL DEFAULT 0;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'event_signups' AND column_name = 'pass_code'
+    ) THEN
+        ALTER TABLE event_signups ADD COLUMN pass_code TEXT;
+        UPDATE event_signups
+        SET pass_code = substr(md5(random()::text || id::text), 1, 10)
+        WHERE pass_code IS NULL;
+    END IF;
+END $$;
+
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS id BIGINT GENERATED BY DEFAULT AS IDENTITY;
+DO $$
+DECLARE
+    pk_name text;
+    pk_cols text[];
+BEGIN
+    SELECT c.conname, array_agg(a.attname::text ORDER BY u.ord)
+    INTO pk_name, pk_cols
+    FROM pg_constraint c
+    CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+    WHERE c.conrelid = 'event_plan_drafts'::regclass AND c.contype = 'p'
+    GROUP BY c.conname;
+
+    IF pk_name IS NOT NULL AND pk_cols IS DISTINCT FROM ARRAY['id'] THEN
+        EXECUTE format('ALTER TABLE event_plan_drafts DROP CONSTRAINT %I', pk_name);
+        pk_name := NULL;
+    END IF;
+    IF pk_name IS NULL THEN
+        ALTER TABLE event_plan_drafts ADD PRIMARY KEY (id);
+    END IF;
+END $$;
+
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS visitors TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS locked_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS locked_at TEXT;
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS lock_expires_at TEXT;
+UPDATE event_plan_drafts SET created_by = updated_by WHERE created_by IS NULL;
 
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS distance_km BIGINT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS reimbursement_amount_cents BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE rides
-    ADD COLUMN IF NOT EXISTS readiness_status TEXT NOT NULL DEFAULT 'unconfirmed'
-        CHECK (readiness_status IN ('unconfirmed', 'ready', 'delayed_5m', 'delayed_10m', 'unable_to_join'));
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS readiness_status TEXT NOT NULL DEFAULT 'unconfirmed'
+    CHECK (readiness_status IN ('unconfirmed', 'ready', 'delayed_5m', 'delayed_10m', 'unable_to_join'));
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS readiness_updated_at TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS delay_minutes BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS arrived_at_gate_at TEXT;
@@ -710,23 +1180,80 @@ ALTER TABLE rides ADD COLUMN IF NOT EXISTS is_proxy BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS rider_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS rider_phone TEXT NOT NULL DEFAULT '';
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS rider_relationship TEXT NOT NULL DEFAULT '';
-
-ALTER TABLE help_tickets
-    ADD COLUMN IF NOT EXISTS assignee_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
-ALTER TABLE help_replies
-    ADD COLUMN IF NOT EXISTS file_id BIGINT REFERENCES files(id) ON DELETE SET NULL;
-
-ALTER TABLE guide_workflows
-    ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'staff'
-        CHECK (audience IN ('member', 'staff'));
-
--- Event audiences (docs/superpowers/specs/2026-11-16-event-audience-rides-design.md).
-ALTER TABLE groups ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES groups(id) ON DELETE SET NULL;
-ALTER TABLE groups ADD COLUMN IF NOT EXISTS is_visitor BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE event_signups ADD COLUMN IF NOT EXISTS as_group_id BIGINT REFERENCES groups(id) ON DELETE SET NULL;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS as_group_id BIGINT REFERENCES groups(id) ON DELETE SET NULL;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS leg TEXT NOT NULL DEFAULT 'outbound';
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS paired_ride_id BIGINT REFERENCES rides(id) ON DELETE SET NULL;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS mileage_receipt_needed BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS supper_choice TEXT NOT NULL DEFAULT 'unspecified'
+    CHECK (supper_choice IN ('unspecified', 'supper', 'direct_home'));
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS reimbursement_excluded BIGINT NOT NULL DEFAULT 0;
 
--- JSON kept as JSON (once text). Converted only while the column is still text.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'rides' AND column_name = 'driver_reminder_sent'
+    ) THEN
+        ALTER TABLE rides ADD COLUMN driver_reminder_sent BIGINT NOT NULL DEFAULT 0;
+        UPDATE rides SET driver_reminder_sent = 1 WHERE reminder_sent = 1;
+    END IF;
+END $$;
+
+ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
+ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS pickup_address TEXT NOT NULL DEFAULT '';
+ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS gate_notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS caregiver_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS targeted BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'general';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS event_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS entity_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS entity_id BIGINT;
+
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS last_delivered_at TEXT;
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS device_label TEXT NOT NULL DEFAULT '';
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS session_token TEXT REFERENCES sessions(token) ON DELETE CASCADE;
+
+ALTER TABLE help_tickets ADD COLUMN IF NOT EXISTS assignee_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE help_replies ADD COLUMN IF NOT EXISTS file_id BIGINT REFERENCES files(id) ON DELETE SET NULL;
+
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS entity_name TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE guide_workflows ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'staff' CHECK (audience IN ('member', 'staff'));
+
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS payee_qr_file_id BIGINT REFERENCES files(id) ON DELETE SET NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'settlement_shares' AND column_name = 'paid_cents'
+    ) THEN
+        ALTER TABLE settlement_shares ADD COLUMN paid_cents BIGINT NOT NULL DEFAULT 0;
+        UPDATE settlement_shares
+        SET paid_cents = amount_cents
+        WHERE paid_cents = 0 AND amount_cents > 0 AND status IN ('pending', 'confirmed');
+    END IF;
+END $$;
+
+ALTER TABLE reimbursements ALTER COLUMN receipt_file_id DROP NOT NULL;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'grab';
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS event_id BIGINT REFERENCES events(id) ON DELETE SET NULL;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS destination_area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS trip_type TEXT NOT NULL DEFAULT 'standard';
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS batch_id BIGINT REFERENCES payout_batches(id) ON DELETE SET NULL;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS plan_visitor_id BIGINT;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS special_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS requested_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+
+UPDATE reimbursements r
+SET event_id = rd.event_id
+FROM rides rd
+WHERE r.ride_id = rd.id AND r.event_id IS NULL AND rd.event_id IS NOT NULL;
+
+-- 3b. Text -> JSONB migration for legacy rows
 DO $$
 BEGIN
     IF (SELECT data_type FROM information_schema.columns
@@ -746,10 +1273,9 @@ BEGIN
             USING pg_temp.as_jsonb(group_ids, 'invites.group_ids of invite ' || id);
         ALTER TABLE invites ALTER COLUMN group_ids SET DEFAULT '[]'::jsonb;
     END IF;
-END
-$$;
+END $$;
 
--- Time defaults once named the zone outright. They now follow system_settings.timezone.
+-- 3c. Normalize legacy time defaults & formats to `app_now()`
 DO $$
 DECLARE
     col record;
@@ -761,19 +1287,15 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE %I ALTER COLUMN %I SET DEFAULT app_now()', col.table_name, col.column_name);
     END LOOP;
-END
-$$;
+END $$;
 ALTER TABLE system_settings ALTER COLUMN updated_at SET DEFAULT app_now();
 
--- The first reference settings rows were stamped with CURRENT_TIMESTAMP ("2026-11-17
--- 02:47:48.123+08"), unlike every other time. Rewrite them in the stored format.
 UPDATE system_settings
 SET updated_at = to_char(updated_at::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD"T"HH24:MI:SS')
 WHERE updated_at !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$'
   AND updated_at ~ '^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}';
 
--- Emails are stored lowercase; sign-in lowercases what is typed before looking it up.
--- A lowercase copy that would collide with another account is left alone (warning).
+-- 3d. Normalize mixed-case emails (leaving colliding accounts alone with a warning)
 DO $$
 DECLARE
     clash record;
@@ -789,678 +1311,218 @@ BEGIN
     WHERE u.email <> lower(u.email)
       AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id <> u.id AND o.email = lower(u.email));
     UPDATE recovery_requests SET email = lower(email) WHERE email <> lower(email);
-END
-$$;
+END $$;
 
--- =====================================================================
--- Rules: allowed values, yes/no flags, formats
--- =====================================================================
-
-SELECT pg_temp.add_check('users', 'chk_users_status', $$status IN ('active', 'pending', 'disabled')$$);
-SELECT pg_temp.add_check('users', 'chk_users_email_lower', $$email = lower(email)$$);
-SELECT pg_temp.add_check('recovery_requests', 'chk_recovery_requests_status',
-    $$status IN ('pending', 'awaiting_second', 'approved', 'rejected', 'superseded')$$);
-SELECT pg_temp.add_check('invites', 'chk_invites_kind', $$kind IN ('invite', 'recovery')$$);
-SELECT pg_temp.add_check('invites', 'chk_invites_group_ids', $$jsonb_typeof(group_ids) = 'array'$$);
-SELECT pg_temp.add_check('auth_challenges', 'chk_auth_challenges_kind', $$kind IN ('reg', 'auth')$$);
-SELECT pg_temp.add_check('events', 'chk_events_status', $$status IN ('published', 'cancelled', 'finished')$$);
-SELECT pg_temp.add_check('event_signups', 'chk_event_signups_status', $$status IN ('going', 'waitlist', 'cancelled')$$);
-SELECT pg_temp.add_check('event_signups', 'chk_event_signups_attended', $$attended IS NULL OR attended IN (0, 1)$$);
-SELECT pg_temp.add_check('event_signups', 'chk_event_signups_offer_seats', $$offer_seats >= 0$$);
-SELECT pg_temp.add_check('settlements', 'chk_settlements_status', $$status IN ('draft', 'published', 'closed')$$);
-SELECT pg_temp.add_check('settlements', 'chk_settlements_split_mode', $$split_mode IN ('equal', 'custom')$$);
-SELECT pg_temp.add_check('settlement_items', 'chk_settlement_items_amount', $$amount_cents >= 0$$);
-SELECT pg_temp.add_check('settlement_shares', 'chk_settlement_shares_status',
-    $$status IN ('unpaid', 'pending', 'confirmed', 'needs_info')$$);
-SELECT pg_temp.add_check('visitor_passes', 'chk_visitor_passes_window', $$valid_from <= valid_until$$);
-
-SELECT pg_temp.add_check('sessions', 'chk_sessions_mfa_ok', $$mfa_ok IN (0, 1)$$);
-SELECT pg_temp.add_check('areas', 'chk_areas_active', $$active IN (0, 1)$$);
-SELECT pg_temp.add_check('groups', 'chk_groups_is_all', $$is_all IN (0, 1)$$);
-SELECT pg_temp.add_check('groups', 'chk_groups_is_visitor', $$is_visitor IN (0, 1)$$);
-SELECT pg_temp.add_check('groups', 'chk_groups_not_own_parent', $$parent_id IS NULL OR parent_id <> id$$);
-SELECT pg_temp.add_check('events', 'chk_events_reminder_sent', $$reminder_sent IN (0, 1)$$);
-SELECT pg_temp.add_check('event_signups', 'chk_event_signups_need_ride', $$need_ride IN (0, 1)$$);
-SELECT pg_temp.add_check('event_signups', 'chk_event_signups_offer_drive', $$offer_drive IN (0, 1)$$);
-SELECT pg_temp.add_check('rides', 'chk_rides_needs_attention', $$needs_attention IN (0, 1)$$);
-SELECT pg_temp.add_check('rides', 'chk_rides_reminder_sent', $$reminder_sent IN (0, 1)$$);
-SELECT pg_temp.add_check('rides', 'chk_rides_is_proxy', $$is_proxy IN (0, 1)$$);
-SELECT pg_temp.add_check('rides', 'chk_rides_delay_minutes', $$delay_minutes >= 0$$);
-SELECT pg_temp.add_check('announcements', 'chk_announcements_pinned', $$pinned IN (0, 1)$$);
-SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_payee_verified', $$payee_verified IN (0, 1)$$);
-
--- Times that are compared as text or cast to timestamp must all have one shape;
--- a single stray value would otherwise break every query that casts it.
-SELECT pg_temp.add_check('rides', 'chk_rides_pickup_at_format',
-    $$pickup_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
-SELECT pg_temp.add_check('events', 'chk_events_starts_at_format',
-    $$starts_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
-SELECT pg_temp.add_check('sessions', 'chk_sessions_expires_at_format',
-    $$expires_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
-
--- =====================================================================
--- Trips: every trip in use gets a row, then both references become foreign keys
--- =====================================================================
-
-INSERT INTO trips (id)
-SELECT trip_id FROM rides WHERE trip_id IS NOT NULL
-UNION
-SELECT trip_id FROM ride_messages
-ON CONFLICT (id) DO NOTHING;
-
-CREATE OR REPLACE FUNCTION rides_ensure_trip() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path FROM CURRENT
-AS $$
-BEGIN
-    IF NEW.trip_id IS NOT NULL THEN
-        INSERT INTO trips (id) VALUES (NEW.trip_id) ON CONFLICT (id) DO NOTHING;
-    END IF;
-    RETURN NEW;
-END
-$$;
-
-DROP TRIGGER IF EXISTS trg_rides_ensure_trip ON rides;
-CREATE TRIGGER trg_rides_ensure_trip
-    BEFORE INSERT OR UPDATE OF trip_id ON rides
-    FOR EACH ROW EXECUTE FUNCTION rides_ensure_trip();
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rides'::regclass AND conname = 'fk_rides_trip') THEN
-        ALTER TABLE rides ADD CONSTRAINT fk_rides_trip
-            FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE SET NULL;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'ride_messages'::regclass AND conname = 'fk_ride_messages_trip') THEN
-        ALTER TABLE ride_messages ADD CONSTRAINT fk_ride_messages_trip
-            FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE;
-    END IF;
-END
-$$;
-
--- =====================================================================
--- member_roles: kept in step with users.roles by the database
--- =====================================================================
-
--- Role keys listed in a users.roles value, as perms::parse_roles reads them.
-CREATE OR REPLACE FUNCTION listed_role_keys(listed text) RETURNS text[]
-LANGUAGE sql IMMUTABLE
-SET search_path FROM CURRENT
-AS $$
-    SELECT COALESCE(array_agg(DISTINCT k), '{}')
-    FROM (SELECT trim(x) AS k FROM unnest(string_to_array(COALESCE(listed, ''), ',')) AS x) s
-    WHERE k <> '' AND k <> 'member'
-$$;
-
--- Make one member's rows match their users.roles.
-CREATE OR REPLACE FUNCTION sync_member_roles(uid bigint, listed text) RETURNS void
-LANGUAGE plpgsql
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    keys text[] := listed_role_keys(listed);
-BEGIN
-    DELETE FROM member_roles WHERE user_id = uid AND NOT (role_key = ANY(keys));
-    INSERT INTO member_roles (user_id, role_key)
-    SELECT uid, r.key FROM roles r WHERE r.key = ANY(keys)
-    ON CONFLICT DO NOTHING;
-END
-$$;
-
-CREATE OR REPLACE FUNCTION users_sync_member_roles() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path FROM CURRENT
-AS $$
-BEGIN
-    PERFORM sync_member_roles(NEW.id, NEW.roles);
-    RETURN NULL;
-END
-$$;
-
-DROP TRIGGER IF EXISTS trg_users_sync_member_roles ON users;
-CREATE TRIGGER trg_users_sync_member_roles
-    AFTER INSERT OR UPDATE OF roles ON users
-    FOR EACH ROW EXECUTE FUNCTION users_sync_member_roles();
-
-CREATE OR REPLACE FUNCTION roles_attach_members() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path FROM CURRENT
-AS $$
-BEGIN
-    INSERT INTO member_roles (user_id, role_key)
-    SELECT u.id, NEW.key FROM users u WHERE NEW.key = ANY(listed_role_keys(u.roles))
-    ON CONFLICT DO NOTHING;
-    RETURN NULL;
-END
-$$;
-
-DROP TRIGGER IF EXISTS trg_roles_attach_members ON roles;
-CREATE TRIGGER trg_roles_attach_members
-    AFTER INSERT ON roles
-    FOR EACH ROW EXECUTE FUNCTION roles_attach_members();
-
--- Backfill, and point out names that match no role (they grant nothing).
+-- 3e. Upgrade narrower legacy CHECK constraints when replaying over older DBs
 DO $$
 DECLARE
-    stray record;
+    c record;
 BEGIN
-    PERFORM sync_member_roles(id, roles) FROM users;
-    FOR stray IN
-        SELECT u.id, k FROM users u, unnest(listed_role_keys(u.roles)) AS k
-        WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.key = k)
+    FOR c IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'event_plan_drafts'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%status%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%superseded%'
     LOOP
-        RAISE WARNING 'user % lists role "%", which does not exist; it grants nothing', stray.id, stray.k;
+        EXECUTE format('ALTER TABLE event_plan_drafts DROP CONSTRAINT %I', c.conname);
     END LOOP;
-END
-$$;
 
--- =====================================================================
--- Indexes
--- =====================================================================
+    FOR c IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'reimbursements'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%kind%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%visitor_special%'
+    LOOP
+        EXECUTE format('ALTER TABLE reimbursements DROP CONSTRAINT %I', c.conname);
+    END LOOP;
 
--- Covered by a primary key, a unique constraint or a wider index, or not selective.
-DROP INDEX IF EXISTS idx_event_signups_event_user;  -- UNIQUE (event_id, user_id)
-DROP INDEX IF EXISTS idx_demo_batches_lookup;       -- primary key
-DROP INDEX IF EXISTS idx_reimbursement_rates_type;  -- primary key
-DROP INDEX IF EXISTS idx_group_members_group;       -- primary key (group_id, user_id)
-DROP INDEX IF EXISTS idx_audit_logs_keyset;         -- primary key, scanned backwards
-DROP INDEX IF EXISTS idx_rides_status;              -- idx_rides_status_created
-DROP INDEX IF EXISTS idx_rides_pickup;              -- idx_rides_keyset
-DROP INDEX IF EXISTS idx_reimbursements_status;     -- idx_reimbursements_status_id
-DROP INDEX IF EXISTS idx_notif_user;                -- idx_notifications_unread + keyset
-DROP INDEX IF EXISTS idx_events_kind;               -- five values
-DROP INDEX IF EXISTS idx_events_capacity;
-DROP INDEX IF EXISTS idx_rides_readiness;
-DROP INDEX IF EXISTS idx_users_has_admin_role;      -- a text match that also caught "superadmin"
+    FOR c IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'invites'::regclass AND contype = 'c'
+          AND conname = 'chk_invites_kind'
+          AND pg_get_constraintdef(oid) NOT LIKE '%family%'
+    LOOP
+        EXECUTE format('ALTER TABLE invites DROP CONSTRAINT %I', c.conname);
+    END LOOP;
 
--- Auth and members
-CREATE INDEX IF NOT EXISTS idx_demo_batch_users ON users(demo_batch) WHERE demo_batch IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_users_terms_accepted ON users(terms_accepted_at) WHERE terms_accepted_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone != '';
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
-CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
-CREATE INDEX IF NOT EXISTS idx_login_failures_email ON login_failures(email, created_at);
-CREATE INDEX IF NOT EXISTS idx_oauth_accounts_user ON oauth_accounts(user_id);
-CREATE INDEX IF NOT EXISTS idx_oauth_accounts_email ON oauth_accounts(email);
-CREATE INDEX IF NOT EXISTS idx_member_roles_role ON member_roles(role_key);
-CREATE INDEX IF NOT EXISTS idx_role_permissions_permission ON role_permissions(permission);
-CREATE INDEX IF NOT EXISTS idx_vehicles_plate ON vehicles(plate) WHERE plate != '';
+    FOR c IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'events'::regclass AND contype = 'c'
+          AND conname = 'chk_events_status'
+          AND pg_get_constraintdef(oid) NOT LIKE '%draft%'
+    LOOP
+        EXECUTE format('ALTER TABLE events DROP CONSTRAINT %I', c.conname);
+    END LOOP;
 
--- Groups and areas
-CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
-CREATE INDEX IF NOT EXISTS idx_groups_parent ON groups(parent_id) WHERE parent_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_driver_areas_area ON driver_areas(area_id);
+    FOR c IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'auth_challenges'::regclass AND contype = 'c'
+          AND conname = 'chk_auth_challenges_kind'
+          AND pg_get_constraintdef(oid) NOT LIKE '%google_totp%'
+    LOOP
+        EXECUTE format('ALTER TABLE auth_challenges DROP CONSTRAINT %I', c.conname);
+    END LOOP;
 
--- Events
-CREATE INDEX IF NOT EXISTS idx_demo_batch_events ON events(demo_batch) WHERE demo_batch IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_events_keyset ON events(starts_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_event_groups_group ON event_groups(group_id);
-CREATE INDEX IF NOT EXISTS idx_event_attribution_groups_group ON event_attribution_groups(group_id);
-CREATE INDEX IF NOT EXISTS idx_signups_user ON event_signups(user_id);
-CREATE INDEX IF NOT EXISTS idx_signups_as_group ON event_signups(as_group_id) WHERE as_group_id IS NOT NULL;
+    FOR c IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'mobile_push_tokens'::regclass AND contype = 'c'
+          AND conname = 'chk_mobile_push_provider'
+          AND pg_get_constraintdef(oid) NOT LIKE '%apns%'
+    LOOP
+        EXECUTE format('ALTER TABLE mobile_push_tokens DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+END $$;
 
--- Rides
-CREATE INDEX IF NOT EXISTS idx_rides_driver ON rides(driver_id);
-CREATE INDEX IF NOT EXISTS idx_rides_passenger ON rides(passenger_id);
-CREATE INDEX IF NOT EXISTS idx_rides_trip ON rides(trip_id);
-CREATE INDEX IF NOT EXISTS idx_rides_event ON rides(event_id) WHERE event_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_rides_as_group ON rides(as_group_id) WHERE as_group_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_demo_batch_rides ON rides(demo_batch) WHERE demo_batch IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_rides_status_created ON rides(status, created_at);
-CREATE INDEX IF NOT EXISTS idx_rides_keyset ON rides(pickup_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_rides_driver_active ON rides(driver_id) WHERE driver_id IS NOT NULL AND status = 'confirmed';
-CREATE INDEX IF NOT EXISTS idx_rides_driver_completed ON rides(driver_id, completed_at) WHERE status = 'completed';
-CREATE INDEX IF NOT EXISTS idx_rides_passenger_completed ON rides(passenger_id, completed_at) WHERE status = 'completed';
-CREATE INDEX IF NOT EXISTS idx_rides_is_proxy ON rides(is_proxy) WHERE is_proxy = 1;
-CREATE INDEX IF NOT EXISTS idx_messages_trip ON ride_messages(trip_id, id);
-CREATE INDEX IF NOT EXISTS idx_ride_messages_created ON ride_messages(created_at);
-CREATE INDEX IF NOT EXISTS idx_proxy_riders_user ON proxy_riders(user_id);
-CREATE INDEX IF NOT EXISTS idx_visitor_passes_event ON visitor_passes(event_id);
-CREATE INDEX IF NOT EXISTS idx_visitor_passes_ride ON visitor_passes(ride_id) WHERE ride_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_visitor_sessions_pass ON visitor_sessions(pass_id);
+-- 3f. Deduplicate normalized proxy_riders names (no-op once unique index exists)
+DO $$
+BEGIN
+    IF to_regclass(format('%I.uq_proxy_riders_user_name_norm', current_schema())) IS NULL THEN
+        DELETE FROM proxy_riders p
+        USING (
+            SELECT id,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY user_id, LOWER(BTRIM(name))
+                       ORDER BY (caregiver_user_id IS NOT NULL) DESC, id ASC
+                   ) AS rn
+            FROM proxy_riders
+        ) d
+        WHERE p.id = d.id AND d.rn > 1;
+    END IF;
+END $$;
 
--- Community
-CREATE INDEX IF NOT EXISTS idx_notifications_keyset ON notifications(user_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id) WHERE read_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
-CREATE INDEX IF NOT EXISTS idx_demo_batch_notifications ON notifications(demo_batch) WHERE demo_batch IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_help_tickets_status ON help_tickets(status);
-CREATE INDEX IF NOT EXISTS idx_help_tickets_user ON help_tickets(user_id);
-CREATE INDEX IF NOT EXISTS idx_help_tickets_ride ON help_tickets(ride_id) WHERE ride_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_help_replies_ticket ON help_replies(ticket_id, id);
-CREATE INDEX IF NOT EXISTS idx_help_replies_file ON help_replies(file_id) WHERE file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity, entity_id);
-CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
-CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id) WHERE actor_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_geocode_cache_updated ON geocode_cache(updated_at);
-
--- Finance
-CREATE INDEX IF NOT EXISTS idx_reimbursements_user_id ON reimbursements(user_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_reimbursements_status_id ON reimbursements(status, id DESC);
-CREATE INDEX IF NOT EXISTS idx_reimbursements_ride ON reimbursements(ride_id);
-CREATE INDEX IF NOT EXISTS idx_settlements_event ON settlements(event_id);
-CREATE INDEX IF NOT EXISTS idx_settlements_due_date ON settlements(due_date) WHERE due_date IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_settlement_items_settlement ON settlement_items(settlement_id);
-CREATE INDEX IF NOT EXISTS idx_settlement_revisions_settlement ON settlement_revisions(settlement_id, version DESC);
-CREATE INDEX IF NOT EXISTS idx_shares_user ON settlement_shares(user_id);
-
--- =====================================================================
--- Reference rows. Demo members are not inserted here.
--- =====================================================================
-
--- `timezone` is written by the app at start-up from APP_TIMEZONE.
-INSERT INTO system_settings (key, value)
-VALUES
-    ('audit_retention_days', '730'),
-    ('chat_retention_days', '180'),
-    ('max_live_drivers', '10'),
-    ('session_timeout_mins', '15')
-ON CONFLICT (key) DO NOTHING;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0002_guide_step_links.sql
--- =====================================================================
-
--- Fix seeded help-guide step links that opened a page that cannot load.
---
--- Some seeded steps linked to route patterns instead of pages ("/rides/:id",
--- "/events/:eventId/settle", ...). Following one opened the detail page for the
--- literal id ":id", and the API answered "Not found". One step pointed at the example
--- invite "/invite/example", which fails the same way. Each now points at the list or
--- landing page where the person picks the real item.
---
--- Safe on any database:
---   • the API refuses a step link containing ':' (validate_guide), so every row this
---     touches is untouched seed data, never an editor's work;
---   • only the listed (guide, link) pairs change, and step order is kept;
---   • it matches nothing once the links are fixed, so a replay changes no row.
--- Fresh databases get the corrected links from seed.rs and match no row here.
-
-WITH fixes(slug, old_link, new_link) AS (
-    VALUES
-        ('getting-started',    '/invite/example',         ''),
-        ('track-your-ride',     '/rides/:id',              '/rides'),
-        ('volunteer-driving',   '/rides/:id',              '/drive'),
-        ('join-events',         '/events/:id',             '/events'),
-        ('organise-an-event',   '/events/:id',             '/events'),
-        ('split-activity-costs', '/events/:id/settle',     '/events'),
-        ('pay-your-share',      '/settlements/:id',        '/costs'),
-        ('ask-for-help',        '/help/:id',               '/help'),
-        ('manage-rides',        '/admin/rides/:id',        '/admin/rides'),
-        ('manage-any-event',    '/events/:id',             '/events')
-),
-rebuilt AS (
-    SELECT g.id,
-           jsonb_agg(
-               CASE WHEN f.new_link IS NULL THEN s.step
-                    ELSE jsonb_set(s.step, '{link}', to_jsonb(f.new_link)) END
-               ORDER BY s.ord
-           ) AS steps
-    FROM guide_workflows g
-    CROSS JOIN LATERAL jsonb_array_elements(g.steps) WITH ORDINALITY AS s(step, ord)
-    LEFT JOIN fixes f ON f.slug = g.slug AND f.old_link = s.step ->> 'link'
-    WHERE g.id IN (
-        SELECT g2.id
-        FROM guide_workflows g2
-        CROSS JOIN LATERAL jsonb_array_elements(g2.steps) AS s2(step)
-        JOIN fixes f2 ON f2.slug = g2.slug AND f2.old_link = s2.step ->> 'link'
-    )
-    GROUP BY g.id
+-- 3g. Backfill denormalized audit_logs.entity_name when blank
+UPDATE audit_logs a
+SET entity_name = COALESCE(
+    CASE a.entity
+        WHEN 'user' THEN (SELECT name FROM users WHERE id = a.entity_id)
+        WHEN 'ride' THEN (SELECT p.name FROM rides r JOIN users p ON p.id = r.passenger_id WHERE r.id = a.entity_id)
+        WHEN 'event' THEN (SELECT title FROM events WHERE id = a.entity_id)
+        WHEN 'group' THEN (SELECT name FROM groups WHERE id = a.entity_id)
+        WHEN 'area' THEN (SELECT name FROM areas WHERE id = a.entity_id)
+        WHEN 'settlement' THEN (SELECT title FROM settlements WHERE id = a.entity_id)
+        WHEN 'settlement_share' THEN (SELECT p.name FROM settlement_shares s JOIN users p ON p.id = s.user_id WHERE s.id = a.entity_id)
+        WHEN 'reimbursement' THEN (SELECT p.name FROM reimbursements r JOIN users p ON p.id = r.user_id WHERE r.id = a.entity_id)
+        WHEN 'announcement' THEN (SELECT title FROM announcements WHERE id = a.entity_id)
+        WHEN 'help_ticket' THEN (SELECT subject FROM help_tickets WHERE id = a.entity_id)
+        WHEN 'file' THEN (SELECT NULLIF(original_name, '') FROM files WHERE id = a.entity_id)
+        WHEN 'invite' THEN (SELECT COALESCE(NULLIF(name, ''), NULLIF(email, '')) FROM invites WHERE id = a.entity_id)
+        WHEN 'recovery' THEN (SELECT email FROM recovery_requests WHERE id = a.entity_id)
+        WHEN 'visitor_pass' THEN (SELECT name FROM visitor_passes WHERE id = a.entity_id)
+        WHEN 'guide_workflow' THEN (SELECT COALESCE(NULLIF(title_zh, ''), title_en) FROM guide_workflows WHERE id = a.entity_id)
+        WHEN 'role' THEN CASE
+            WHEN a.action = 'role.update' THEN COALESCE(
+                (SELECT NULLIF(name, '') FROM roles WHERE key = split_part(a.detail, ':', 1)),
+                NULLIF(split_part(a.detail, ':', 1), ''))
+            ELSE substring(a.detail from '^(.*) \([a-z][a-z0-9_]*\)[:;]')
+        END
+    END,
+    CASE
+        WHEN a.action IN ('group.create', 'group.update', 'group.delete', 'area.create',
+                          'announcement.create', 'announcement.update', 'announcement.delete',
+                          'settlement.create', 'event.create', 'event.cancel')
+            THEN NULLIF(a.detail, '')
+        WHEN a.action = 'settlement.delete' THEN NULLIF(regexp_replace(a.detail, '^draft: ', ''), '')
+    END,
+    ''
 )
-UPDATE guide_workflows g
-SET steps = rebuilt.steps
-FROM rebuilt
-WHERE g.id = rebuilt.id;
+WHERE a.entity_name = '';
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0003_event_photo.sql
--- =====================================================================
-
--- Optional cover photo on an event.
---
--- A soft reference to files.id, like users.photo_file_id: the API only accepts an
--- image the organiser uploaded themselves, and the file stays readable to everyone
--- who can see the event (see files::can_access_file).
---
--- Safe on any database: the column is added only when missing, so a replay changes
--- nothing.
-
-ALTER TABLE events ADD COLUMN IF NOT EXISTS photo_file_id BIGINT;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0004_rearm_ride_reminder.sql
--- =====================================================================
-
--- A ride's one-hour reminder goes to whoever is driving it. When the driver changes
--- (they drop out and another takes over, staff reassign, the transport plan moves the
--- ride), the reminder is due again, so the new driver gets it and the passenger's names
--- the right person. Done here because the driver is changed from several places.
---
--- Safe to replay: the function is replaced and the trigger recreated.
-
-CREATE OR REPLACE FUNCTION rides_rearm_reminder() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path FROM CURRENT
-AS $$
-BEGIN
-    IF NEW.driver_id IS DISTINCT FROM OLD.driver_id THEN
-        NEW.reminder_sent := 0;
-    END IF;
-    RETURN NEW;
-END
-$$;
-
-DROP TRIGGER IF EXISTS trg_rides_rearm_reminder ON rides;
-CREATE TRIGGER trg_rides_rearm_reminder
-    BEFORE UPDATE OF driver_id ON rides
-    FOR EACH ROW EXECUTE FUNCTION rides_rearm_reminder();
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0005_share_paid_cents.sql
--- =====================================================================
-
--- How much a member has paid towards their share, as last sent or confirmed. A revised
--- bill moves the share to 'needs_info' with a note to reconcile; without this, a second
--- revision could no longer tell that money had changed hands and reset the share to
--- 'unpaid', forgetting the payment. 0 means nothing paid.
---
--- Safe to replay: the column is only added once and the backfill only fills zeros.
-
+-- 3h. Upgrade FK deletion policies on legacy tables
 DO $$
+DECLARE
+    c_name text;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_schema = current_schema()
-                     AND table_name = 'settlement_shares' AND column_name = 'paid_cents') THEN
-        ALTER TABLE settlement_shares ADD COLUMN paid_cents BIGINT NOT NULL DEFAULT 0;
-        -- Backfill once, when the column first appears: on a replay, shares that
-        -- were legitimately reset must not be stamped paid again.
-        UPDATE settlement_shares
-           SET paid_cents = amount_cents
-         WHERE paid_cents = 0
-           AND amount_cents > 0
-           AND status IN ('pending', 'confirmed');
+    ALTER TABLE visitor_passes ALTER COLUMN host_group_id DROP NOT NULL;
+    FOR c_name IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'visitor_passes'::regclass AND contype = 'f' AND confrelid = 'groups'::regclass
+          AND confdeltype <> 'n'
+    LOOP
+        EXECUTE format('ALTER TABLE visitor_passes DROP CONSTRAINT %I', c_name);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'visitor_passes'::regclass AND contype = 'f' AND confrelid = 'groups'::regclass
+    ) THEN
+        ALTER TABLE visitor_passes
+            ADD CONSTRAINT fk_visitor_passes_host_group
+            FOREIGN KEY (host_group_id) REFERENCES groups(id) ON DELETE SET NULL;
     END IF;
-END
-$$;
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0006_attendance_module.sql
--- =====================================================================
-
--- Optional attendance module and check-in QR code for events.
--- Any member can participate in an event without requiring a ride,
--- and can scan the event's check-in QR code to record attendance.
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_schema = current_schema()
-                     AND table_name = 'events' AND column_name = 'checkin_code') THEN
-        ALTER TABLE events ADD COLUMN attendance_enabled BIGINT NOT NULL DEFAULT 1;
-        ALTER TABLE events ADD COLUMN checkin_code TEXT;
-        -- Backfill existing events with a check-in code, once, when the column appears.
-        UPDATE events
-           SET checkin_code = substr(md5(random()::text || id::text), 1, 10)
-         WHERE checkin_code IS NULL;
+    ALTER TABLE event_plan_drafts ALTER COLUMN updated_by DROP NOT NULL;
+    FOR c_name IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'event_plan_drafts'::regclass AND contype = 'f' AND confrelid = 'users'::regclass
+          AND array_length(conkey, 1) = 1
+          AND conkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = 'event_plan_drafts'::regclass AND attname = 'updated_by')
+          AND confdeltype <> 'n'
+    LOOP
+        EXECUTE format('ALTER TABLE event_plan_drafts DROP CONSTRAINT %I', c_name);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'event_plan_drafts'::regclass AND contype = 'f' AND confrelid = 'users'::regclass
+          AND array_length(conkey, 1) = 1
+          AND conkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = 'event_plan_drafts'::regclass AND attname = 'updated_by')
+    ) THEN
+        ALTER TABLE event_plan_drafts
+            ADD CONSTRAINT fk_event_plan_drafts_updated_by
+            FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
     END IF;
-END
-$$;
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0007_terms_version.sql
--- =====================================================================
-
--- Which version of the terms and privacy notice each member opted in to.
--- Version 2 (17 Nov 2026) adds the PDPA notice: sensitive data, overseas map services,
--- retention periods, rights, drivers and copyright. Members who agreed to version 1 are
--- asked again at their next sign-in.
---
--- The column default is the current version so rows created without going through the
--- opt-in (seed data) count as current once terms_accepted_at is set. Acceptance itself
--- always writes the version explicitly. When TERMS_VERSION in routes/auth.rs is raised,
--- raise this default in the same migration.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_schema = current_schema()
-                     AND table_name = 'users' AND column_name = 'terms_version') THEN
-        ALTER TABLE users ADD COLUMN terms_version INTEGER NOT NULL DEFAULT 2;
-        -- Only members who accepted before this column existed go back to version 1.
-        -- On a replay this must not demote members who accepted version 2.
-        UPDATE users SET terms_version = 1 WHERE terms_accepted_at IS NOT NULL;
+    ALTER TABLE ride_change_drafts ALTER COLUMN created_by DROP NOT NULL;
+    ALTER TABLE ride_change_drafts ALTER COLUMN updated_by DROP NOT NULL;
+    FOR c_name IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'ride_change_drafts'::regclass AND contype = 'f' AND confrelid = 'users'::regclass
+          AND array_length(conkey, 1) = 1
+          AND conkey[1] IN (
+              SELECT attnum FROM pg_attribute
+              WHERE attrelid = 'ride_change_drafts'::regclass AND attname IN ('created_by', 'updated_by')
+          )
+          AND confdeltype <> 'n'
+    LOOP
+        EXECUTE format('ALTER TABLE ride_change_drafts DROP CONSTRAINT %I', c_name);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'ride_change_drafts'::regclass AND contype = 'f' AND confrelid = 'users'::regclass
+          AND array_length(conkey, 1) = 1
+          AND conkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = 'ride_change_drafts'::regclass AND attname = 'created_by')
+    ) THEN
+        ALTER TABLE ride_change_drafts
+            ADD CONSTRAINT fk_ride_change_drafts_created_by
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
     END IF;
-END
-$$;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0008_extended_features.sql
--- =====================================================================
-
--- Extended features: server-enforced session lock, round-trip ride pairing,
--- saved places & proxy rider defaults, vehicle accessibility flags, standing/recurring
--- ride & driver schedules, Web Push / bot alert preferences, caregiver safe-arrival
--- links, event recurring series & member check-in passes, live calendar feeds,
--- DuitNow QR on settlements, and monthly reimbursement payout batches.
---
--- Fully repeatable for schema replay and upgrade safety.
-
--- 1. Server-enforced session lock
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS locked_at TEXT;
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen_at TEXT NOT NULL DEFAULT (app_now());
-
--- 2. Round-trip / return-leg ride pairing
-ALTER TABLE rides ADD COLUMN IF NOT EXISTS leg TEXT NOT NULL DEFAULT 'outbound';
-ALTER TABLE rides ADD COLUMN IF NOT EXISTS paired_ride_id BIGINT REFERENCES rides(id) ON DELETE SET NULL;
-CREATE INDEX IF NOT EXISTS idx_rides_paired ON rides(paired_ride_id) WHERE paired_ride_id IS NOT NULL;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rides'::regclass AND conname = 'chk_rides_leg') THEN
-        ALTER TABLE rides ADD CONSTRAINT chk_rides_leg CHECK (leg IN ('outbound', 'return')) NOT VALID;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'ride_change_drafts'::regclass AND contype = 'f' AND confrelid = 'users'::regclass
+          AND array_length(conkey, 1) = 1
+          AND conkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = 'ride_change_drafts'::regclass AND attname = 'updated_by')
+    ) THEN
+        ALTER TABLE ride_change_drafts
+            ADD CONSTRAINT fk_ride_change_drafts_updated_by
+            FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rides'::regclass AND conname = 'chk_rides_leg' AND NOT convalidated) THEN
-        ALTER TABLE rides VALIDATE CONSTRAINT chk_rides_leg;
+
+    FOR c_name IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'reimbursements'::regclass AND contype = 'f'
+          AND pg_get_constraintdef(oid) LIKE '%(plan_visitor_id) REFERENCES plan_visitors%'
+          AND confdeltype <> 'r'
+    LOOP
+        EXECUTE format('ALTER TABLE reimbursements DROP CONSTRAINT %I', c_name);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'reimbursements'::regclass AND contype = 'f'
+          AND pg_get_constraintdef(oid) LIKE '%(plan_visitor_id) REFERENCES plan_visitors%'
+    ) THEN
+        ALTER TABLE reimbursements
+            ADD CONSTRAINT fk_reimbursements_plan_visitor
+            FOREIGN KEY (plan_visitor_id) REFERENCES plan_visitors(id) ON DELETE RESTRICT;
     END IF;
-END
-$$;
 
--- 3. Saved places & extended proxy rider defaults / caregiver observer
-CREATE TABLE IF NOT EXISTS saved_places (
-    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    label      TEXT NOT NULL,
-    area_id    BIGINT REFERENCES areas(id) ON DELETE SET NULL,
-    address    TEXT NOT NULL,
-    gate_notes TEXT NOT NULL DEFAULT '',
-    lat        DOUBLE PRECISION,
-    lng        DOUBLE PRECISION,
-    is_default BIGINT NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT (app_now()),
-    updated_at TEXT NOT NULL DEFAULT (app_now())
-);
-CREATE INDEX IF NOT EXISTS idx_saved_places_user ON saved_places(user_id);
-
-ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
-ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS pickup_address TEXT NOT NULL DEFAULT '';
-ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS gate_notes TEXT NOT NULL DEFAULT '';
-ALTER TABLE proxy_riders ADD COLUMN IF NOT EXISTS caregiver_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS caregiver_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
-
--- 4. Vehicle accessibility capabilities
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS wheelchair_ok BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS low_step BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS child_seat BIGINT NOT NULL DEFAULT 0;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_wheelchair_ok') THEN
-        ALTER TABLE vehicles ADD CONSTRAINT chk_vehicles_wheelchair_ok CHECK (wheelchair_ok IN (0, 1)) NOT VALID;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_wheelchair_ok' AND NOT convalidated) THEN
-        ALTER TABLE vehicles VALIDATE CONSTRAINT chk_vehicles_wheelchair_ok;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_low_step') THEN
-        ALTER TABLE vehicles ADD CONSTRAINT chk_vehicles_low_step CHECK (low_step IN (0, 1)) NOT VALID;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_low_step' AND NOT convalidated) THEN
-        ALTER TABLE vehicles VALIDATE CONSTRAINT chk_vehicles_low_step;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_child_seat') THEN
-        ALTER TABLE vehicles ADD CONSTRAINT chk_vehicles_child_seat CHECK (child_seat IN (0, 1)) NOT VALID;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_child_seat' AND NOT convalidated) THEN
-        ALTER TABLE vehicles VALIDATE CONSTRAINT chk_vehicles_child_seat;
-    END IF;
-END
-$$;
-
--- 5. Standing / recurring ride & driver schedules
-CREATE TABLE IF NOT EXISTS recurring_ride_schedules (
-    id                  BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id             BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    kind                TEXT NOT NULL CHECK (kind IN ('passenger', 'driver')),
-    label               TEXT NOT NULL DEFAULT '',
-    weekday             BIGINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
-    pickup_time         TEXT NOT NULL CHECK (pickup_time ~ '^\d{2}:\d{2}$'),
-    area_id             BIGINT NOT NULL REFERENCES areas(id),
-    pickup_address      TEXT NOT NULL DEFAULT '',
-    destination         TEXT NOT NULL DEFAULT '',
-    seats               BIGINT NOT NULL DEFAULT 1 CHECK (seats BETWEEN 1 AND 8),
-    assistance          TEXT NOT NULL DEFAULT '',
-    notes               TEXT NOT NULL DEFAULT '',
-    lead_days           BIGINT NOT NULL DEFAULT 3 CHECK (lead_days BETWEEN 1 AND 14),
-    active              BIGINT NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-    last_generated_date TEXT,
-    created_at          TEXT NOT NULL DEFAULT (app_now()),
-    updated_at          TEXT NOT NULL DEFAULT (app_now())
-);
-CREATE INDEX IF NOT EXISTS idx_recurring_schedules_user ON recurring_ride_schedules(user_id);
-
--- 6. Web Push subscriptions & Telegram / WhatsApp alert preferences
-CREATE TABLE IF NOT EXISTS push_subscriptions (
-    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    endpoint   TEXT NOT NULL UNIQUE,
-    p256dh     TEXT NOT NULL DEFAULT '',
-    auth       TEXT NOT NULL DEFAULT '',
-    user_agent TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (app_now())
-);
-CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
-
-ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE users ADD COLUMN IF NOT EXISTS whatsapp_opt_in BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS push_opt_in BIGINT NOT NULL DEFAULT 1;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'users'::regclass AND conname = 'chk_users_whatsapp_opt_in') THEN
-        ALTER TABLE users ADD CONSTRAINT chk_users_whatsapp_opt_in CHECK (whatsapp_opt_in IN (0, 1)) NOT VALID;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'users'::regclass AND conname = 'chk_users_whatsapp_opt_in' AND NOT convalidated) THEN
-        ALTER TABLE users VALIDATE CONSTRAINT chk_users_whatsapp_opt_in;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'users'::regclass AND conname = 'chk_users_push_opt_in') THEN
-        ALTER TABLE users ADD CONSTRAINT chk_users_push_opt_in CHECK (push_opt_in IN (0, 1)) NOT VALID;
-    END IF;
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'users'::regclass AND conname = 'chk_users_push_opt_in' AND NOT convalidated) THEN
-        ALTER TABLE users VALIDATE CONSTRAINT chk_users_push_opt_in;
-    END IF;
-END
-$$;
-
--- 7. Caregiver "Safe Arrival" scoped links
-CREATE TABLE IF NOT EXISTS caregiver_passes (
-    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    token_hash  TEXT NOT NULL UNIQUE,
-    ride_id     BIGINT NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
-    created_by  BIGINT NOT NULL REFERENCES users(id),
-    label       TEXT NOT NULL DEFAULT '',
-    valid_until TEXT NOT NULL,
-    closed_at   TEXT,
-    created_at  TEXT NOT NULL DEFAULT (app_now())
-);
-CREATE INDEX IF NOT EXISTS idx_caregiver_passes_ride ON caregiver_passes(ride_id);
-
--- 8. Recurring event series & member personal check-in pass code
-ALTER TABLE events ADD COLUMN IF NOT EXISTS series_id TEXT;
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_schema = current_schema()
-                     AND table_name = 'event_signups' AND column_name = 'pass_code') THEN
-        ALTER TABLE event_signups ADD COLUMN pass_code TEXT;
-        -- One-time backfill when the column appears; later signups always carry a code.
-        UPDATE event_signups
-           SET pass_code = substr(md5(random()::text || id::text), 1, 10)
-         WHERE pass_code IS NULL;
-    END IF;
-END
-$$;
-
--- 9. Live calendar subscription token hash
-ALTER TABLE users ADD COLUMN IF NOT EXISTS calendar_token_hash TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_calendar_token_hash ON users(calendar_token_hash) WHERE calendar_token_hash IS NOT NULL;
-
--- 10. DuitNow QR on settlements & monthly reimbursement payout batches
-ALTER TABLE settlements ADD COLUMN IF NOT EXISTS payee_qr_file_id BIGINT REFERENCES files(id) ON DELETE SET NULL;
-
-CREATE TABLE IF NOT EXISTS payout_batches (
-    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    month       TEXT NOT NULL,
-    title       TEXT NOT NULL,
-    total_cents BIGINT NOT NULL DEFAULT 0,
-    claim_count BIGINT NOT NULL DEFAULT 0,
-    status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid')),
-    paid_ref    TEXT NOT NULL DEFAULT '',
-    created_by  BIGINT NOT NULL REFERENCES users(id),
-    paid_by     BIGINT REFERENCES users(id),
-    paid_at     TEXT,
-    created_at  TEXT NOT NULL DEFAULT (app_now())
-);
-
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS batch_id BIGINT REFERENCES payout_batches(id) ON DELETE SET NULL;
-CREATE INDEX IF NOT EXISTS idx_reimbursements_batch ON reimbursements(batch_id) WHERE batch_id IS NOT NULL;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0009_schema_hardening.sql
--- =====================================================================
-
--- Schema hardening: partial B-tree indexes for file access checks, GIN index for
--- guide workflow step lookups, event check-in / pass-code lookup indexes, and
--- NOT VALID + validated foreign keys for profile and event cover photos.
---
--- Fully repeatable for schema replay and upgrade safety.
-
--- 1. Partial B-tree indexes backing files::can_access_file lookups
-CREATE INDEX IF NOT EXISTS idx_users_photo_file
-    ON users(photo_file_id) WHERE photo_file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_events_photo_file
-    ON events(photo_file_id) WHERE photo_file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_settlement_items_receipt_file
-    ON settlement_items(receipt_file_id) WHERE receipt_file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_settlement_shares_proof_file
-    ON settlement_shares(proof_file_id) WHERE proof_file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_settlements_payee_qr_file
-    ON settlements(payee_qr_file_id) WHERE payee_qr_file_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_reimbursements_receipt_file
-    ON reimbursements(receipt_file_id) WHERE receipt_file_id IS NOT NULL;
-
--- 2. GIN index for guide_workflows.steps @> jsonb containment checks
-CREATE INDEX IF NOT EXISTS idx_guide_workflows_steps
-    ON guide_workflows USING gin (steps);
-
--- 3. Event check-in code & member pass code lookup indexes
-CREATE INDEX IF NOT EXISTS idx_events_checkin_code
-    ON events(checkin_code) WHERE checkin_code IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_event_signups_pass_code
-    ON event_signups(event_id, pass_code) WHERE pass_code IS NOT NULL;
-
--- 4. Foreign keys on users.photo_file_id and events.photo_file_id (ON DELETE SET NULL)
-DO $$
-BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conrelid = 'users'::regclass AND conname = 'fk_users_photo_file'
@@ -1500,31 +1562,45 @@ BEGIN
             RAISE WARNING 'rows in events break fk_events_photo_file: new rows are checked, existing ones need review';
         END;
     END IF;
-END
-$$;
+END $$;
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0010_guide_page_matching.sql
--- =====================================================================
+-- 3i. Repair pre-2026-11 seeded guide links if an ancient DB still holds them
+WITH fixes(slug, old_link, new_link) AS (
+    VALUES
+        ('getting-started',      '/invite/example',      ''),
+        ('track-your-ride',      '/rides/:id',           '/rides'),
+        ('volunteer-driving',    '/rides/:id',           '/drive'),
+        ('join-events',          '/events/:id',          '/events'),
+        ('organise-an-event',    '/events/:id',          '/events'),
+        ('split-activity-costs', '/events/:id/settle',   '/events'),
+        ('pay-your-share',       '/settlements/:id',     '/costs'),
+        ('ask-for-help',         '/help/:id',            '/help'),
+        ('manage-rides',         '/admin/rides/:id',     '/admin/rides'),
+        ('manage-any-event',     '/events/:id',          '/events')
+),
+rebuilt AS (
+    SELECT g.id,
+           jsonb_agg(
+               CASE WHEN f.new_link IS NULL THEN s.step
+                    ELSE jsonb_set(s.step, '{link}', to_jsonb(f.new_link)) END
+               ORDER BY s.ord
+           ) AS steps
+    FROM guide_workflows g
+    CROSS JOIN LATERAL jsonb_array_elements(g.steps) WITH ORDINALITY AS s(step, ord)
+    LEFT JOIN fixes f ON f.slug = g.slug AND f.old_link = s.step ->> 'link'
+    WHERE g.id IN (
+        SELECT g2.id
+        FROM guide_workflows g2
+        CROSS JOIN LATERAL jsonb_array_elements(g2.steps) AS s2(step)
+        JOIN fixes f2 ON f2.slug = g2.slug AND f2.old_link = s2.step ->> 'link'
+    )
+    GROUP BY g.id
+)
+UPDATE guide_workflows g
+SET steps = rebuilt.steps
+FROM rebuilt
+WHERE g.id = rebuilt.id;
 
--- Point seeded help-guide steps at the page they are done on, and fold duplicate guides.
---
--- The header "Guide" button offers the guide whose steps cover the current page. Many
--- seeded steps named a list page ("/rides", "/events") for work done on an item's page,
--- so the button opened the wrong guide, or a guide halfway through. Step links may now
--- use `*` for an item ("/rides/*" = any ride's page); the app never navigates to a `*`
--- link, it sends the person to the list instead (frontend/src/guideLinks.ts).
---
--- Safe on any database:
---   • only guides no one has saved in the editor are touched (updated_by IS NULL;
---     the editor always sets it, the seed never does);
---   • each step changes only while its title and link still hold the seeded values;
---   • "Pay reimbursements" duplicated "Review and pay reimbursements", so it is
---     unpublished, not deleted: its feedback stays and an editor can publish it again;
---   • a replay matches nothing, because every guard checks the old value.
--- Fresh databases get the new content from seed.rs and match no row here.
-
--- 1. Step links.
 WITH fixes(slug, idx, title_en, old_link, new_link) AS (
     VALUES
         ('plan-transport',        0, 'Find the event',                '/events',          '/events/*'),
@@ -1577,8 +1653,6 @@ SET steps = rebuilt.steps
 FROM rebuilt
 WHERE g.id = rebuilt.id;
 
--- 2. "Manage members and invites" → "Manage members": invites and recovery have their
---    own guides ("Invites", "Account recovery"), so the overview drops that step.
 UPDATE guide_workflows
 SET title_en   = 'Manage members',
     title_zh   = '管理会员',
@@ -1591,8 +1665,6 @@ WHERE slug = 'manage-members'
   AND jsonb_array_length(steps) = 2
   AND steps -> 1 ->> 'title_en' = 'Invites and recovery';
 
--- 3. "Audit and settings" → "Read the audit log": settings have their own guide
---    ("Groups, areas and rates").
 UPDATE guide_workflows
 SET title_en   = 'Read the audit log',
     title_zh   = '查看审计日志',
@@ -1605,7 +1677,6 @@ WHERE slug = 'audit-settings'
   AND jsonb_array_length(steps) = 2
   AND steps -> 1 ->> 'title_en' = 'Settings';
 
--- 4. "Pay reimbursements" repeated step 2 of "Review and pay reimbursements".
 UPDATE guide_workflows
 SET published = FALSE
 WHERE slug = 'pay-reimbursements'
@@ -1614,381 +1685,553 @@ WHERE slug = 'pay-reimbursements'
   AND title_en = 'Pay reimbursements';
 
 -- =====================================================================
--- Consolidated 2026-11-21: former 0011_onboarding_dismissed.sql
+-- 4. CHECK Constraints (Applied via pg_temp.add_check for Replay Safety)
 -- =====================================================================
 
--- When a member hid the "Getting started" checklist on Home. NULL means it is still shown
--- (until every step is done).
---
--- Members already using the app never see it, so existing rows get a value. That value
--- comes in as the column default rather than an UPDATE of every row: the default is
--- stored once and not written to (or re-checked against) each existing row. The default
--- is then dropped so new members start with NULL. Members still waiting for approval are
--- new members too, so they are reset; their emails were lowercased on sign-up.
-DO $$
+SELECT pg_temp.add_check('users', 'chk_users_status', $$status IN ('active', 'pending', 'disabled')$$);
+SELECT pg_temp.add_check('users', 'chk_users_email_lower', $$email = lower(email)$$);
+SELECT pg_temp.add_check('users', 'chk_users_whatsapp_opt_in', $$whatsapp_opt_in IN (0, 1)$$);
+SELECT pg_temp.add_check('users', 'chk_users_push_opt_in', $$push_opt_in IN (0, 1)$$);
+
+SELECT pg_temp.add_check('vehicles', 'chk_vehicle_seats', $$seats >= 1 AND seats <= 9$$);
+SELECT pg_temp.add_check('vehicles', 'chk_vehicles_is_active', $$is_active IN (0, 1)$$);
+SELECT pg_temp.add_check('vehicles', 'chk_vehicles_wheelchair_ok', $$wheelchair_ok IN (0, 1)$$);
+SELECT pg_temp.add_check('vehicles', 'chk_vehicles_low_step', $$low_step IN (0, 1)$$);
+SELECT pg_temp.add_check('vehicles', 'chk_vehicles_child_seat', $$child_seat IN (0, 1)$$);
+
+SELECT pg_temp.add_check('sessions', 'chk_sessions_mfa_ok', $$mfa_ok IN (0, 1)$$);
+SELECT pg_temp.add_check('sessions', 'chk_sessions_expires_at_format', $$expires_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
+SELECT pg_temp.add_check('auth_challenges', 'chk_auth_challenges_kind',
+    $$kind IN ('reg', 'auth', 'reauth', 'bio_reg', 'bio_login', 'bio_reauth', 'google_totp')$$);
+SELECT pg_temp.add_check('recovery_requests', 'chk_recovery_requests_status',
+    $$status IN ('pending', 'awaiting_second', 'approved', 'rejected', 'superseded')$$);
+SELECT pg_temp.add_check('oauth_states', 'chk_oauth_states_purpose',
+    $$purpose IN ('login', 'link', 'password_reset')$$);
+
+SELECT pg_temp.add_check('invites', 'chk_invites_kind', $$kind IN ('invite', 'recovery', 'family')$$);
+SELECT pg_temp.add_check('invites', 'chk_invites_group_ids', $$jsonb_typeof(group_ids) = 'array'$$);
+SELECT pg_temp.add_check('invites', 'chk_invites_family',
+    $$(kind = 'family' AND family_id IS NOT NULL AND length(trim(phone)) >= 10) OR (kind <> 'family' AND family_id IS NULL)$$);
+
+SELECT pg_temp.add_check('areas', 'chk_areas_active', $$active IN (0, 1)$$);
+SELECT pg_temp.add_check('groups', 'chk_groups_is_all', $$is_all IN (0, 1)$$);
+SELECT pg_temp.add_check('groups', 'chk_groups_is_visitor', $$is_visitor IN (0, 1)$$);
+SELECT pg_temp.add_check('groups', 'chk_groups_not_own_parent', $$parent_id IS NULL OR parent_id <> id$$);
+
+SELECT pg_temp.add_check('events', 'chk_events_status', $$status IN ('draft', 'published', 'cancelled', 'finished')$$);
+SELECT pg_temp.add_check('events', 'chk_events_reminder_sent', $$reminder_sent IN (0, 1)$$);
+SELECT pg_temp.add_check('events', 'chk_events_mileage_claimable', $$mileage_claimable IN (0, 1)$$);
+SELECT pg_temp.add_check('events', 'chk_events_attendance_enabled', $$attendance_enabled IN (0, 1)$$);
+SELECT pg_temp.add_check('events', 'chk_events_starts_at_format', $$starts_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
+
+SELECT pg_temp.add_check('event_signups', 'chk_event_signups_status', $$status IN ('going', 'waitlist', 'cancelled')$$);
+SELECT pg_temp.add_check('event_signups', 'chk_event_signups_attended', $$attended IS NULL OR attended IN (0, 1)$$);
+SELECT pg_temp.add_check('event_signups', 'chk_event_signups_offer_seats', $$offer_seats >= 0$$);
+SELECT pg_temp.add_check('event_signups', 'chk_event_signups_need_ride', $$need_ride IN (0, 1)$$);
+SELECT pg_temp.add_check('event_signups', 'chk_event_signups_offer_drive', $$offer_drive IN (0, 1)$$);
+SELECT pg_temp.add_check('event_signups', 'chk_event_signups_self_transport', $$self_transport IN (0, 1)$$);
+
+SELECT pg_temp.add_check('event_plan_drafts', 'chk_event_plan_drafts_status',
+    $$status IN ('draft', 'pending_approval', 'approved', 'returned', 'superseded')$$);
+
+SELECT pg_temp.add_check('rides', 'chk_rides_needs_attention', $$needs_attention IN (0, 1)$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_reminder_sent', $$reminder_sent IN (0, 1)$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_driver_reminder_sent', $$driver_reminder_sent IN (0, 1)$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_is_proxy', $$is_proxy IN (0, 1)$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_delay_minutes', $$delay_minutes >= 0$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_leg', $$leg IN ('outbound', 'return')$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_reimbursement_excluded', $$reimbursement_excluded IN (0, 1)$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_mileage_receipt_needed', $$mileage_receipt_needed IN (0, 1)$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_reimb_nonneg', $$reimbursement_amount_cents >= 0$$);
+SELECT pg_temp.add_check('rides', 'chk_rides_pickup_at_format', $$pickup_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
+
+SELECT pg_temp.add_check('visitor_passes', 'chk_visitor_passes_window', $$valid_from <= valid_until$$);
+
+SELECT pg_temp.add_check('notifications', 'chk_notifications_priority', $$priority IN ('urgent', 'normal', 'low')$$);
+SELECT pg_temp.add_check('notifications', 'chk_notifications_category',
+    $$category IN ('ride', 'event', 'cost', 'help', 'announcement', 'family', 'admin', 'chat', 'general')$$);
+SELECT pg_temp.add_check('notification_deliveries', 'chk_notif_deliveries_channel',
+    $$channel IN ('web_push', 'telegram', 'whatsapp_webhook', 'mobile_push')$$);
+SELECT pg_temp.add_check('notification_deliveries', 'chk_notif_deliveries_status',
+    $$status IN ('pending', 'retry', 'delivered', 'failed', 'gone')$$);
+SELECT pg_temp.add_check('notification_deliveries', 'chk_notif_deliveries_priority',
+    $$priority IN ('urgent', 'normal', 'low')$$);
+SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_hide_lock', $$hide_lock_details IN (0, 1)$$);
+SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_tg_blocked', $$telegram_blocked IN (0, 1)$$);
+SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_driver_mins', $$driver_remind_mins BETWEEN 15 AND 180$$);
+SELECT pg_temp.add_check('mobile_push_tokens', 'chk_mobile_push_platform', $$platform IN ('android', 'ios')$$);
+SELECT pg_temp.add_check('mobile_push_tokens', 'chk_mobile_push_provider', $$provider IN ('fcm', 'unifiedpush', 'apns')$$);
+
+SELECT pg_temp.add_check('announcements', 'chk_announcements_pinned', $$pinned IN (0, 1)$$);
+SELECT pg_temp.add_check('announcements', 'chk_announcements_targeted', $$targeted IN (0, 1)$$);
+
+SELECT pg_temp.add_check('payout_batches', 'chk_payout_batches_totals', $$total_cents >= 0 AND claim_count > 0$$);
+SELECT pg_temp.add_check('payout_batches', 'chk_payout_batches_dual_control', $$paid_by IS NULL OR paid_by <> created_by$$);
+
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_kind', $$kind IN ('grab', 'mileage', 'visitor_special')$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_trip_type',
+    $$trip_type IS NULL OR trip_type IN ('standard', 'supper', 'direct_return')$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_payee_verified', $$payee_verified IN (0, 1)$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_requester_not_payer',
+    $$paid_by IS NULL OR requested_by IS NULL OR paid_by <> requested_by$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_payee_not_payer', $$paid_by IS NULL OR paid_by <> user_id$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_reviewer_not_payer',
+    $$paid_by IS NULL OR reviewed_by IS NULL OR paid_by <> reviewed_by$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_payee_not_reviewer',
+    $$reviewed_by IS NULL OR reviewed_by <> user_id$$);
+SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_requester_not_reviewer',
+    $$reviewed_by IS NULL OR requested_by IS NULL OR reviewed_by <> requested_by$$);
+
+SELECT pg_temp.add_check('settlements', 'chk_settlements_status', $$status IN ('draft', 'published', 'closed')$$);
+SELECT pg_temp.add_check('settlements', 'chk_settlements_split_mode', $$split_mode IN ('equal', 'custom')$$);
+SELECT pg_temp.add_check('settlement_items', 'chk_settlement_items_amount', $$amount_cents >= 0$$);
+SELECT pg_temp.add_check('settlement_shares', 'chk_settlement_shares_status',
+    $$status IN ('unpaid', 'pending', 'confirmed', 'needs_info')$$);
+SELECT pg_temp.add_check('settlement_shares', 'chk_settlement_shares_paid_nonneg', $$paid_cents >= 0$$);
+
+-- =====================================================================
+-- 5. Functions & Triggers (Search-Path Pinned for Restore Safety)
+-- =====================================================================
+
+-- Trips: ensure a `trips` row exists before setting `rides.trip_id` and link FKs.
+INSERT INTO trips (id)
+SELECT trip_id FROM rides WHERE trip_id IS NOT NULL
+UNION
+SELECT trip_id FROM ride_messages
+ON CONFLICT (id) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION rides_ensure_trip() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_schema = current_schema()
-                     AND table_name = 'users' AND column_name = 'onboarding_dismissed_at') THEN
-        ALTER TABLE users ADD COLUMN onboarding_dismissed_at TEXT DEFAULT '2026-11-19T00:00:00';
-        ALTER TABLE users ALTER COLUMN onboarding_dismissed_at DROP DEFAULT;
-        -- Members still waiting for approval are new members too; reset them once.
-        UPDATE users SET onboarding_dismissed_at = NULL WHERE status = 'pending';
+    IF NEW.trip_id IS NOT NULL THEN
+        INSERT INTO trips (id) VALUES (NEW.trip_id) ON CONFLICT (id) DO NOTHING;
     END IF;
+    RETURN NEW;
 END
 $$;
 
+DROP TRIGGER IF EXISTS trg_rides_ensure_trip ON rides;
+CREATE TRIGGER trg_rides_ensure_trip
+    BEFORE INSERT OR UPDATE OF trip_id ON rides
+    FOR EACH ROW EXECUTE FUNCTION rides_ensure_trip();
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rides'::regclass AND conname = 'fk_rides_trip') THEN
+        ALTER TABLE rides ADD CONSTRAINT fk_rides_trip
+            FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'ride_messages'::regclass AND conname = 'fk_ride_messages_trip') THEN
+        ALTER TABLE ride_messages ADD CONSTRAINT fk_ride_messages_trip
+            FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE;
+    END IF;
+END $$;
+
+-- Re-arm passenger and driver reminders when `driver_id` or `pickup_at` changes.
+CREATE OR REPLACE FUNCTION rides_rearm_reminder() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    IF NEW.driver_id IS DISTINCT FROM OLD.driver_id OR NEW.pickup_at IS DISTINCT FROM OLD.pickup_at THEN
+        NEW.reminder_sent := 0;
+        NEW.driver_reminder_sent := 0;
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_rides_rearm_reminder ON rides;
+CREATE TRIGGER trg_rides_rearm_reminder
+    BEFORE UPDATE OF driver_id, pickup_at ON rides
+    FOR EACH ROW EXECUTE FUNCTION rides_rearm_reminder();
+
+-- Mirror `users.roles` comma-separated list into normalized `member_roles`.
+CREATE OR REPLACE FUNCTION listed_role_keys(listed text) RETURNS text[]
+LANGUAGE sql IMMUTABLE
+SET search_path FROM CURRENT
+AS $$
+    SELECT COALESCE(array_agg(DISTINCT k), '{}')
+    FROM (SELECT trim(x) AS k FROM unnest(string_to_array(COALESCE(listed, ''), ',')) AS x) s
+    WHERE k <> '' AND k <> 'member'
+$$;
+
+CREATE OR REPLACE FUNCTION sync_member_roles(uid bigint, listed text) RETURNS void
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    keys text[] := listed_role_keys(listed);
+BEGIN
+    DELETE FROM member_roles WHERE user_id = uid AND NOT (role_key = ANY(keys));
+    INSERT INTO member_roles (user_id, role_key)
+    SELECT uid, r.key FROM roles r WHERE r.key = ANY(keys)
+    ON CONFLICT DO NOTHING;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION users_sync_member_roles() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    PERFORM sync_member_roles(NEW.id, NEW.roles);
+    RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_users_sync_member_roles ON users;
+CREATE TRIGGER trg_users_sync_member_roles
+    AFTER INSERT OR UPDATE OF roles ON users
+    FOR EACH ROW EXECUTE FUNCTION users_sync_member_roles();
+
+CREATE OR REPLACE FUNCTION roles_attach_members() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    INSERT INTO member_roles (user_id, role_key)
+    SELECT u.id, NEW.key FROM users u WHERE NEW.key = ANY(listed_role_keys(u.roles))
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_roles_attach_members ON roles;
+CREATE TRIGGER trg_roles_attach_members
+    AFTER INSERT ON roles
+    FOR EACH ROW EXECUTE FUNCTION roles_attach_members();
+
+DO $$
+DECLARE
+    stray record;
+BEGIN
+    PERFORM sync_member_roles(id, roles) FROM users;
+    FOR stray IN
+        SELECT u.id, k FROM users u, unnest(listed_role_keys(u.roles)) AS k
+        WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.key = k)
+    LOOP
+        RAISE WARNING 'user % lists role "%", which does not exist; it grants nothing', stray.id, stray.k;
+    END LOOP;
+END $$;
+
+-- Backfill `users.last_privileged_at` for legacy privileged accounts once.
+UPDATE users u
+SET last_privileged_at = app_now()
+WHERE u.last_privileged_at IS NULL
+  AND (
+      EXISTS (
+          SELECT 1 FROM member_roles mr
+          WHERE mr.user_id = u.id
+            AND (
+                mr.role_key = 'superadmin'
+                OR EXISTS (
+                    SELECT 1 FROM role_permissions rp
+                    WHERE rp.role_key = mr.role_key
+                      AND split_part(rp.permission, '.', 1) NOT IN (
+                          'rides', 'drive', 'events', 'settlements', 'costs', 'reimbursements', 'help', 'report'
+                      )
+                )
+            )
+      )
+      OR EXISTS (
+          SELECT 1 FROM role_permissions rp
+          WHERE rp.role_key = 'member'
+            AND split_part(rp.permission, '.', 1) NOT IN (
+                'rides', 'drive', 'events', 'settlements', 'costs', 'reimbursements', 'help', 'report'
+            )
+      )
+  );
+
 -- =====================================================================
--- Consolidated 2026-11-21: former 0012_announcement_groups.sql
+-- 6. Active Indexes (Retired & Duplicate Indexes Removed)
 -- =====================================================================
 
--- Announcements for chosen groups (see `crate::audience`).
---
--- `targeted = 0`: for every member (every announcement published before this, so none
--- needs a backfill). `targeted = 1`: only for the groups in `announcement_groups` — like
--- `event_groups`, members of a listed group or of any group below it, and everyone when
--- the `is_all` group is listed. The flag is kept apart from the rows so that deleting
--- every group an announcement was for hides it rather than opening it to everyone.
-ALTER TABLE announcements ADD COLUMN IF NOT EXISTS targeted BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_targeted;
-ALTER TABLE announcements ADD CONSTRAINT chk_announcements_targeted CHECK (targeted IN (0, 1));
+-- Drop retired/duplicate indexes from older schemas if present.
+DROP INDEX IF EXISTS idx_event_signups_event_user;
+DROP INDEX IF EXISTS idx_demo_batches_lookup;
+DROP INDEX IF EXISTS idx_reimbursement_rates_type;
+DROP INDEX IF EXISTS idx_group_members_group;
+DROP INDEX IF EXISTS idx_audit_logs_keyset;
+DROP INDEX IF EXISTS idx_rides_status;
+DROP INDEX IF EXISTS idx_rides_pickup;
+DROP INDEX IF EXISTS idx_reimbursements_status;
+DROP INDEX IF EXISTS idx_notif_user;
+DROP INDEX IF EXISTS idx_events_kind;
+DROP INDEX IF EXISTS idx_events_capacity;
+DROP INDEX IF EXISTS idx_rides_readiness;
+DROP INDEX IF EXISTS idx_users_has_admin_role;
+DROP INDEX IF EXISTS idx_audit_logs_created_at;
+DROP INDEX IF EXISTS idx_notifications_unread;
+DROP INDEX IF EXISTS idx_user_badge_icons_user;
+DROP INDEX IF EXISTS idx_vehicles_user_id;
+DROP INDEX IF EXISTS idx_audit_logs_actor;
+DROP INDEX IF EXISTS idx_reimb_live_ride;
+DROP INDEX IF EXISTS idx_oauth_states_created_at;
+DROP INDEX IF EXISTS idx_reimbursements_plan_visitor;
 
-CREATE TABLE IF NOT EXISTS announcement_groups (
-    announcement_id BIGINT NOT NULL REFERENCES announcements(id) ON DELETE CASCADE,
-    group_id        BIGINT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-    PRIMARY KEY (announcement_id, group_id)
-);
+-- Auth, members, credentials & vehicles
+CREATE INDEX IF NOT EXISTS idx_demo_batch_users ON users(demo_batch) WHERE demo_batch IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_users_terms_accepted ON users(terms_accepted_at) WHERE terms_accepted_at IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_calendar_token_hash ON users(calendar_token_hash) WHERE calendar_token_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_users_name_id ON users(name, id);
+CREATE INDEX IF NOT EXISTS idx_users_status_name_id ON users(status, name, id);
+CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone != '';
+CREATE INDEX IF NOT EXISTS idx_users_phone_key ON users ((
+    CASE
+        WHEN regexp_replace(phone, '[^0-9]', '', 'g') LIKE '0%'
+            THEN '60' || substring(regexp_replace(phone, '[^0-9]', '', 'g') from 2)
+        ELSE regexp_replace(phone, '[^0-9]', '', 'g')
+    END
+)) WHERE phone <> '';
+CREATE INDEX IF NOT EXISTS idx_users_photo_file ON users(photo_file_id) WHERE photo_file_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_announcement_groups_group ON announcement_groups(group_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_auth_challenges_created ON auth_challenges(created_at);
+CREATE INDEX IF NOT EXISTS idx_login_failures_email ON login_failures(email, created_at);
+CREATE INDEX IF NOT EXISTS idx_login_failures_created ON login_failures(created_at);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+CREATE INDEX IF NOT EXISTS idx_biometric_credentials_user_id ON biometric_credentials(user_id);
+CREATE INDEX IF NOT EXISTS idx_oauth_accounts_user ON oauth_accounts(user_id);
+CREATE INDEX IF NOT EXISTS idx_oauth_accounts_email ON oauth_accounts(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_accounts_user_provider ON oauth_accounts(user_id, provider);
+CREATE INDEX IF NOT EXISTS idx_oauth_states_created ON oauth_states(created_at);
+CREATE INDEX IF NOT EXISTS idx_oauth_states_user ON oauth_states(user_id);
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires ON password_reset_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS idx_invites_family ON invites(family_id) WHERE family_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_invites_user ON invites(user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_invites_open_expires ON invites(expires_at) WHERE used_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_recovery_requests_status_id ON recovery_requests(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_member_roles_role ON member_roles(role_key);
+CREATE INDEX IF NOT EXISTS idx_role_permissions_permission ON role_permissions(permission);
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0013_chat_reactions_receipts.sql
--- =====================================================================
+CREATE INDEX IF NOT EXISTS idx_vehicles_plate ON vehicles(plate) WHERE plate != '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_active ON vehicles(user_id) WHERE is_active = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_plate ON vehicles(user_id, plate);
 
--- Trip chat: emoji reactions and delivered / read receipts.
---
--- `ride_message_reactions`: one reaction per member per message (picking another emoji
--- replaces it, picking the same one again removes it). Rows go with their message, so
--- the chat-retention purge in `jobs.rs` clears them too.
---
--- `ride_chat_reads`: per member and trip, the highest message id their app has fetched
--- (`last_delivered_id`) and the highest one they have seen on screen (`last_read_id`).
--- A sender's message shows as delivered / read once every other trip member is past it.
-CREATE TABLE IF NOT EXISTS ride_message_reactions (
-    message_id BIGINT NOT NULL REFERENCES ride_messages(id) ON DELETE CASCADE,
-    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    emoji      TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (app_now()),
-    updated_at TEXT NOT NULL DEFAULT (app_now()),
-    PRIMARY KEY (message_id, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS ride_chat_reads (
-    trip_id           BIGINT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
-    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    last_delivered_id BIGINT NOT NULL DEFAULT 0,
-    last_read_id      BIGINT NOT NULL DEFAULT 0,
-    created_at        TEXT NOT NULL DEFAULT (app_now()),
-    updated_at        TEXT NOT NULL DEFAULT (app_now()),
-    PRIMARY KEY (trip_id, user_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_ride_chat_reads_user ON ride_chat_reads(user_id);
-CREATE INDEX IF NOT EXISTS idx_ride_message_reactions_user ON ride_message_reactions(user_id);
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0014_avatar.sql
--- =====================================================================
-
--- Custom avatar for members without a photo: a background colour and an optional icon,
--- each stored as a key from a fixed list the API checks (never a raw colour or glyph).
--- NULL means the default (initial on the neutral background).
-ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_color TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_icon TEXT;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0015_event_mileage_claimable.sql
--- =====================================================================
-
--- Event-specific mileage claim eligibility.
--- Only events authorized by leadership (superadmin, president, vice_president)
--- allow volunteer drivers to receive mileage reimbursement for rides.
-ALTER TABLE events ADD COLUMN IF NOT EXISTS mileage_claimable BIGINT NOT NULL DEFAULT 0;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0016_area_fares.sql
--- =====================================================================
-
--- Driver mileage reimbursement is now a flat fare per pair of areas (e.g. Cheras ↔ PJ)
--- instead of distance × a per-km rate. One price covers both directions.
--- A pair with no fare yet needs the driver's mileage receipt, confirmed by review.
-
-CREATE TABLE IF NOT EXISTS area_fares (
-    id           BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    area_a_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
-    area_b_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
-    amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
-    updated_at   TEXT NOT NULL DEFAULT (app_now()),
-    -- Stored with the smaller id first so each pair exists once.
-    CONSTRAINT chk_area_fares_order CHECK (area_a_id <= area_b_id),
-    CONSTRAINT uq_area_fares_pair UNIQUE (area_a_id, area_b_id)
-);
-
--- The area an event is held in: the other end of the fare.
-ALTER TABLE events ADD COLUMN IF NOT EXISTS area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
-
--- Set when a ride completed for a claimable event but its area pair has no fare.
-ALTER TABLE rides ADD COLUMN IF NOT EXISTS mileage_receipt_needed BIGINT NOT NULL DEFAULT 0;
-
--- 'grab' (a passenger's alternative transport) or 'mileage' (a driver's receipt for a ride).
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'grab'
-    CHECK (kind IN ('grab', 'mileage'));
-
-DROP TABLE IF EXISTS reimbursement_rates;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0017_event_plan_drafts.sql
--- =====================================================================
-
--- Transport arrangement drafts: traffic group members can save a draft and ask
--- the traffic lead (traffic_head) to approve the transport arrangement.
-
-CREATE TABLE IF NOT EXISTS event_plan_drafts (
-    event_id        BIGINT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
-    status          TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'pending_approval', 'approved', 'returned')),
-    assignments     TEXT NOT NULL DEFAULT '[]',
-    updated_by      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    submitted_by    BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    submitted_at    TEXT,
-    reviewed_by     BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    reviewed_at     TEXT,
-    review_notes    TEXT NOT NULL DEFAULT '',
-    created_at      TEXT NOT NULL DEFAULT (app_now()),
-    updated_at      TEXT NOT NULL DEFAULT (app_now())
-);
-
-CREATE INDEX IF NOT EXISTS idx_event_plan_drafts_status ON event_plan_drafts(status);
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0018_multiple_vehicles.sql
--- =====================================================================
-
--- Allow volunteer drivers to configure multiple vehicles and choose which one is active.
-
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS id BIGINT GENERATED BY DEFAULT AS IDENTITY;
-
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS is_active BIGINT NOT NULL DEFAULT 1;
+-- Geography, groups & families
+CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_groups_parent ON groups(parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_driver_areas_area ON driver_areas(area_id);
+CREATE INDEX IF NOT EXISTS idx_area_photos_area ON area_photos(area_id, sort_order, id);
+CREATE UNIQUE INDEX IF NOT EXISTS family_members_user_id ON family_members(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS family_requests_user_id ON family_requests(user_id);
 
 DO $$
 BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint 
-        WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicles_is_active'
+        SELECT 1 FROM areas GROUP BY LOWER(name) HAVING COUNT(*) > 1
     ) THEN
-        ALTER TABLE vehicles ADD CONSTRAINT chk_vehicles_is_active CHECK (is_active IN (0, 1));
+        EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS idx_areas_lower_name ON areas (LOWER(name))';
     END IF;
 END $$;
 
-DO $$
-BEGIN
-    IF EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'vehicles'::regclass AND conname = 'chk_vehicle_seats'
-    ) THEN
-        ALTER TABLE vehicles DROP CONSTRAINT chk_vehicle_seats;
-        ALTER TABLE vehicles ADD CONSTRAINT chk_vehicle_seats CHECK (seats >= 1 AND seats <= 9);
-    END IF;
-END $$;
+-- Events, signups & planning drafts
+CREATE INDEX IF NOT EXISTS idx_demo_batch_events ON events(demo_batch) WHERE demo_batch IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_events_keyset ON events(starts_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_events_status_starts ON events(status, starts_at);
+CREATE INDEX IF NOT EXISTS idx_events_starts_active ON events(starts_at, id) WHERE status NOT IN ('draft', 'cancelled');
+CREATE INDEX IF NOT EXISTS idx_events_creator_starts ON events(created_by, starts_at);
+CREATE INDEX IF NOT EXISTS idx_events_reminder_pending ON events(starts_at) WHERE status = 'published' AND reminder_sent = 0;
+CREATE INDEX IF NOT EXISTS idx_events_photo_file ON events(photo_file_id) WHERE photo_file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_events_checkin_code ON events(checkin_code) WHERE checkin_code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_events_checkin_code_norm ON events(LOWER(TRIM(checkin_code))) WHERE checkin_code IS NOT NULL;
 
-ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_pkey;
-ALTER TABLE vehicles ADD CONSTRAINT vehicles_pkey PRIMARY KEY (id);
+CREATE INDEX IF NOT EXISTS idx_event_groups_group ON event_groups(group_id);
+CREATE INDEX IF NOT EXISTS idx_event_attribution_groups_group ON event_attribution_groups(group_id);
+CREATE INDEX IF NOT EXISTS idx_signups_user ON event_signups(user_id);
+CREATE INDEX IF NOT EXISTS idx_signups_as_group ON event_signups(as_group_id) WHERE as_group_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_event_signups_user_status ON event_signups(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_event_signups_event_stats ON event_signups(event_id, status, attended, as_group_id);
+CREATE INDEX IF NOT EXISTS idx_event_signups_event_status_order ON event_signups(event_id, status, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_event_signups_pass_code ON event_signups(event_id, pass_code) WHERE pass_code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_event_signups_pass_code_lower ON event_signups(event_id, LOWER(pass_code)) WHERE pass_code IS NOT NULL;
 
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT (app_now());
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT (app_now());
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_plan_drafts_event_version ON event_plan_drafts(event_id, version);
+CREATE INDEX IF NOT EXISTS idx_event_plan_drafts_event_status ON event_plan_drafts(event_id, status);
+CREATE INDEX IF NOT EXISTS idx_event_plan_drafts_status ON event_plan_drafts(status);
+CREATE INDEX IF NOT EXISTS idx_event_plan_drafts_reviewed_by ON event_plan_drafts(reviewed_by) WHERE reviewed_by IS NOT NULL;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_active ON vehicles (user_id) WHERE is_active = 1;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_user_plate ON vehicles (user_id, plate);
-CREATE INDEX IF NOT EXISTS idx_vehicles_user_id ON vehicles (user_id);
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0019_reimbursement_event.sql
--- =====================================================================
-
--- Grab reimbursements must be associated with an event that the claimant is registered for.
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS event_id BIGINT REFERENCES events(id) ON DELETE SET NULL;
-
-CREATE INDEX IF NOT EXISTS idx_reimbursements_event_id ON reimbursements(event_id) WHERE event_id IS NOT NULL;
-
--- Backfill event_id from rides where possible
-UPDATE reimbursements r
-SET event_id = rd.event_id
-FROM rides rd
-WHERE r.ride_id = rd.id AND r.event_id IS NULL AND rd.event_id IS NOT NULL;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0020_post_event_reimbursements.sql
--- =====================================================================
-
--- Post-event driver dispersal & supper reimbursement:
--- 1. Ensure event_id exists on reimbursements
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS event_id BIGINT REFERENCES events(id) ON DELETE SET NULL;
-CREATE INDEX IF NOT EXISTS idx_reimbursements_event_id ON reimbursements(event_id) WHERE event_id IS NOT NULL;
-
--- 2. Allow receipt_file_id to be NULL for leader-authorized mileage claims
-ALTER TABLE reimbursements ALTER COLUMN receipt_file_id DROP NOT NULL;
-
--- 3. Add destination_area_id and trip_type to reimbursements
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS destination_area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS trip_type TEXT NOT NULL DEFAULT 'standard';
-
-CREATE INDEX IF NOT EXISTS idx_reimbursements_dest_area ON reimbursements(destination_area_id) WHERE destination_area_id IS NOT NULL;
-
--- 4. Add supper_choice to rides for passenger return trip preference
-ALTER TABLE rides ADD COLUMN IF NOT EXISTS supper_choice TEXT NOT NULL DEFAULT 'unspecified'
-    CHECK (supper_choice IN ('unspecified', 'supper', 'direct_home'));
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0021_families.sql
--- =====================================================================
-
--- Member-owned family lists. Separate from church groups.
-CREATE TABLE IF NOT EXISTS families (
-    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    name       TEXT NOT NULL,
-    owner_id   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (app_now())
-);
-
-CREATE TABLE IF NOT EXISTS family_members (
-    family_id  BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
-    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (app_now()),
-    PRIMARY KEY (family_id, user_id)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS family_members_user_id ON family_members(user_id);
-
-CREATE TABLE IF NOT EXISTS family_requests (
-    id         BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    family_id  BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
-    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (app_now())
-);
-CREATE UNIQUE INDEX IF NOT EXISTS family_requests_user_id ON family_requests(user_id);
-
-ALTER TABLE invites ADD COLUMN IF NOT EXISTS family_id BIGINT REFERENCES families(id) ON DELETE CASCADE;
-ALTER TABLE invites ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS idx_invites_family ON invites(family_id) WHERE family_id IS NOT NULL;
-
-ALTER TABLE invites DROP CONSTRAINT IF EXISTS chk_invites_kind;
-ALTER TABLE invites ADD CONSTRAINT chk_invites_kind CHECK (kind IN ('invite', 'recovery', 'family'));
-
-ALTER TABLE invites DROP CONSTRAINT IF EXISTS chk_invites_family;
-ALTER TABLE invites ADD CONSTRAINT chk_invites_family CHECK (
-    (kind = 'family' AND family_id IS NOT NULL AND length(trim(phone)) >= 10)
-    OR (kind <> 'family' AND family_id IS NULL)
-) NOT VALID;
-ALTER TABLE invites VALIDATE CONSTRAINT chk_invites_family;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0022_default_service_areas.sql
--- =====================================================================
-
--- Frequent driver service areas, so the traffic lead can price trips between them.
--- Additive only: an area that already exists (by name) is left as it is, and no fares
--- are set here. The traffic lead fills in each pair's fare in Settings → Fares; a pair
--- with no fare keeps asking the driver for a mileage receipt.
-INSERT INTO areas (name, active)
-VALUES ('UT', 1), ('Sec 17', 1), ('UM', 1), ('KK', 1), ('Pacific/RM', 1)
-ON CONFLICT (name) DO NOTHING;
-
--- =====================================================================
--- Consolidated 2026-11-21: former 0023_plan_visitors.sql
--- =====================================================================
-
--- Visitors recorded on an event's transport plan by traffic staff and cell leaders.
--- Record-keeping only: a visitor here has no account, no link, and gets no messages.
--- Numbered 0023 so it never collides with 0022 (default service areas), whichever
--- of the two ships first. Additive only.
-CREATE TABLE IF NOT EXISTS plan_visitors (
-    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    event_id       BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-    name           TEXT NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
-    phone          TEXT NOT NULL DEFAULT '',
-    notes          TEXT NOT NULL DEFAULT '',
-    area_id        BIGINT REFERENCES areas(id) ON DELETE SET NULL,
-    pickup_address TEXT NOT NULL DEFAULT '',
-    seats          BIGINT NOT NULL DEFAULT 1 CHECK (seats BETWEEN 1 AND 8),
-    leg            TEXT NOT NULL DEFAULT 'outbound' CHECK (leg IN ('outbound', 'return')),
-    -- The car the visitor rides in, for the record. The driver is not notified.
-    driver_id      BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    -- Who recorded it; they (or a traffic lead) may edit or remove it.
-    created_by     BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    created_at     TEXT NOT NULL DEFAULT (app_now()),
-    updated_at     TEXT NOT NULL DEFAULT (app_now()),
-    demo_batch     TEXT
-);
 CREATE INDEX IF NOT EXISTS idx_plan_visitors_event ON plan_visitors(event_id);
 CREATE INDEX IF NOT EXISTS idx_plan_visitors_driver ON plan_visitors(driver_id);
+CREATE INDEX IF NOT EXISTS idx_plan_visitors_event_seats ON plan_visitors(event_id) INCLUDE (seats);
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0024_visitor_special_reimbursements.sql
--- =====================================================================
+-- Rides, drafts, chat, locations, proxy riders & passes
+CREATE INDEX IF NOT EXISTS idx_rides_driver ON rides(driver_id);
+CREATE INDEX IF NOT EXISTS idx_rides_passenger ON rides(passenger_id);
+CREATE INDEX IF NOT EXISTS idx_rides_trip ON rides(trip_id);
+CREATE INDEX IF NOT EXISTS idx_rides_event ON rides(event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_event_status ON rides(event_id, status) WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_event_active ON rides(event_id, status, driver_id) WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_as_group ON rides(as_group_id) WHERE as_group_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_paired ON rides(paired_ride_id) WHERE paired_ride_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_demo_batch_rides ON rides(demo_batch) WHERE demo_batch IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_status_created ON rides(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_rides_status_pickup ON rides(status, pickup_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_rides_keyset ON rides(pickup_at DESC, id DESC);
+-- Keep after idx_rides_keyset so equal-cost pickup_at range scans prefer the smaller (pickup_at, status) index.
+CREATE INDEX IF NOT EXISTS idx_rides_pickup_status ON rides(pickup_at, status);
+CREATE INDEX IF NOT EXISTS idx_rides_updated_at ON rides(updated_at);
+CREATE INDEX IF NOT EXISTS idx_rides_updated_changes ON rides(updated_at)
+    WHERE needs_attention = 1 OR status IN ('cancelled', 'no_show', 'alt_transport');
+CREATE INDEX IF NOT EXISTS idx_rides_driver_pickup ON rides(driver_id, pickup_at) WHERE driver_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_passenger_pickup ON rides(passenger_id, pickup_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_rides_driver_active ON rides(driver_id) WHERE driver_id IS NOT NULL AND status = 'confirmed';
+CREATE INDEX IF NOT EXISTS idx_rides_driver_in_progress ON rides(driver_id) WHERE status = 'in_progress';
+CREATE INDEX IF NOT EXISTS idx_rides_driver_completed ON rides(driver_id, completed_at) WHERE status = 'completed';
+CREATE INDEX IF NOT EXISTS idx_rides_passenger_completed ON rides(passenger_id, completed_at) WHERE status = 'completed';
+CREATE INDEX IF NOT EXISTS idx_rides_pending_driver_pickup ON rides(pickup_at) WHERE status = 'pending_driver';
+CREATE INDEX IF NOT EXISTS idx_rides_reminder_pending ON rides(pickup_at) WHERE status = 'confirmed' AND reminder_sent = 0;
+CREATE INDEX IF NOT EXISTS idx_rides_driver_reminder_pending ON rides(pickup_at) WHERE status = 'confirmed' AND driver_reminder_sent = 0;
+CREATE INDEX IF NOT EXISTS idx_rides_stale_pending ON rides(pickup_at)
+    WHERE status IN ('pending_driver', 'pending_passenger', 'pending_approval', 'pending_driver_confirm');
+CREATE INDEX IF NOT EXISTS idx_rides_attention_open ON rides(pickup_at)
+    WHERE needs_attention = 1 AND status NOT IN ('cancelled', 'completed', 'no_show', 'alt_transport');
+CREATE INDEX IF NOT EXISTS idx_rides_approved_by ON rides(approved_by) WHERE approved_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_rides_is_proxy ON rides(is_proxy) WHERE is_proxy = 1;
 
--- Special reimbursements for visitors on a transport plan.
--- A traffic lead asks for a one-off payment (amount + reason) tied to a recorded visitor,
--- paid to the driver who carried them. It is an ordinary claim row (kind 'visitor_special')
--- so it goes through the usual review (approve / return / reject) and finance payout.
--- Additive only: two nullable columns, one with a default, a wider kind check and indexes.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ride_change_drafts_ride_version ON ride_change_drafts(ride_id, version);
+CREATE INDEX IF NOT EXISTS idx_ride_change_drafts_status ON ride_change_drafts(status);
+CREATE INDEX IF NOT EXISTS idx_ride_change_drafts_status_updated ON ride_change_drafts(status, updated_at DESC, id DESC)
+    WHERE status <> 'superseded';
+CREATE INDEX IF NOT EXISTS idx_ride_change_drafts_reviewed_by ON ride_change_drafts(reviewed_by) WHERE reviewed_by IS NOT NULL;
 
--- 1. Allow the new kind. The old check only allowed 'grab' and 'mileage'; the new one is a
---    superset, so every existing row still passes.
-DO $$
-DECLARE c record;
-BEGIN
-    FOR c IN
-        SELECT conname FROM pg_constraint
-        WHERE conrelid = 'reimbursements'::regclass AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%kind%'
-    LOOP
-        EXECUTE format('ALTER TABLE reimbursements DROP CONSTRAINT %I', c.conname);
-    END LOOP;
-END $$;
-ALTER TABLE reimbursements ADD CONSTRAINT chk_reimbursements_kind
-    CHECK (kind IN ('grab', 'mileage', 'visitor_special'));
+CREATE INDEX IF NOT EXISTS idx_messages_trip ON ride_messages(trip_id, id);
+CREATE INDEX IF NOT EXISTS idx_ride_messages_created ON ride_messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_ride_chat_reads_user ON ride_chat_reads(user_id);
+CREATE INDEX IF NOT EXISTS idx_ride_message_reactions_user ON ride_message_reactions(user_id);
 
--- 2. Which visitor it is for, why, and who asked for it (they may not also approve it).
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS plan_visitor_id BIGINT
-    REFERENCES plan_visitors(id) ON DELETE SET NULL;
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS special_reason TEXT NOT NULL DEFAULT '';
-ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS requested_by BIGINT
-    REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_saved_places_user ON saved_places(user_id);
+CREATE INDEX IF NOT EXISTS idx_proxy_riders_user ON proxy_riders(user_id);
+CREATE INDEX IF NOT EXISTS idx_proxy_riders_user_name ON proxy_riders(user_id, name);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_proxy_riders_user_name_norm ON proxy_riders(user_id, LOWER(BTRIM(name)));
+CREATE INDEX IF NOT EXISTS idx_recurring_schedules_user ON recurring_ride_schedules(user_id);
 
--- 3. One live special reimbursement per visitor: a new one only after the last was rejected.
+CREATE INDEX IF NOT EXISTS idx_caregiver_passes_ride ON caregiver_passes(ride_id);
+CREATE INDEX IF NOT EXISTS idx_caregiver_passes_open_until ON caregiver_passes(valid_until) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_visitor_passes_event ON visitor_passes(event_id);
+CREATE INDEX IF NOT EXISTS idx_visitor_passes_host ON visitor_passes(host_id);
+CREATE INDEX IF NOT EXISTS idx_visitor_passes_ride ON visitor_passes(ride_id) WHERE ride_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_visitor_passes_ride_latest ON visitor_passes(ride_id, id DESC) INCLUDE (host_group_id) WHERE ride_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_visitor_passes_open_until ON visitor_passes(valid_until) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_visitor_sessions_pass ON visitor_sessions(pass_id);
+CREATE INDEX IF NOT EXISTS idx_visitor_sessions_expires ON visitor_sessions(expires_at);
+
+-- Community, notifications, push, help, audit, guides & files
+CREATE INDEX IF NOT EXISTS idx_notifications_keyset ON notifications(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_cat ON notifications(user_id, category, id DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_unread_keyset ON notifications(user_id, id DESC) WHERE read_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+CREATE INDEX IF NOT EXISTS idx_notifications_read_at ON notifications(read_at) WHERE read_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_demo_batch_notifications ON notifications(demo_batch) WHERE demo_batch IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_notif_deliveries_due ON notification_deliveries(next_attempt_at, id) WHERE status IN ('pending', 'retry');
+CREATE INDEX IF NOT EXISTS idx_notif_deliveries_created ON notification_deliveries(created_at);
+CREATE INDEX IF NOT EXISTS idx_notif_deliveries_user_tag ON notification_deliveries(user_id, tag, created_at DESC) WHERE tag <> '';
+
+CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_push_subs_session_token ON push_subscriptions(session_token) WHERE session_token IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tg_link_tokens_user ON telegram_link_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_tg_link_tokens_expires ON telegram_link_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS idx_mobile_push_user ON mobile_push_tokens(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_announcement_groups_group ON announcement_groups(group_id);
+
+CREATE INDEX IF NOT EXISTS idx_help_tickets_status ON help_tickets(status);
+CREATE INDEX IF NOT EXISTS idx_help_tickets_user ON help_tickets(user_id);
+CREATE INDEX IF NOT EXISTS idx_help_tickets_ride ON help_tickets(ride_id) WHERE ride_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_help_tickets_assignee_status ON help_tickets(assignee_id, status) WHERE assignee_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_help_tickets_status_updated ON help_tickets(status, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_help_replies_ticket ON help_replies(ticket_id, id);
+CREATE INDEX IF NOT EXISTS idx_help_replies_file ON help_replies(file_id) WHERE file_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action_id ON audit_logs(action, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_id ON audit_logs(actor_id, id DESC) WHERE actor_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_guide_workflows_steps ON guide_workflows USING gin (steps);
+
+CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_files_created ON files(created_at);
+CREATE INDEX IF NOT EXISTS idx_files_stored_name ON files(stored_name);
+CREATE INDEX IF NOT EXISTS idx_geocode_cache_updated ON geocode_cache(updated_at);
+
+-- Finance: reimbursements, payout batches & settlements
+CREATE INDEX IF NOT EXISTS idx_reimbursements_user_id ON reimbursements(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_status_id ON reimbursements(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_open_queue ON reimbursements(status, id DESC) WHERE status IN ('pending', 'approved');
+CREATE INDEX IF NOT EXISTS idx_reimbursements_status_created ON reimbursements(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_status_updated ON reimbursements(status, updated_at) WHERE status = 'approved';
+CREATE INDEX IF NOT EXISTS idx_reimbursements_created_at ON reimbursements(created_at);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_paid_at ON reimbursements(paid_at) WHERE paid_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reimbursements_effective_paid_at
+    ON reimbursements((COALESCE(NULLIF(paid_at, ''), updated_at, created_at))) WHERE status = 'paid';
+CREATE INDEX IF NOT EXISTS idx_reimbursements_ride ON reimbursements(ride_id);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_event_id ON reimbursements(event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reimbursements_dest_area ON reimbursements(destination_area_id) WHERE destination_area_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reimbursements_batch ON reimbursements(batch_id) WHERE batch_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reimbursements_reviewed_by ON reimbursements(reviewed_by) WHERE reviewed_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reimbursements_receipt_file ON reimbursements(receipt_file_id) WHERE receipt_file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reimbursements_plan_visitor_latest
+    ON reimbursements(plan_visitor_id, id DESC) WHERE plan_visitor_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reimb_live_ride_kind
+    ON reimbursements(ride_id, kind) WHERE ride_id IS NOT NULL AND status <> 'rejected';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reimbursements_post_event_mileage
+    ON reimbursements(event_id, user_id)
+    WHERE status <> 'rejected' AND kind = 'mileage' AND ride_id IS NULL AND event_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reimbursements_receipt_file_live
+    ON reimbursements(receipt_file_id)
+    WHERE status <> 'rejected' AND receipt_file_id IS NOT NULL AND demo_batch IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_reimbursements_visitor_live
-    ON reimbursements(plan_visitor_id)
-    WHERE plan_visitor_id IS NOT NULL AND status <> 'rejected';
-CREATE INDEX IF NOT EXISTS idx_reimbursements_plan_visitor
-    ON reimbursements(plan_visitor_id) WHERE plan_visitor_id IS NOT NULL;
+    ON reimbursements(plan_visitor_id) WHERE plan_visitor_id IS NOT NULL AND status <> 'rejected';
 
--- =====================================================================
--- Consolidated 2026-11-21: former 0025_area_photos.sql
--- =====================================================================
+CREATE INDEX IF NOT EXISTS idx_payout_batches_status_id ON payout_batches(status, id DESC);
 
--- Photos of a pickup area, so passengers can recognise where to wait for their ride.
--- The traffic lead, senior staff and traffic team members add them (admin_area_photos);
--- every active member sees them wherever the pickup area is shown. Numbered 0025 so it
--- never collides with 0024 (a parallel change), whichever ships first. Additive only.
-CREATE TABLE IF NOT EXISTS area_photos (
-    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    area_id     BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
-    -- The uploaded image. Removing the photo removes the file as well.
-    file_id     BIGINT NOT NULL UNIQUE REFERENCES files(id) ON DELETE CASCADE,
-    caption     TEXT NOT NULL DEFAULT '' CHECK (length(caption) <= 120),
-    sort_order  BIGINT NOT NULL DEFAULT 0,
-    -- Who added it; a team member may change or remove only their own photos.
-    created_by  BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    created_at  TEXT NOT NULL DEFAULT (app_now()),
-    updated_at  TEXT NOT NULL DEFAULT (app_now()),
-    demo_batch  TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_area_photos_area ON area_photos(area_id, sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_settlements_event ON settlements(event_id);
+CREATE INDEX IF NOT EXISTS idx_settlements_creator ON settlements(created_by);
+CREATE INDEX IF NOT EXISTS idx_settlements_status_id ON settlements(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_settlements_due_date ON settlements(due_date) WHERE due_date IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_settlements_payee_qr_file ON settlements(payee_qr_file_id) WHERE payee_qr_file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_settlement_items_settlement ON settlement_items(settlement_id);
+CREATE INDEX IF NOT EXISTS idx_settlement_items_receipt_file ON settlement_items(receipt_file_id) WHERE receipt_file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_settlement_revisions_settlement ON settlement_revisions(settlement_id, version DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_settlement_revisions_ver ON settlement_revisions(settlement_id, version);
+CREATE INDEX IF NOT EXISTS idx_shares_user ON settlement_shares(user_id);
+CREATE INDEX IF NOT EXISTS idx_settlement_shares_settlement_status ON settlement_shares(settlement_id, status);
+CREATE INDEX IF NOT EXISTS idx_settlement_shares_proof_file ON settlement_shares(proof_file_id) WHERE proof_file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_settlement_shares_txn_ref ON settlement_shares(txn_ref) WHERE txn_ref <> '';
+CREATE INDEX IF NOT EXISTS idx_settlement_shares_txn_ref_lower ON settlement_shares(LOWER(BTRIM(txn_ref))) WHERE txn_ref <> '';
+
+-- Trigram search support (`pg_trgm` installed under advisory lock when permitted).
+DO $$
+DECLARE
+    trgm_schema TEXT;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('grace_ride_pg_trgm_install', 0));
+    BEGIN
+        CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+    EXCEPTION
+        WHEN insufficient_privilege OR undefined_file OR duplicate_object OR unique_violation THEN
+            NULL;
+    END;
+
+    SELECT extnamespace::regnamespace::text INTO trgm_schema
+    FROM pg_extension
+    WHERE extname = 'pg_trgm';
+
+    IF trgm_schema IS NOT NULL THEN
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_users_name_trgm ON users USING gin (name %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_users_email_trgm ON users USING gin (email %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_users_phone_trgm ON users USING gin (phone %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_rides_destination_trgm ON rides USING gin (destination %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_rides_rider_name_trgm ON rides USING gin (rider_name %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_audit_logs_detail_trgm ON audit_logs USING gin (detail %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_audit_logs_entity_name_trgm ON audit_logs USING gin (entity_name %s.gin_trgm_ops)', trgm_schema);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_reimbursements_description_trgm ON reimbursements USING gin (description %s.gin_trgm_ops)', trgm_schema);
+    END IF;
+END $$;

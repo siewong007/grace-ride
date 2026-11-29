@@ -32,7 +32,11 @@ export class ApiError extends Error {
   }
 }
 
-async function parseApiResponse<T>(path: string, res: Response): Promise<T> {
+async function parseApiResponse<T>(
+  path: string,
+  res: Response,
+  fallback: 'network' | 'uploadFailed' = 'network',
+): Promise<T> {
   const text = await res.text();
   let data: ErrorBody = null;
   if (text) {
@@ -58,7 +62,7 @@ async function parseApiResponse<T>(path: string, res: Response): Promise<T> {
     if (data?.code === 'RIDE_STATUS_CHANGED' && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('gr:ride-stale'));
     }
-    throw new ApiError(res.status, apiMessage(data, 'network'), data?.code);
+    throw new ApiError(res.status, apiMessage(data, fallback), data?.code);
   }
   return data as T;
 }
@@ -181,23 +185,15 @@ export async function uploadFile(file: File): Promise<{ id: number; mime: string
     body: fd,
     credentials: 'same-origin',
   });
-  if (res.ok) {
-    let data: { id: number; mime: string; name: string };
-    try {
-      data = await res.json();
-    } catch {
-      throw new ApiError(res.status, apiMessage(null, 'uploadFailed'));
-    }
-    if (!data) throw new ApiError(res.status, apiMessage(null, 'uploadFailed'));
-    return data;
+  const data = await parseApiResponse<{ id: number; mime: string; name: string } | null>(
+    '/files',
+    res,
+    'uploadFailed',
+  );
+  if (!data || typeof data.id !== 'number') {
+    throw new ApiError(res.status, apiMessage(null, 'uploadFailed'));
   }
-  let errorBody: { error?: string; code?: string } | null = null;
-  try {
-    errorBody = await res.json();
-  } catch {
-    /* fall through to statusText */
-  }
-  throw new ApiError(res.status, apiMessage(errorBody, 'uploadFailed'), errorBody?.code);
+  return data;
 }
 
 /** One shared server-sent-events connection per tab. Polling stays as the

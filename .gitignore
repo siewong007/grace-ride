@@ -6,6 +6,7 @@
 backups/
 backend/target/
 backend/data/
+osrm-data/
 **/node_modules/
 frontend/dist/
 *.tsbuildinfo

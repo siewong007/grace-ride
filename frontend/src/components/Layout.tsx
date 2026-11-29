@@ -117,6 +117,8 @@ function LayoutInner() {
   }, []);
   useQuickJumpShortcut(openJump);
   const staffNav = useStaffNav();
+  const staffNavValue = useMemo(() => ({ ...staffNav, fromContext: true }), [staffNav]);
+  const guideHeaderAction = useMemo(() => <PageHeaderGuideButton />, []);
   const { staffGroups, staff, staffWaiting, helpDesk, isTrafficOnlyStaff, trafficBadge } = staffNav;
   const isHome = loc.pathname === '/';
   const pending = me?.status === 'pending';
@@ -538,10 +540,10 @@ function LayoutInner() {
           </div>
         )}
         <main className="main" id="main" data-nav-dir={navDir ?? undefined}>
-          <StaffNavContext.Provider value={{ ...staffNav, fromContext: true }}>
+          <StaffNavContext.Provider value={staffNavValue}>
             <PageChromeContext.Provider value={chrome}>
               <GuideRunnerProvider>
-                <GuideHeaderActionContext.Provider value={<PageHeaderGuideButton />}>
+                <GuideHeaderActionContext.Provider value={guideHeaderAction}>
                   <ErrorBoundary key={loc.pathname}>
                     <Outlet />
                   </ErrorBoundary>

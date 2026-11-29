@@ -7,8 +7,22 @@ import UIKit
 
 public enum QrGenerator {
     private static let context = CIContext()
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static let imageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 32
+        return cache
+    }()
 
     public static func makeUIImage(from string: String, size: CGFloat = 280) -> UIImage? {
+        let key = "\(Int(size.rounded()))|\(string)" as NSString
+        cacheLock.lock()
+        if let hit = imageCache.object(forKey: key) {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+
         let data = Data(string.utf8)
         let filter = CIFilter.qrCodeGenerator()
         filter.message = data
@@ -20,7 +34,18 @@ public enum QrGenerator {
         let scale = max(1, floor(size / extent.width))
         let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cgImage = context.createCGImage(transformed, from: transformed.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
+        let image = UIImage(cgImage: cgImage)
+
+        cacheLock.lock()
+        imageCache.setObject(image, forKey: key)
+        cacheLock.unlock()
+        return image
+    }
+
+    public static func generate(from string: String, size: CGFloat = 280) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            makeUIImage(from: string, size: size)
+        }.value
     }
 }
 
@@ -29,6 +54,8 @@ public struct QrCodeView: View {
     public let size: CGFloat
     public let boostBrightness: Bool
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var qrImage: UIImage?
     @State private var previousBrightness: CGFloat?
 
     public init(payload: String, size: CGFloat = 220, boostBrightness: Bool = false) {
@@ -39,7 +66,7 @@ public struct QrCodeView: View {
 
     public var body: some View {
         Group {
-            if let img = QrGenerator.makeUIImage(from: payload, size: size * 2) {
+            if let img = qrImage {
                 Image(uiImage: img)
                     .interpolation(.none)
                     .resizable()
@@ -56,18 +83,38 @@ public struct QrCodeView: View {
                 ProgressView().frame(width: size, height: size)
             }
         }
-        .onAppear {
-            guard boostBrightness else { return }
-            UIApplication.shared.isIdleTimerDisabled = true
-            previousBrightness = UIScreen.main.brightness
-            UIScreen.main.brightness = max(UIScreen.main.brightness, 0.92)
+        .task(id: "\(payload)|\(size)") {
+            qrImage = await QrGenerator.generate(from: payload, size: size * 2)
         }
-        .onDisappear {
-            guard boostBrightness else { return }
-            UIApplication.shared.isIdleTimerDisabled = false
-            if let previous = previousBrightness {
-                UIScreen.main.brightness = previous
+        .onAppear { applyBrightnessBoostIfNeeded() }
+        .onDisappear { restoreBrightnessIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                applyBrightnessBoostIfNeeded()
+            case .inactive, .background:
+                restoreBrightnessIfNeeded()
+            @unknown default:
+                break
             }
+        }
+    }
+
+    private func applyBrightnessBoostIfNeeded() {
+        guard boostBrightness else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        if previousBrightness == nil {
+            previousBrightness = UIScreen.main.brightness
+        }
+        UIScreen.main.brightness = max(UIScreen.main.brightness, 0.92)
+    }
+
+    private func restoreBrightnessIfNeeded() {
+        guard boostBrightness else { return }
+        UIApplication.shared.isIdleTimerDisabled = false
+        if let previous = previousBrightness {
+            UIScreen.main.brightness = previous
+            previousBrightness = nil
         }
     }
 }
@@ -183,6 +230,7 @@ private struct CameraQrPreviewView: UIViewControllerRepresentable {
         var onError: ((String) -> Void)?
 
         private let session = AVCaptureSession()
+        private let sessionQueue = DispatchQueue(label: "org.pjstatecm.graceride.qr-session", qos: .userInitiated)
         private var previewLayer: AVCaptureVideoPreviewLayer?
         private var didEmit = false
 
@@ -213,7 +261,7 @@ private struct CameraQrPreviewView: UIViewControllerRepresentable {
             view.layer.addSublayer(layer)
             previewLayer = layer
 
-            DispatchQueue.global(qos: .userInitiated).async { [weak session] in
+            sessionQueue.async { [weak session] in
                 session?.startRunning()
             }
         }
@@ -225,8 +273,8 @@ private struct CameraQrPreviewView: UIViewControllerRepresentable {
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            if session.isRunning {
-                DispatchQueue.global(qos: .userInitiated).async { [weak session] in
+            sessionQueue.async { [weak session] in
+                if session?.isRunning == true {
                     session?.stopRunning()
                 }
             }
@@ -245,7 +293,9 @@ private struct CameraQrPreviewView: UIViewControllerRepresentable {
                 return
             }
             didEmit = true
-            session.stopRunning()
+            sessionQueue.async { [weak session] in
+                session?.stopRunning()
+            }
             onScanned?(raw)
         }
     }

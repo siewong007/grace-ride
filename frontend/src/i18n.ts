@@ -119,7 +119,11 @@ export function initI18n(): Promise<void> {
 
 /** Switch language, persist choice and update <html lang>. */
 export async function setLanguage(lang: SupportedLanguage): Promise<void> {
-  localStorage.setItem(LANG_KEY, lang)
+  try {
+    localStorage.setItem(LANG_KEY, lang)
+  } catch {
+    /* ignore storage quota or private-browsing errors */
+  }
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
   await ensureLocaleNamespaces([...loadedNamespaces], lang)
   await i18n.changeLanguage(lang)

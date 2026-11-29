@@ -1,0 +1,577 @@
+/* Avatar editor */
+.avatar-editor-preview { display: flex; justify-content: center; padding: var(--space-2) 0; }
+.avatar-crop {
+  position: relative; border-radius: 50%; overflow: hidden; touch-action: none; cursor: grab;
+  padding: 0; border: 0; background: var(--surface-2); box-shadow: 0 0 0 1px var(--border);
+}
+.avatar-crop:active { cursor: grabbing; }
+.avatar-crop:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.avatar-crop img { position: absolute; left: 50%; top: 50%; max-width: none; user-select: none; pointer-events: none; }
+.avatar-mode { justify-content: center; }
+.avatar-drop {
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-1); width: 100%;
+  padding: var(--space-4); border: 1px dashed var(--border); border-radius: var(--radius);
+  background: none; color: inherit; cursor: pointer;
+}
+.avatar-drop:hover { background: var(--surface-2); }
+.avatar-zoom { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); }
+.avatar-zoom input { flex: 1; }
+.avatar-swatches, .avatar-icon-grid { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.avatar-swatch {
+  width: 32px; height: 32px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
+  background: color-mix(in srgb, var(--av, var(--muted)) 35%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.avatar-swatch.av-none { background: var(--surface-2); }
+.avatar-swatch.av-white { background: #FFFFFF; box-shadow: inset 0 0 0 1px #CBD5E1; }
+.avatar-swatch.av-fg-swatch { background: var(--av-skin, var(--surface-2)); }
+.avatar-swatch.av-fg-swatch.av-fg-white { background: #FFFFFF; box-shadow: inset 0 0 0 1px #CBD5E1; }
+.avatar-swatch.on { border-color: var(--text); box-shadow: inset 0 0 0 2px var(--surface); }
+.avatar-shape-grid { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.avatar-shape-opt {
+  width: 38px; height: 38px; border-radius: var(--radius); display: grid; place-items: center; cursor: pointer;
+  border: 1.5px solid var(--border); background: var(--surface-2); color: var(--text); padding: 0;
+  transition: all var(--dur-fast) var(--ease);
+}
+.avatar-shape-opt:hover { border-color: var(--primary); }
+.avatar-shape-opt.on {
+  border-color: var(--primary); color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.avatar-bg-mini {
+  width: 20px; height: 20px; border: 2px solid currentColor; display: block;
+}
+.avatar-bg-mini.av-bg-circle { border-radius: 50%; }
+.avatar-bg-mini.av-bg-squircle { border-radius: 30%; }
+.avatar-bg-mini.av-bg-rounded { border-radius: 16%; }
+.avatar-bg-mini.av-bg-pebble { border-radius: 44% 56% 52% 48% / 48% 44% 56% 52%; }
+.avatar-icon-opt {
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  border: 2px solid transparent; background: var(--surface-2); color: var(--text);
+}
+.avatar-icon-opt.on { border-color: var(--primary); color: var(--primary); }
+.avatar-editor-actions { justify-content: flex-end; }
+
+/* Animated avatars & icon GIFs */
+.avatar-animated-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.avatar-animated-icon * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes grokBodyCycle {
+  0%, 15%, 92%, 100% { transform: translate(0, 0) rotate(0deg) scale(1, 1); }
+  22%, 36% { transform: translate(0.6px, -1.2px) rotate(6.5deg) scale(0.99, 1.02); }
+  44% { transform: translate(-0.8px, -0.6px) rotate(-9.5deg) scale(1.03, 0.97); }
+  50%, 62% { transform: translate(-0.4px, 0) rotate(-7.5deg) scale(1.01, 0.99); }
+  70%, 84% { transform: translate(-0.6px, 0.8px) rotate(-3deg) scale(1.01, 0.99); }
+}
+
+@keyframes grokGazeCycle {
+  0%, 15%, 92%, 100% { transform: translate(0, 0); }
+  21%, 37% { transform: translate(4.2px, -3.2px); }
+  44%, 62% { transform: translate(-2.2px, 1px); }
+  70%, 84% { transform: translate(-3.8px, 3.2px); }
+}
+
+@keyframes grokEyeLeftCycle {
+  0%, 3%, 9%, 14%, 40%, 92%, 98%, 100% { transform: scaleY(1); }
+  6%, 11%, 95% { transform: scaleY(0.1); }
+  44%, 62% { transform: scale(1, 1.05); }
+}
+
+@keyframes grokEyeRightWinkCycle {
+  0%, 3%, 9%, 14%, 40%, 67%, 92%, 98%, 100% { transform: scaleY(1) rotate(0deg); }
+  6%, 11%, 95% { transform: scaleY(0.1) rotate(0deg); }
+  44%, 62% { transform: scale(1.06, 0.4) rotate(-28deg); }
+}
+
+@keyframes museBodyCycle {
+  0%, 16%, 92%, 100% { transform: translate(0, 0) rotate(0deg) scale(1, 1); }
+  22%, 37% { transform: translate(-0.6px, -1.4px) rotate(-6deg) scale(0.98, 1.03); }
+  46% { transform: translate(0.6px, -2.2px) rotate(7.5deg) scale(0.96, 1.05); }
+  52%, 64% { transform: translate(0.4px, 0.2px) rotate(5.5deg) scale(1.04, 0.96); }
+  72%, 85% { transform: translate(0.6px, 0.6px) rotate(3deg) scale(1.01, 0.99); }
+}
+
+@keyframes museFaceCycle {
+  0%, 16%, 92%, 100% { transform: translate(0, 0); }
+  22%, 37% { transform: translate(-3.4px, -2.4px); }
+  46%, 64% { transform: translate(2.4px, -1.6px); }
+  72%, 85% { transform: translate(3.4px, 2.2px); }
+}
+
+@keyframes museEyeHappyL {
+  0%, 5%, 10%, 16%, 41%, 69%, 100% { transform: scaleY(1) rotate(0deg); }
+  8%, 13% { transform: scaleY(0.12) rotate(0deg); }
+  46%, 64% { transform: scale(1.08, 0.52) rotate(14deg); }
+}
+
+@keyframes museEyeHappyR {
+  0%, 5%, 10%, 16%, 41%, 69%, 100% { transform: scaleY(1) rotate(0deg); }
+  8%, 13% { transform: scaleY(0.12) rotate(0deg); }
+  46%, 64% { transform: scale(1.08, 0.52) rotate(-14deg); }
+}
+
+@keyframes museCheekGlow {
+  0%, 40%, 70%, 100% { transform: scale(1); opacity: 0.84; }
+  46%, 64% { transform: scale(1.16); opacity: 1; }
+}
+
+@keyframes museSparkOrbit {
+  0%, 38%, 72%, 100% { transform: scale(0.75) rotate(0deg); opacity: 0.35; }
+  46%, 64% { transform: scale(1.25) rotate(24deg); opacity: 1; }
+}
+
+.avatar-grok-bot .grok-body { animation: grokBodyCycle 6.4s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.avatar-grok-bot .grok-eyes { animation: grokGazeCycle 6.4s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.avatar-grok-bot .grok-eye-l { animation: grokEyeLeftCycle 6.4s ease-in-out infinite; }
+.avatar-grok-bot .grok-eye-r { animation: grokEyeRightWinkCycle 6.4s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+.avatar-muse-bot .muse-body-group { animation: museBodyCycle 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.avatar-muse-bot .muse-face { animation: museFaceCycle 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.avatar-muse-bot .muse-eye-l { animation: museEyeHappyL 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.avatar-muse-bot .muse-eye-r { animation: museEyeHappyR 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.avatar-muse-bot .muse-cheek { animation: museCheekGlow 5.8s ease-in-out infinite; }
+.avatar-muse-bot .muse-spark { animation: museSparkOrbit 5.8s ease-in-out infinite; }
+
+.avatar-icon-gif,
+.badge-gif,
+.event-icon-gif {
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.avatar-animated-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: var(--space-2);
+  max-height: 296px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.avatar-animated-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius);
+  border: 2px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+}
+
+.avatar-animated-card:hover {
+  border-color: var(--primary);
+  background: var(--surface-2);
+}
+
+.avatar-animated-card.on {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.avatar-animated-thumb {
+  width: 52px;
+  height: 52px;
+}
+
+.badge-char svg {
+  width: 26px;
+  height: 26px;
+}
+
+.badge-char img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+
+/* Role-categorized animated achievement badges */
+.badge-cat-member { --badge-accent: var(--badge-member); }
+.badge-cat-driver { --badge-accent: var(--badge-driver); }
+.badge-cat-traffic_lead { --badge-accent: var(--badge-traffic); }
+
+.badge-char.badge-animated {
+  width: 58px;
+  height: 58px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--badge-accent) 12%, var(--surface));
+  border: 1.5px solid color-mix(in srgb, var(--badge-accent) 28%, var(--border));
+  transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.badge-char.badge-animated svg,
+.badge-char.badge-animated img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+.badge-char.badge-animated:not(.earned) {
+  opacity: 0.72;
+  filter: saturate(0.7);
+}
+
+.badge-char.badge-animated.earned {
+  background: color-mix(in srgb, var(--badge-accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--badge-accent) 55%, var(--border));
+  opacity: 1;
+  filter: none;
+}
+
+.badge-animated-svg {
+  display: block;
+}
+
+.badge-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.badge-group-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.badge-role-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--badge-accent);
+  flex: none;
+}
+
+.badge-icon-picker-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.badge-picker-section-title {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.badge-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+  gap: var(--space-2);
+}
+
+.badge-icon-btn {
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.badge-icon-btn.animated {
+  background: color-mix(in srgb, var(--badge-accent) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--badge-accent) 26%, var(--border));
+}
+
+.badge-icon-btn.animated svg,
+.badge-icon-btn.animated img {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+
+.badge-icon-btn img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.badge-icon-btn:hover {
+  border-color: var(--primary);
+  background: var(--surface-2);
+}
+
+.badge-icon-btn.on {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 16%, var(--surface));
+  box-shadow: 0 0 0 1px var(--primary);
+  color: var(--text);
+}
+
+.badge-icon-btn.animated.on {
+  border-color: var(--badge-accent);
+  background: color-mix(in srgb, var(--badge-accent) 24%, var(--surface));
+  box-shadow: 0 0 0 1px var(--badge-accent);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .avatar-animated-icon,
+  .avatar-animated-icon *,
+  .badge-char.badge-tier-gold,
+  .badge-char.badge-tier-platinum {
+    animation: none !important;
+  }
+}
+
+.passkey-list { width: 100%; }
+.passkey-row {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.passkey-row:last-child { border-bottom: none; }
+.auth-header-row { margin-bottom: var(--space-2); }
+.lang-toggle { gap: var(--space-1); font-weight: 600; margin-left: auto; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.lang-toggle button[aria-pressed='true'] { background: var(--surface-2); text-decoration: underline; }
+
+/* Progressive achievement tiers: Bronze / Silver / Gold / Platinum */
+.badge-tier-none {
+  --badge-tier-color: var(--tier-none);
+  --badge-tier-bg: var(--tier-none-bg);
+  --badge-tier-ring: var(--border);
+  --badge-tier-ink: var(--tier-none-ink);
+}
+.badge-tier-bronze {
+  --badge-tier-color: var(--tier-bronze);
+  --badge-tier-bg: var(--tier-bronze-bg);
+  --badge-tier-ring: var(--tier-bronze-ring);
+  --badge-tier-ink: var(--tier-bronze-ink);
+}
+.badge-tier-silver {
+  --badge-tier-color: var(--tier-silver);
+  --badge-tier-bg: var(--tier-silver-bg);
+  --badge-tier-ring: var(--tier-silver-ring);
+  --badge-tier-ink: var(--tier-silver-ink);
+}
+.badge-tier-gold {
+  --badge-tier-color: var(--tier-gold);
+  --badge-tier-bg: var(--tier-gold-bg);
+  --badge-tier-ring: var(--tier-gold-ring);
+  --badge-tier-ink: var(--tier-gold-ink);
+}
+.badge-tier-platinum {
+  --badge-tier-color: var(--tier-platinum);
+  --badge-tier-bg: var(--tier-platinum-bg);
+  --badge-tier-ring: var(--tier-platinum-ring);
+  --badge-tier-ink: var(--tier-platinum-ink);
+}
+
+@keyframes tierGoldGlow {
+  0%, 100% {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tier-gold-ring) 38%, transparent), 0 0 0 2px color-mix(in srgb, var(--tier-gold) 22%, transparent);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tier-gold-ring) 55%, transparent), 0 0 10px 2px color-mix(in srgb, var(--tier-gold-ring) 34%, transparent);
+  }
+}
+
+@keyframes tierPlatAura {
+  0%, 100% {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tier-platinum-ring) 44%, transparent), 0 0 0 2px color-mix(in srgb, var(--tier-platinum) 26%, transparent);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tier-platinum-spark) 44%, transparent), 0 0 12px 2px color-mix(in srgb, var(--tier-platinum-spark) 34%, transparent);
+  }
+}
+
+.badge-char.badge-tier-none,
+.badge-char.badge-animated.badge-tier-none {
+  background: var(--badge-tier-bg);
+  border: 1.5px dashed var(--badge-tier-ring);
+  color: var(--badge-tier-ink);
+  opacity: 0.72;
+  filter: saturate(0.65);
+}
+
+.badge-char.earned.badge-tier-bronze,
+.badge-char.badge-animated.earned.badge-tier-bronze {
+  background: var(--badge-tier-bg);
+  color: var(--badge-tier-ink);
+  border: 2px solid var(--badge-tier-ring);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tier-bronze) 22%, transparent);
+  opacity: 1;
+  filter: none;
+}
+
+.badge-char.earned.badge-tier-silver,
+.badge-char.badge-animated.earned.badge-tier-silver {
+  background: var(--badge-tier-bg);
+  color: var(--badge-tier-ink);
+  border: 2px solid var(--badge-tier-ring);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tier-silver-ring) 34%, transparent), 0 0 0 2px color-mix(in srgb, var(--tier-silver) 18%, transparent);
+  opacity: 1;
+  filter: none;
+}
+
+.badge-char.earned.badge-tier-gold,
+.badge-char.badge-animated.earned.badge-tier-gold {
+  background: var(--badge-tier-bg);
+  color: var(--badge-tier-ink);
+  border: 2px solid var(--badge-tier-ring);
+  animation: tierGoldGlow 3s ease-in-out infinite;
+  opacity: 1;
+  filter: none;
+}
+
+.badge-char.earned.badge-tier-platinum,
+.badge-char.badge-animated.earned.badge-tier-platinum {
+  background: var(--badge-tier-bg);
+  color: var(--badge-tier-ink);
+  border: 2px solid var(--badge-tier-ring);
+  animation: tierPlatAura 2.8s ease-in-out infinite;
+  opacity: 1;
+  filter: none;
+}
+
+.badge-tier-crest {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--badge-tier-color);
+  color: var(--tier-crest-ink);
+  border: 1.5px solid var(--surface);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+}
+.badge-tier-crest.badge-tier-gold { background: #9A5B00; }
+.badge-tier-crest.badge-tier-platinum { background: #0369A1; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .badge-tier-crest.badge-tier-gold { background: var(--tier-gold); }
+  :root:not([data-theme='light']) .badge-tier-crest.badge-tier-platinum { background: var(--tier-platinum); }
+}
+:root[data-theme='dark'] .badge-tier-crest.badge-tier-gold { background: var(--tier-gold); }
+:root[data-theme='dark'] .badge-tier-crest.badge-tier-platinum { background: var(--tier-platinum); }
+
+.badge-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--badge-tier-bg);
+  color: var(--badge-tier-ink);
+  border: 1px solid var(--badge-tier-ring);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+  flex: none;
+}
+
+.bar.badge-tier-bronze > div,
+.bar.badge-tier-silver > div,
+.bar.badge-tier-gold > div,
+.bar.badge-tier-platinum > div {
+  background: var(--badge-tier-color);
+}
+
+.badge-tier-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.badge-tier-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.badge-tier-step.reached {
+  background: var(--badge-tier-bg);
+  border-color: var(--badge-tier-ring);
+  color: var(--badge-tier-ink);
+  font-weight: 700;
+}
+
+.badge-tier-step.next:not(.reached) {
+  border-style: dashed;
+  border-color: var(--badge-tier-ring);
+  color: var(--badge-tier-ink);
+}
+.auth-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6) var(--space-4);
+  background: var(--bg);
+}
+.auth-card {
+  width: 100%;
+  max-width: 460px;
+  min-width: 0;
+}
+
+/* ============================================================================
+   Grok Bot Studio (/studio & AvatarEditor Studio tab)
+   ============================================================================ */
+:root {
+  --grok-stage-bg: #FAF9F6;
+  --grok-stage-dot: rgba(26, 26, 26, 0.1);
+  --grok-tile-eye: #FFFFFF;
+  --grok-cream-eye: #262522;
+  --grok-ink-eye: #F4F4F6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --grok-stage-bg: #111215;
+    --grok-stage-dot: rgba(255, 255, 255, 0.09);
+    --grok-tile-eye: #181A1E;
+    --grok-cream-eye: #1C1B18;
+    --grok-ink-eye: #E8E8EC;
+  }
+}
+
+:root[data-theme='dark'] {
+  --grok-stage-bg: #111215;
+  --grok-stage-dot: rgba(255, 255, 255, 0.09);
+  --grok-tile-eye: #181A1E;
+  --grok-cream-eye: #1C1B18;
+  --grok-ink-eye: #E8E8EC;
+}
+
+.avatar.avatar-grokbot .avatar-grokbot-svg {
+  width: 88%;
+  height: 88%;
+  display: block;
+}
+/* Studio rules (.grok-studio-*, .grok-tile-svg) moved to src/styles/grokBotStudio.css */

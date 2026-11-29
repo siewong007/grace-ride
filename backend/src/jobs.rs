@@ -37,11 +37,6 @@ impl BackgroundHandles {
     }
 }
 
-pub fn spawn(db: PgPool, cfg: Config) {
-    let (_tx, rx) = tokio::sync::watch::channel(false);
-    let _ = spawn_with_shutdown(db, cfg, rx);
-}
-
 pub fn spawn_with_shutdown(
     db: PgPool,
     cfg: Config,
@@ -78,9 +73,7 @@ pub fn spawn_with_shutdown(
 
     let scheduler = tokio::spawn(async move {
         if !cfg.dev_mode {
-            let db_init = db.clone();
             tokio::spawn(async move {
-                let _ = db_init;
                 if let Ok(client) = reqwest::Client::builder()
                     .use_rustls_tls()
                     .redirect(reqwest::redirect::Policy::none())

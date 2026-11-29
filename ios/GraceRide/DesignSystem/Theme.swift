@@ -112,21 +112,25 @@ public extension ThemeMode {
     }
 }
 
+public enum MotionPolicy {
+    public static func allowsContinuousMotion(reduceMotion: Bool) -> Bool {
+        !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+}
+
 public struct GrStatusColors {
     public let foreground: Color
     public let background: Color
 
     public static func forRideStatus(_ status: String) -> GrStatusColors {
-        switch status {
-        case "pending":
+        switch RideStatus.kind(status) {
+        case .pending:
             return GrStatusColors(foreground: GrColors.warning, background: GrColors.warningSoft)
-        case "matched", "driver_en_route", "picked_up":
+        case .active:
             return GrStatusColors(foreground: GrColors.info, background: GrColors.infoSoft)
-        case "completed":
+        case .done:
             return GrStatusColors(foreground: GrColors.success, background: GrColors.successSoft)
-        case "cancelled":
-            return GrStatusColors(foreground: GrColors.muted, background: GrColors.surface2)
-        default:
+        case .cancelled:
             return GrStatusColors(foreground: GrColors.muted, background: GrColors.surface2)
         }
     }

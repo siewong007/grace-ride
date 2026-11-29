@@ -1,10 +1,9 @@
-import React, { ReactNode } from 'react';
+import React, { ReactNode, Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Tone } from '../../format';
 import { LoadingMark } from '../Brand';
-import GrokBotStudioSvg from '../GrokBotSvg';
 import {
   AVATAR_BG_SHAPE_PATHS,
   AVATAR_ICONS,
@@ -17,6 +16,8 @@ import {
   parseAvatarIcon,
   parseGrokBotIcon,
 } from '../../avatarStyle';
+
+const GrokBotStudioSvg = React.lazy(() => import('../GrokBotSvg'));
 
 export interface EmptyStateProps {
   icon?: ReactNode;
@@ -283,14 +284,16 @@ export function Avatar({ name, fileId, color, icon, size, src }: AvatarProps) {
       {img ? (
         <img src={img} alt="" />
       ) : grokBotSpec ? (
-        <GrokBotStudioSvg
-          shape={grokBotSpec.shape}
-          face={grokBotSpec.face}
-          color={grokBotSpec.color}
-          variant="avatar"
-          trackCursor={size === 'lg' || size === 'xl'}
-          className="avatar-icon avatar-grokbot-svg"
-        />
+        <Suspense fallback={<span className="avatar-icon avatar-grokbot-svg" aria-hidden="true" />}>
+          <GrokBotStudioSvg
+            shape={grokBotSpec.shape}
+            face={grokBotSpec.face}
+            color={grokBotSpec.color}
+            variant="avatar"
+            trackCursor={size === 'lg' || size === 'xl'}
+            className="avatar-icon avatar-grokbot-svg"
+          />
+        </Suspense>
       ) : baseIcon === 'grok' && avatarShape && avatarShape !== 'hexagon' ? (
         <GrokBotSvg shape={avatarShape} className="avatar-icon" />
       ) : baseIcon === 'muse' && avatarShape && avatarShape !== 'cloud' ? (

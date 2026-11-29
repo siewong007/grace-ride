@@ -575,10 +575,6 @@ pub fn require_attestation_enabled_for(dev_mode: bool, android_certs: &[String])
     }
 }
 
-pub fn require_attestation_enabled() -> bool {
-    require_attestation_enabled_for(false, &[])
-}
-
 pub fn verify_android_key_attestation(
     chain_der: &[Vec<u8>],
     expected_pubkey_65: &[u8],

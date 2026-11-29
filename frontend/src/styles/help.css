@@ -1,0 +1,276 @@
+/* Help centre styling */
+.help-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.help-search-icon {
+  position: absolute;
+  left: var(--space-3);
+  color: var(--muted);
+  pointer-events: none;
+}
+.help-search-input {
+  padding-left: calc(var(--space-3) * 2 + 18px) !important;
+  padding-right: calc(var(--space-3) * 2 + 16px) !important;
+}
+.help-search-clear {
+  position: absolute;
+  right: var(--space-2);
+}
+.search-highlight {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+.guide-inline-link {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.guide-progress-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--surface-2);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.guide-progress-fill {
+  background: var(--primary);
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+.help-detail-layout {
+  display: flex;
+  gap: var(--space-4);
+  flex-direction: column;
+}
+@media (min-width: 900px) {
+  .help-detail-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    align-items: start;
+  }
+}
+/* Inside the inbox's right pane there is no room for a side column: member details sit above the thread. */
+.help-detail-layout.is-pane {
+  display: flex;
+  flex-direction: column;
+}
+.help-detail-layout.is-pane .help-member-context { order: -1; }
+.help-detail-layout.is-pane > * { width: 100%; max-width: none; }
+.help-row-status { margin-top: var(--space-1); }
+.segmented-item { white-space: nowrap; }
+/* Two long choices (e.g. "Book for family / cell member") must fit a 320px phone. */
+@media (max-width: 479px) {
+  .segmented-control.wrap-phone { min-width: 0; max-width: 100%; }
+  .segmented-control.wrap-phone .segmented-item { white-space: normal; text-align: center; min-width: 0; line-height: 1.3; }
+}
+.help-turn-bar {
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  border-left: 3px solid var(--primary);
+}
+.help-urgent-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.help-inbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.help-inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.help-inbox-actions .segmented-control { min-width: 0; max-width: 100%; }
+@media (max-width: 767px) {
+  .help-inbox-actions { width: 100%; }
+  .help-inbox-actions > .btn { flex: 1 1 auto; }
+  .help-inbox-actions .segmented-item { white-space: normal; text-align: center; }
+}
+.help-two-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .help-two-pane {
+    grid-template-columns: minmax(240px, 360px) minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+}
+
+/* Guide page: numbered steps with a line down the side */
+.guide-stepper { display: flex; flex-direction: column; padding: var(--space-1) 0; }
+.guide-step-item { display: flex; gap: var(--space-3); position: relative; padding-bottom: var(--space-5); scroll-margin-top: 88px; }
+.guide-step-item:last-child { padding-bottom: 0; }
+.guide-step-line { position: absolute; top: 36px; bottom: 4px; left: 15px; width: 2px; background: var(--border); }
+.guide-step-item.done .guide-step-line { background: var(--primary); }
+.guide-step-indicator {
+  position: relative; width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--border);
+  background: var(--surface); display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: var(--fs-sm); color: var(--muted); flex: none; cursor: pointer; z-index: 1;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+/* 44px touch target around the 32px circle */
+.guide-step-indicator::after { content: ''; position: absolute; inset: -6px; }
+.guide-step-indicator:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.guide-step-indicator:disabled { cursor: default; }
+.guide-step-item.current .guide-step-indicator { border-color: var(--primary); color: var(--primary); }
+.guide-step-indicator.done { border-color: var(--primary); background: var(--primary); color: var(--primary-ink); }
+.guide-step-body { flex: 1; min-width: 0; padding-top: 4px; }
+.guide-step-title { margin: 0; }
+.guide-step-item.done .guide-step-title, .guide-step-item.done .guide-step-text { color: var(--muted); }
+.guide-step-item.current .guide-step-title { font-size: 1.125rem; }
+.guide-step-kicker { font-size: var(--fs-sm); font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: .04em; }
+.guide-step-link.primary {
+  background: var(--primary); color: var(--primary-ink); border-radius: var(--radius);
+  padding: 0 var(--space-4); text-decoration: none;
+}
+.guide-step-link.primary:hover { text-decoration: none; filter: brightness(1.08); }
+.guide-finish { text-align: center; background: var(--surface-2); border-radius: var(--radius); padding: var(--space-5) var(--space-4); }
+.guide-finish svg { color: var(--success); }
+.guide-feedback .btn-row > .btn { flex: 0 0 auto; }
+.guide-feedback { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+
+/* Walkthrough card: follows you from page to page while you do the steps */
+.guide-card {
+  position: fixed; z-index: 50; left: var(--space-3); right: var(--space-3);
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--space-2));
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg); display: flex; flex-direction: column; overflow: hidden;
+  animation: guideCardIn var(--dur-med) var(--ease-spring) both;
+}
+.guide-card-chevron {
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+.guide-card-chevron.is-min {
+  transform: rotate(180deg);
+}
+.guide-step-enter {
+  animation: stepFadeIn 180ms var(--ease-standard);
+}
+@keyframes guideCardIn {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes stepFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.guide-card-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-1) 0 var(--space-4); }
+.guide-card-kicker { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: .4em; font-size: var(--fs-sm); }
+.guide-card-step { font-weight: 700; color: var(--primary); white-space: nowrap; }
+.guide-card-body { padding: 0 var(--space-4) var(--space-3); max-height: 26vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-1); }
+.guide-card-title { margin: 0; font-size: 1.0625rem; }
+.guide-card-body p { margin: 0; color: var(--muted); }
+.guide-card-actions { display: flex; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
+.guide-card-actions .btn { flex: 0 0 auto; }
+.guide-card-actions .btn.primary { flex: 1; }
+.guide-card.min .guide-card-head { padding-bottom: var(--space-1); }
+@media (min-width: 768px) {
+  .guide-card { left: auto; right: var(--space-6); bottom: var(--space-6); width: 380px; }
+  .guide-card-body { max-height: 30vh; }
+}
+/* Leave room under the card so it never hides the end of the page, and lift toasts above it. */
+body[data-walkthrough="open"] .main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18rem); }
+body[data-walkthrough="min"] .main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 6rem); }
+@media (max-width: 1099px) {
+  body[data-walkthrough="open"] .toast-container { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18rem); }
+  body[data-walkthrough="min"] .toast-container { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 5rem); }
+}
+
+
+
+/* Help photos */
+.help-photo-link { display: block; margin-top: var(--space-1); }
+.help-photo { display: block; max-width: min(260px, 100%); max-height: 240px; border-radius: var(--radius); object-fit: cover; }
+.photo-attach-chip { border: 1px solid var(--border); border-radius: var(--radius); padding: 2px 4px 2px 2px; }
+.photo-attach-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.help-row-claim { margin-left: var(--space-2); }
+
+/* Member help home: rows, not boxes; one card only for today's ride. */
+.help-home { display: flex; flex-direction: column; gap: var(--space-6); max-width: 44rem; }
+.help-today { display: flex; flex-direction: column; gap: var(--space-2); }
+.help-today-when { font-size: var(--fs-lg); }
+.help-today .btn-row > .btn { flex: 1 1 10rem; }
+.help-block { display: flex; flex-direction: column; gap: var(--space-1); }
+.help-label { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin: 0; }
+.help-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
+.help-rows { border-top: 1px solid var(--border); }
+.help-row {
+  display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 52px;
+  padding: var(--space-3) 0; border: none; border-bottom: 1px solid var(--border);
+  background: none; color: inherit; text-align: start; text-decoration: none; font: inherit; cursor: pointer;
+}
+.help-row:hover .grow, .help-row:focus-visible .grow { color: var(--primary); }
+.help-row-icon { display: inline-flex; color: var(--muted); flex: 0 0 auto; }
+.help-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex: 0 0 auto; }
+.block { display: block; }
+.link-btn { background: none; border: none; padding: var(--space-1) 0; color: var(--primary); font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.help-emergency { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; color: var(--muted); margin: 0; }
+.help-emergency a { color: var(--primary); }
+/* Topic sheet: the quick answer sits on a tinted panel above the message form. */
+.help-answer { background: var(--surface-2); border-radius: var(--radius); padding: var(--space-4); }
+.help-answer p { margin: 0; }
+.help-ride-pick { border: none; padding: 0; margin: 0; min-width: 0; }
+.help-ride-pick .chip { display: inline-flex; align-items: center; cursor: pointer; }
+.help-ride-pick .chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.help-search-box.is-member { max-width: 44rem; }
+.help-search-results { gap: var(--space-5); }
+.help-step-no { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-xs); color: var(--muted); flex: 0 0 auto; }
+.help-ask-row { border-top: 1px solid var(--border); }
+/* One clear button: hide the browser's own on search inputs. */
+.help-search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+/* Request conversation: one-line reply bar that grows, round send button. */
+.help-reply-bar { display: flex; align-items: flex-end; gap: var(--space-2); border: 1px solid var(--border); border-radius: 22px; padding: 4px 4px 4px var(--space-4); background: var(--surface); }
+.help-reply-bar:focus-within { border-color: var(--primary); }
+.help-reply-input { flex: 1; min-width: 0; border: none; outline: none; resize: none; background: transparent; color: var(--text); font: inherit; padding: 8px 0; max-height: 160px; line-height: 1.4; }
+.help-send { width: 38px; height: 38px; border-radius: 50%; border: none; background: var(--primary); color: var(--primary-ink, #fff); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 auto; }
+.help-send:disabled { background: var(--surface-2); color: var(--muted); cursor: default; }
+.help-reply-tools { align-items: center; gap: var(--space-2); }
+.guide-step-link { display: inline-flex; align-items: center; gap: 2px; color: var(--primary); font-weight: 600; text-decoration: none; min-height: 44px; }
+.guide-step-link:hover { text-decoration: underline; }
+
+/* Guide step optional screenshot */
+.guide-step-img-link { display: block; margin-top: var(--space-2); }
+.guide-step-img { display: block; max-width: 100%; max-height: 260px; width: auto; border-radius: var(--radius); border: 1px solid var(--border); }
+
+/* ---- Help page: search box ---- */
+.help-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.help-search-icon {
+  position: absolute;
+  left: var(--space-3);
+  color: var(--muted);
+  pointer-events: none;
+}
+.help-search-input {
+  padding-left: calc(var(--space-3) + 18px + var(--space-2));
+}

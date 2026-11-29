@@ -131,14 +131,15 @@
 │   │   │   ├── trip.rs      # trip driving distance/duration calculations
 │   │   │   └── tests.rs     # geometry and ordering unit tests
 │   │   ├── security.rs      # rate limiters, session lock, CSRF/CSP headers
-│   │   ├── seed.rs          # demo data for DEV_MODE
+│   │   ├── seed/            # modular dev/edge/scenario/scale fixtures & CLI (`mod,helpers,bootstrap,core,edge,scenarios,scale,verify,cli`)
 │   │   ├── state.rs         # Config, AppState, DbConfig
 │   │   ├── stream.rs        # authenticated SSE broadcast channel
 │   │   ├── turnstile.rs     # opt-in Cloudflare Turnstile siteverify verifier & config
 │   │   ├── util.rs          # audit log, notify, require/require_one, fmt helpers, dyn_sql!
 │   │   └── web_push.rs      # VAPID web-push implementation
-│   ├── migrations/          # squashed 0001_init.sql baseline + additive migrations (0002–0013)
-│   ├── tests/               # 49 integration test files (uses TEST_DATABASE_URL; isolated schema per test)
+│   ├── migrations/          # schema: frozen 0001_init.sql; next change is a new 0002_….sql
+│   ├── seed.sql             # unified SQL reference rows (settings, 13 areas, 4 groups, 32 guides); demo data is src/seed/
+│   ├── tests/               # 54 integration test files (uses TEST_DATABASE_URL; isolated schema per test)
 │   ├── .cargo/audit.toml    # suppressed cargo-audit advisories with justification
 │   ├── rust-toolchain.toml  # pins Rust stable + clippy + rustfmt
 │   └── .env.example         # all env vars with comments
@@ -150,11 +151,12 @@
 │   │   │   ├── event/       # timeline, QR & scanner modals and types for EventDetail
 │   │   │   ├── events/      # post-event driver dispersal reimbursement modal
 │   │   │   ├── drive/       # schedule, requests, and settings tabs for Drive
-│   │   │   ├── ui/          # shared UI primitives (re-exported via components/ui.tsx)
+│   │   │   ├── ui/          # shared UI primitives (re-exported via components/ui/index.ts)
 │   │   │   └── ...          # AreaPhotos, AvatarEditor, GrokBotSvg/Controls, LiveMap, LocationPinPicker, TurnstileWidget, Chat, etc.
+│   │   ├── lib/             # shared helpers (download.ts CSV escaping & downloads)
 │   │   ├── locales/         # i18next core bundles (core.{en,zh}.ts) + route-lazy namespace loaders
 │   │   ├── hooks/           # custom React hooks
-│   │   ├── styles/          # isolated feature CSS (grokBotStudio.css, planTransport.css)
+│   │   ├── styles/          # 12 modular CSS partials + grokBotStudio.css + planTransport.css
 │   │   ├── types/           # TypeScript type declarations
 │   │   ├── api.ts           # typed fetch wrappers
 │   │   ├── auth.tsx         # auth context and session management
@@ -166,7 +168,7 @@
 │   │   ├── appUpdate.ts     # SW registration + new-build detection (/version.json) for the update banner
 │   │   ├── webShare.ts      # native share sheet wrapper with WhatsApp/copy fallback
 │   │   ├── hooks/useWakeLock.ts # Screen Wake Lock during live trips and QR display/scan
-│   │   └── styles.css       # design tokens (colour, spacing, typography)
+│   │   └── styles.css       # ordered CSS entry point importing ./styles/*.css
 │   └── .nvmrc               # pins Node 22
 ├── android/
 │   ├── app/                 # Kotlin Android app (package org.pjstatecm.graceride)
@@ -195,8 +197,9 @@
 ├── CHANGELOG.md
 ├── CLAUDE.md                # (this file)
 ├── LICENSE                  # Private proprietary — PJ State CMC church use
-├── Makefile                 # dev, test, build, deploy, audit targets
-└── docker-compose.yml       # local dev stack (Postgres + app)
+├── Makefile                 # dev, test, build, deploy, audit, seed targets
+├── docker-compose.dev.yml   # local dev stack (PostgreSQL dev + test DBs)
+└── docker-compose.yml       # generic single-VM production stack (Postgres + app + Caddy)
 ```
 
 ---
@@ -220,8 +223,9 @@
 | Run iOS package tests & Simulator build | `make test-ios` (or `swift test --package-path ios/GraceRideKit` + `xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`) |
 | Production build | `make build` |
 | Direct production deploy (AIC VPS, no GitHub Actions) | `make deploy-aic` |
+| Seed dev DB (`full`, `scenarios`, `scale`, `verify`, `reset`) | `make seed-full` / `make seed-verify` / `make seed-reset` |
 | Dependency audit | `make audit` |
-| DB up (Docker) | `make db-up` |
+| DB up (Docker via `docker-compose.dev.yml`) | `make db-up` |
 
 ---
 

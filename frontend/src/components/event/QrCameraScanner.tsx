@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
-import jsQR from 'jsqr';
 import { useWakeLock } from '../../hooks/useWakeLock';
 
 export interface QrCameraScannerProps {
@@ -81,15 +80,22 @@ export function QrCameraScanner({
         }
 
         // Initialize native BarcodeDetector if available
+        type BarcodeDetectorCtor = new (opts: { formats: string[] }) => {
+          detect: (src: HTMLVideoElement) => Promise<{ rawValue?: string }[]>;
+        };
         let barcodeDetector: { detect: (src: HTMLVideoElement) => Promise<{ rawValue?: string }[]> } | null = null;
-        if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+        const Detector =
+          typeof window !== 'undefined'
+            ? (window as Window & { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector
+            : undefined;
+        if (Detector) {
           try {
-            // @ts-expect-error Standard BarcodeDetector in modern browsers
-            barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+            barcodeDetector = new Detector({ formats: ['qr_code'] });
           } catch {
             barcodeDetector = null;
           }
         }
+        let jsQrFn: typeof import('jsqr').default | null = null;
 
         const scanLoop = async () => {
           if (cancelled || !isScanningRef.current) return;
@@ -128,7 +134,11 @@ export function QrCameraScanner({
                   if (ctx) {
                     ctx.drawImage(video, 0, 0, cw, ch);
                     const imgData = ctx.getImageData(0, 0, cw, ch);
-                    const qr = jsQR(imgData.data, cw, ch, {
+                    if (!jsQrFn) {
+                      const mod = await import('jsqr');
+                      jsQrFn = mod.default;
+                    }
+                    const qr = jsQrFn(imgData.data, cw, ch, {
                       inversionAttempts: 'dontInvert',
                     });
                     if (qr && qr.data) {

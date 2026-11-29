@@ -21,7 +21,6 @@ import {
   Stat,
   Tabs,
   useConfirm,
-  VirtualList,
   BackToTop,
   TableColumn,
   TableFilter,
@@ -426,24 +425,6 @@ describe('InfiniteSentinel primitive', () => {
   it('renders end-of-list message when hasMore is false and not loading', () => {
     render(<InfiniteSentinel loading={false} hasMore={false} sentinelRef={{ current: null }} />);
     expect(screen.getByText(/No more records/i)).toBeInTheDocument();
-  });
-});
-
-describe('VirtualList primitive', () => {
-  it('renders virtual list container and items', () => {
-    const items = ['Alpha', 'Beta', 'Gamma'];
-    render(
-      <VirtualList
-        items={items}
-        height={300}
-        estimateSize={50}
-        renderItem={(item) => <div data-testid="virtual-row">{item}</div>}
-      />,
-    );
-
-    const rows = screen.getAllByTestId('virtual-row');
-    expect(rows.length).toBeGreaterThan(0);
-    expect(screen.getByText('Alpha')).toBeInTheDocument();
   });
 });
 

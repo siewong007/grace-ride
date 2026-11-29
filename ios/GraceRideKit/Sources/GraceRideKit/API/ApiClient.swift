@@ -118,6 +118,10 @@ public final class HTTPClient: @unchecked Sendable {
         self.session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
     }
 
+    public func invalidate() {
+        session.invalidateAndCancel()
+    }
+
     public func resolveURL(path: String, query: [URLQueryItem] = []) throws -> URL {
         let cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
         guard let rel = URL(string: cleanPath, relativeTo: baseURL)?.absoluteURL,

@@ -23,34 +23,43 @@ struct MarkRideReadyIntent: AppIntent {
         let container = await MainActor.run {
             AppContainer(widgetUserDefaults: suiteDefaults)
         }
-        let sessionActive: Bool = await MainActor.run {
-            guard container.cookieJar.hasCookies(),
-                  let raw = container.secureStore.getString(AuthRepository.cachedMeKey),
-                  let data = raw.data(using: .utf8),
-                  let cachedMe = try? JSONDecoder().decode(Me.self, from: data),
-                  !cachedMe.locked,
-                  !container.auth.isCachedIdleExpired(cachedMe) else {
-                return false
+        do {
+            let sessionActive: Bool = await MainActor.run {
+                guard container.cookieJar.hasCookies(),
+                      let raw = container.secureStore.getString(AuthRepository.cachedMeKey),
+                      let data = raw.data(using: .utf8),
+                      let cachedMe = try? JSONDecoder().decode(Me.self, from: data),
+                      !cachedMe.locked,
+                      !container.auth.isCachedIdleExpired(cachedMe) else {
+                    return false
+                }
+                return true
             }
-            return true
-        }
-        guard sessionActive else {
+            guard sessionActive else {
+                await MainActor.run {
+                    WidgetSnapshotStore.clear(store: container.secureStore, userDefaults: suiteDefaults)
+                    container.invalidate()
+                }
+                WidgetCenter.shared.reloadAllTimelines()
+                return .result()
+            }
+            _ = try await container.rides.readiness(id: Int64(rideId), status: Readiness.ready)
             await MainActor.run {
-                WidgetSnapshotStore.clear(store: container.secureStore, userDefaults: suiteDefaults)
+                WidgetSnapshotStore.markReadyLocally(
+                    rideId: Int64(rideId),
+                    status: Readiness.ready,
+                    store: container.secureStore,
+                    userDefaults: suiteDefaults
+                )
+                container.invalidate()
             }
             WidgetCenter.shared.reloadAllTimelines()
             return .result()
+        } catch {
+            await MainActor.run {
+                container.invalidate()
+            }
+            throw error
         }
-        _ = try await container.rides.readiness(id: Int64(rideId), status: Readiness.ready)
-        await MainActor.run {
-            WidgetSnapshotStore.markReadyLocally(
-                rideId: Int64(rideId),
-                status: Readiness.ready,
-                store: container.secureStore,
-                userDefaults: suiteDefaults
-            )
-        }
-        WidgetCenter.shared.reloadAllTimelines()
-        return .result()
     }
 }

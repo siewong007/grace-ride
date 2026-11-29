@@ -77,11 +77,13 @@ public struct AuthenticatedRemoteImage<Placeholder: View>: View {
             }
         }
         .task(id: fileId) {
+            attempted = false
             if let cached = AuthenticatedImageCache.shared.image(forFileId: fileId) {
                 loadedImage = cached
                 return
             }
-            guard !attempted, let container, let url = container.fileURL(id: fileId) else { return }
+            loadedImage = nil
+            guard let container, let url = container.fileURL(id: fileId) else { return }
             attempted = true
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             request.httpMethod = "GET"

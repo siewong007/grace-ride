@@ -1,3 +1,4 @@
+import { escapeCsvCell, triggerBlobDownload } from './lib/download';
 import { createPdfWriter } from './pdfWriter';
 
 /**
@@ -5,12 +6,7 @@ import { createPdfWriter } from './pdfWriter';
  * (`=`, `+`, `-`, `@`, tab, CR, or trimmed leading `=`, `+`, `-`, `@`).
  */
 export function escapeCsv(v: unknown): string {
-  const raw =
-    typeof v === 'string' && (/^[=+\-@\t\r|%]/.test(v) || /^[=+\-@|%]/.test(v.trimStart()))
-      ? `'${v}`
-      : String(v ?? '');
-  if (/[",\n\r]/.test(raw)) return `"${raw.replace(/"/g, '""')}"`;
-  return raw;
+  return escapeCsvCell(v);
 }
 
 /** Formats integer cents cleanly as `RM X.XX` (handling negative amounts safely). */
@@ -35,12 +31,7 @@ export function formatInclusivePeriodEnd(periodEnd: string, periodEndInclusive?:
 export function downloadCsv(fileBase: string, lines: string[]): void {
   const csv = `\uFEFF${lines.join('\r\n')}`;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${fileBase}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${fileBase}.csv`);
 }
 
 export interface PdfReportSection {

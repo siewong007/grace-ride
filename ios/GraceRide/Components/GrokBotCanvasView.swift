@@ -28,7 +28,7 @@ public struct GrokBotCanvasView: View {
 
     public var body: some View {
         Group {
-            if animated && !reduceMotion {
+            if animated && MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion) {
                 TimelineView(.animation) { context in
                     let t = Float(context.date.timeIntervalSinceReferenceDate)
                     Canvas { gc, canvasSize in

@@ -42,8 +42,12 @@ public final class AppContainer {
     public let realtimeStream: RealtimeStreamClient
     public let widgetUserDefaults: UserDefaults?
 
+    private final class DefaultsBox: @unchecked Sendable {
+        let defaults: UserDefaults?
+        init(_ defaults: UserDefaults?) { self.defaults = defaults }
+    }
+
     public let debugMode: Bool
-    public var launchSplashShown: Bool = false
 
     public var isLiveLocationSharing: Bool = false
     public var onStopLiveLocation: (@MainActor (_ notifyServer: Bool) -> Void)?
@@ -138,10 +142,6 @@ public final class AppContainer {
         }
         self.baseURLString = resolvedBaseURL
 
-        final class DefaultsBox: @unchecked Sendable {
-            let defaults: UserDefaults?
-            init(_ defaults: UserDefaults?) { self.defaults = defaults }
-        }
         let defaultsBox = DefaultsBox(uiDefaults)
 
         let initialClient = HTTPClient(
@@ -275,10 +275,7 @@ public final class AppContainer {
 
     private func rebuildApi() {
         realtimeStream.stop()
-        final class DefaultsBox: @unchecked Sendable {
-            let defaults: UserDefaults?
-            init(_ defaults: UserDefaults?) { self.defaults = defaults }
-        }
+        let previousClient = currentHttpClient
         let langStore = secureStore
         let defaultsBox = DefaultsBox(uiDefaults)
         let client = HTTPClient(
@@ -292,7 +289,15 @@ public final class AppContainer {
         )
         currentHttpClient = client
         apiProvider.swap(GraceRideAPI(client: client))
+        previousClient?.invalidate()
         realtimeStream.start()
+    }
+
+    public func invalidate() {
+        authEventTask?.cancel()
+        authEventTask = nil
+        realtimeStream.stop()
+        currentHttpClient?.invalidate()
     }
 
     public func fileURL(id: Int64) -> URL? {

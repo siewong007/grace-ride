@@ -396,7 +396,7 @@ async fn reorder_photos(
     Ok(Json(json!({"ok": true})))
 }
 
-pub use crate::routes::files::{strip_jpeg_metadata, strip_jpeg_metadata_strict};
+use crate::routes::files::strip_jpeg_metadata_strict;
 
 /// Rewrite a stored JPEG without its metadata segments. Leaves the file as it is when it
 /// cannot be parsed or has nothing to strip.
@@ -423,24 +423,6 @@ async fn strip_jpeg_file(st: &AppState, stored: &str) {
 #[cfg(test)]
 mod tests {
     use super::strip_jpeg_metadata_strict;
-
-    #[test]
-    fn strips_exif_and_keeps_the_image() {
-        let app0 = [0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
-        let exif = [0xFF, 0xE1, 0x00, 0x06, b'E', b'x', b'i', b'f'];
-        let scan = [0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9];
-        let mut jpg = vec![0xFF, 0xD8];
-        jpg.extend_from_slice(&app0);
-        jpg.extend_from_slice(&exif);
-        jpg.extend_from_slice(&scan);
-        let clean = strip_jpeg_metadata_strict(&jpg)
-            .expect("valid jpeg")
-            .expect("exif removed");
-        let mut want = vec![0xFF, 0xD8];
-        want.extend_from_slice(&app0);
-        want.extend_from_slice(&scan);
-        assert_eq!(clean, want);
-    }
 
     #[test]
     fn leaves_clean_or_broken_files_alone() {

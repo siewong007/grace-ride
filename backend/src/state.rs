@@ -349,10 +349,6 @@ pub fn build_webauthn_with_android_certs(
     Ok(builder.build()?)
 }
 
-pub fn build_webauthn(public_url: &str) -> anyhow::Result<Webauthn> {
-    build_webauthn_with_android_certs(public_url, &[])
-}
-
 pub fn normalize_ios_app_id(raw: &str) -> anyhow::Result<String> {
     let trimmed = raw.trim();
     let Some((team, bundle)) = trimmed.split_once('.') else {

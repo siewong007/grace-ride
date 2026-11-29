@@ -1,0 +1,326 @@
+/* 恩典同行 Grace Ride — minimalist design system (docs/TECHNICAL.md)
+   One background, one text colour, one grey, one accent (logo blue).
+   Mobile  < 768px : bottom tab bar, single column
+   Tablet  768–1199: icon rail, 2-column grids
+   Desktop ≥ 1200  : full sidebar, wide multi-column layouts */
+
+:root {
+  /* Surface and content. Cards share the page background and are drawn with a border. */
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-2: #F4F4F3; /* quiet fill: hover, selected tab, skeleton */
+  --border: #E6E6E6;
+  --divider: #EFEFEE;
+  --text: #1A1A1A;
+  --muted: #6B6B6B; /* 5.3:1 on white */
+
+  /* The one accent: the logo's Ride blue. The logo's Grace red stays in the logo. */
+  --primary: #1F5DB4;
+  --primary-hover: #194E9C;
+  --primary-ink: #FFFFFF;
+  --tick-read: #7CF2C4; /* read receipt on a primary chat bubble */
+  /* Filled buttons. Dark mode keeps links on --primary (a light blue) and uses these
+     so the main button stays a solid fill instead of a pale one that looks disabled. */
+  --btn-bg: var(--primary);
+  --btn-ink: var(--primary-ink);
+  --btn-hover: var(--primary-hover);
+  --primary-soft: #EEF3FB;
+  --accent: var(--primary);
+  --accent-ink: var(--primary-ink);
+  --accent-soft: var(--primary-soft);
+
+  /* Status colours: text and small marks only, never large fills. All AA on --bg. */
+  --success: #2B7549;
+  --success-soft: #EEF6F1;
+  --warning: #8A5800;
+  --warning-soft: #FBF4E6;
+  --danger: #B4372F;
+  --danger-soft: #FBEEEC;
+  --info: #2C5D9C;
+  --info-soft: #EEF3FB;
+
+  /* Logo kit colours (docs/brand/grace-ride-logo-kit). --logo-* switch to the kit's
+     white version on dark backgrounds. */
+  --brand-red: #E8462F;
+  --brand-blue: #1F5DB4;
+  --logo-red: var(--brand-red);
+  --logo-blue: var(--brand-blue);
+
+  /* Adorable flat illustration palette for animated avatars & achievement badges */
+  --art-blue: #2563EB;
+  --art-sky: #60A5FA;
+  --art-sky-soft: #DBEAFE;
+  --art-red: #E8462F;
+  --art-coral: #FB7185;
+  --art-pink: #F472B6;
+  --art-pink-soft: #FCE7F3;
+  --art-blush: #FDA4AF;
+  --art-amber: #F59E0B;
+  --art-gold: #FBBF24;
+  --art-cream: #FEF3C7;
+  --art-mint: #34D399;
+  --art-green: #22C55E;
+  --art-teal: #14B8A6;
+  --art-lavender: #C4B5FD;
+  --art-purple: #8B5CF6;
+  --art-indigo: #4F46E5;
+  --art-brown: #92400E;
+  --art-caramel: #D97706;
+  --art-ink: #1E293B;
+  --art-white: #FFFFFF;
+  --art-cyan: #22D3EE;
+  --art-slate: #475569;
+
+  /* Google Sign-In mark brand palette */
+  --google-blue: #4285F4;
+  --google-green: #34A853;
+  --google-yellow: #FBBC05;
+  --google-red: #EA4335;
+
+  /* Achievement role accent tokens */
+  --badge-member: #10B981;
+  --badge-driver: #2563EB;
+  --badge-traffic: #D97706;
+  --badge-accent: var(--primary);
+
+  /* Dynamic avatar skin & plush palette (overridden per .av-<color>) */
+  --av-skin: #111113;
+  --av-skin-ring: transparent;
+  --av-eye: #FFFFFF;
+  --av-spark: var(--av-skin);
+  --av-plush: #FEF3C7;
+  --av-plush-shade: #FDE68A;
+  --av-ink: var(--text);
+  --av-bg-fill: var(--surface-2);
+  --av-bg-stroke: transparent;
+
+  /* Achievement tier metallic palettes (Bronze / Silver / Gold / Platinum) */
+  --tier-none: #94A3B8;
+  --tier-none-bg: #F1F5F9;
+  --tier-none-ink: #64748B;
+  --tier-bronze: #B45309;
+  --tier-bronze-bg: #FEF3E6;
+  --tier-bronze-ring: #D97706;
+  --tier-bronze-ink: #92400E;
+  --tier-silver: #64748B;
+  --tier-silver-bg: #F1F5F9;
+  --tier-silver-ring: #94A3B8;
+  --tier-silver-ink: #334155;
+  --tier-gold: #D97706;
+  --tier-gold-bg: #FEF9C3;
+  --tier-gold-ring: #F59E0B;
+  --tier-gold-ink: #854D0E;
+  --tier-platinum: #0284C7;
+  --tier-platinum-bg: #E0F2FE;
+  --tier-platinum-ring: #38BDF8;
+  --tier-platinum-ink: #075985;
+  --tier-platinum-spark: #A855F7;
+  --badge-tier-color: var(--tier-none);
+  --badge-tier-bg: var(--tier-none-bg);
+  --badge-tier-ring: var(--border);
+  --badge-tier-ink: var(--tier-none-ink);
+  --tier-crest-ink: #FFFFFF;
+
+  /* Names used by page styles; aliases of the base tokens. */
+  --border-soft: var(--border);
+  --border-hover: var(--muted);
+  --text-high: var(--text);
+  --shadow-md: var(--shadow);
+  --transition-fast: var(--dur-fast) var(--ease);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Backwards compatibility aliases */
+  --blue: var(--info);
+  --blue-soft: var(--info-soft);
+  --teal: var(--muted);
+  --teal-soft: var(--surface-2);
+  --gray-soft: var(--surface-2);
+
+  /* Spacing: 4 / 8 / 16 / 24 / 32 / 48 / 64. The old in-between steps map to the
+     nearest step (3 → 16, 5 → 24, 10 → 48). */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 48px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* One radius, plus pill ends for chips and status pills. */
+  --radius-sm: 8px;
+  --radius: 8px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+
+  /* No elevation on the page. Only floating layers (menus, toasts) lift slightly. */
+  --shadow-sm: none;
+  --shadow: none;
+  --shadow-lg: 0 4px 16px rgb(0 0 0 / .08);
+
+  /* Type, at the 17px root: body 14 / 17 / 19, headings 20 / 24 / 30. */
+  --fs-xs: .8235rem;  /* 14px: same as --fs-sm, nothing smaller */
+  --fs-sm: .8235rem;  /* 14px: labels and details */
+  --fs-md: 1rem;      /* 17px: default */
+  --fs-lg: 1.1176rem; /* 19px */
+  --fs-xl: 1.1765rem; /* 20px: h3 */
+  --fs-2xl: 1.4118rem; /* 24px: h2 */
+  --fs-3xl: 1.7647rem; /* 30px: h1 */
+
+  /* Motion & Tap */
+  --dur-fast: 150ms;
+  --dur: 150ms;
+  --dur-med: 220ms;
+  --dur-slow: 320ms;
+  --ease: ease-out;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --tap: 48px;
+
+  --nav-h: 72px;
+  --topbar-height: 60px;
+  --glass-nav-bg: rgb(255 255 255 / 0.72);
+  --glass-nav-bg-fallback: rgb(255 255 255 / 0.94);
+  --glass-nav-border: rgb(15 23 42 / 0.09);
+  --glass-nav-highlight: inset 0 1px 0 rgb(255 255 255 / 0.88), inset 0 -1px 0 rgb(15 23 42 / 0.04);
+  --glass-nav-shadow: 0 10px 30px rgb(15 23 42 / 0.12), 0 2px 8px rgb(15 23 42 / 0.06);
+  --glass-nav-pill: rgb(15 23 42 / 0.08);
+  --glass-nav-pill-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65);
+  --glass-nav-ink: rgb(26 26 26 / 0.68);
+  --glass-nav-ink-active: #141517;
+  --font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+  --font-brand: Jost, 'Century Gothic', Futura, 'Segoe UI', sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #141517;
+    --surface: #141517;
+    --surface-2: #1F2124;
+    --border: #2E3135;
+    --divider: #26282C;
+    --text: #EDEDED;
+    --muted: #A3A3A3;
+    --primary: #7AA7EE;
+    --primary-hover: #9ABDF3;
+    --primary-ink: #0B1730;
+  --tick-read: #FFFFFF;
+    --primary-soft: #1A2A44;
+    --btn-bg: var(--brand-blue);
+    --btn-ink: #FFFFFF;
+    --btn-hover: #2B6EC4;
+    --success: #6CC18D;
+    --success-soft: #16261D;
+    --warning: #E5B454;
+    --warning-soft: #2A2214;
+    --danger: #EF7B70;
+    --danger-soft: #2D1A18;
+    --info: #86AEE6;
+    --info-soft: #1A2A44;
+    --logo-red: #FFFFFF;
+    --logo-blue: #FFFFFF;
+    --badge-member: #34D399;
+    --badge-driver: #60A5FA;
+    --badge-traffic: #FBBF24;
+    --av-skin-ring: transparent;
+    --tier-none: #64748B;
+    --tier-none-bg: #1F2124;
+    --tier-none-ink: #94A3B8;
+    --tier-bronze: #F59E0B;
+    --tier-bronze-bg: #2A1D12;
+    --tier-bronze-ring: #D97706;
+    --tier-bronze-ink: #FCD34D;
+    --tier-silver: #CBD5E1;
+    --tier-silver-bg: #242933;
+    --tier-silver-ring: #94A3B8;
+    --tier-silver-ink: #E2E8F0;
+    --tier-gold: #FBBF24;
+    --tier-gold-bg: #2C230D;
+    --tier-gold-ring: #F59E0B;
+    --tier-gold-ink: #FDE68A;
+    --tier-platinum: #38BDF8;
+    --tier-platinum-bg: #132536;
+    --tier-platinum-ring: #7DD3FC;
+    --tier-platinum-ink: #BAE6FD;
+    --tier-platinum-spark: #C084FC;
+    --tier-crest-ink: #0F172A;
+    --shadow-lg: 0 4px 16px rgb(0 0 0 / .4);
+    --glass-nav-bg: rgb(18 19 23 / 0.72);
+    --glass-nav-bg-fallback: rgb(18 19 23 / 0.94);
+    --glass-nav-border: rgb(255 255 255 / 0.14);
+    --glass-nav-highlight: inset 0 1px 0 rgb(255 255 255 / 0.20), inset 0 -1px 0 rgb(255 255 255 / 0.05);
+    --glass-nav-shadow: 0 12px 34px rgb(0 0 0 / 0.50), 0 2px 8px rgb(0 0 0 / 0.32);
+    --glass-nav-pill: rgb(255 255 255 / 0.16);
+    --glass-nav-pill-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
+    --glass-nav-ink: rgb(255 255 255 / 0.68);
+    --glass-nav-ink-active: #FFFFFF;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --bg: #141517;
+  --surface: #141517;
+  --surface-2: #1F2124;
+  --border: #2E3135;
+  --divider: #26282C;
+  --text: #EDEDED;
+  --muted: #A3A3A3;
+  --primary: #7AA7EE;
+  --primary-hover: #9ABDF3;
+  --primary-ink: #0B1730;
+  --tick-read: #FFFFFF;
+  --btn-bg: var(--brand-blue);
+  --btn-ink: #FFFFFF;
+  --btn-hover: #2B6EC4;
+  --primary-soft: #1A2A44;
+  --success: #6CC18D;
+  --success-soft: #16261D;
+  --warning: #E5B454;
+  --warning-soft: #2A2214;
+  --danger: #EF7B70;
+  --danger-soft: #2D1A18;
+  --info: #86AEE6;
+  --info-soft: #1A2A44;
+  --logo-red: #FFFFFF;
+  --logo-blue: #FFFFFF;
+  --badge-member: #34D399;
+  --badge-driver: #60A5FA;
+  --badge-traffic: #FBBF24;
+  --av-skin-ring: transparent;
+  --tier-none: #64748B;
+  --tier-none-bg: #1F2124;
+  --tier-none-ink: #94A3B8;
+  --tier-bronze: #F59E0B;
+  --tier-bronze-bg: #2A1D12;
+  --tier-bronze-ring: #D97706;
+  --tier-bronze-ink: #FCD34D;
+  --tier-silver: #CBD5E1;
+  --tier-silver-bg: #242933;
+  --tier-silver-ring: #94A3B8;
+  --tier-silver-ink: #E2E8F0;
+  --tier-gold: #FBBF24;
+  --tier-gold-bg: #2C230D;
+  --tier-gold-ring: #F59E0B;
+  --tier-gold-ink: #FDE68A;
+  --tier-platinum: #38BDF8;
+  --tier-platinum-bg: #132536;
+  --tier-platinum-ring: #7DD3FC;
+  --tier-platinum-ink: #BAE6FD;
+  --tier-platinum-spark: #C084FC;
+  --tier-crest-ink: #0F172A;
+  --shadow-lg: 0 4px 16px rgb(0 0 0 / .4);
+  --glass-nav-bg: rgb(18 19 23 / 0.72);
+  --glass-nav-bg-fallback: rgb(18 19 23 / 0.94);
+  --glass-nav-border: rgb(255 255 255 / 0.14);
+  --glass-nav-highlight: inset 0 1px 0 rgb(255 255 255 / 0.20), inset 0 -1px 0 rgb(255 255 255 / 0.05);
+  --glass-nav-shadow: 0 12px 34px rgb(0 0 0 / 0.50), 0 2px 8px rgb(0 0 0 / 0.32);
+  --glass-nav-pill: rgb(255 255 255 / 0.16);
+  --glass-nav-pill-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
+  --glass-nav-ink: rgb(255 255 255 / 0.68);
+  --glass-nav-ink-active: #FFFFFF;
+  color-scheme: dark;
+}

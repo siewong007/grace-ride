@@ -70,6 +70,7 @@ pub async fn connect_db_with(url: &str, cfg: &DbConfig) -> anyhow::Result<PgPool
         .await?;
     clear_squashed_migration_history(&mut conn).await?;
     sqlx::migrate!("./migrations").run(&mut conn).await?;
+    apply_reference_seed(&mut conn).await?;
     sync_timezone(&mut conn, cfg).await?;
     conn.close().await?;
 
@@ -108,6 +109,24 @@ fn session_settings(cfg: &DbConfig) -> String {
         set_time_zone(cfg),
         cfg.statement_timeout_secs * 1000
     )
+}
+
+/// Reference rows live in `seed.sql`. Missing settings, groups, and guides are
+/// filled in without overwriting admin edits; default areas are inserted only while
+/// `areas` is empty, so a removed area does not come back on the next start.
+async fn apply_reference_seed(conn: &mut PgConnection) -> anyhow::Result<()> {
+    sqlx::raw_sql(include_str!("../seed.sql"))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Apply the canonical `seed.sql` reference rows on a connection pool.
+pub async fn apply_reference_seed_pool(db: &PgPool) -> anyhow::Result<()> {
+    sqlx::raw_sql(include_str!("../seed.sql"))
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// `system_settings.timezone` is the zone the database's own defaults (`app_now()`)
@@ -340,18 +359,21 @@ async fn request_id_middleware(mut req: Request, next: Next) -> Response {
     res
 }
 
+/// URL path prefixes that carry bearer capability tokens or webhook secrets.
+pub const CAPABILITY_PATH_PREFIXES: &[&str] = &[
+    "/api/invites/",
+    "/api/visit/",
+    "/api/care/",
+    "/api/calendar/",
+    "/api/push/telegram/webhook/",
+    "/invite/",
+    "/visit/",
+    "/care/",
+];
+
 /// Redact bearer capability tokens and static webhook secrets from URI paths before logging or error reporting.
 pub fn redact_uri_path(path: &str) -> std::borrow::Cow<'_, str> {
-    for prefix in [
-        "/api/invites/",
-        "/api/visit/",
-        "/api/care/",
-        "/api/calendar/",
-        "/api/push/telegram/webhook/",
-        "/invite/",
-        "/visit/",
-        "/care/",
-    ] {
+    for prefix in CAPABILITY_PATH_PREFIXES {
         if path.starts_with(prefix) && path.len() > prefix.len() {
             return std::borrow::Cow::Owned(format!("{prefix}[REDACTED]"));
         }

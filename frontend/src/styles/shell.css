@@ -1,0 +1,366 @@
+/* ---------- App shell ---------- */
+.shell { min-height: 100vh; position: relative; }
+.shell-content { display: flex; flex-direction: column; min-width: 0; min-height: 100vh; }
+.scroll-sentinel { position: absolute; top: 0; left: 0; height: 1px; width: 1px; pointer-events: none; visibility: hidden; }
+
+.sidebar { display: none; }
+
+/* Top bar: back (phones), a title that appears once the page heading scrolls away, bell, avatar. */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  min-height: var(--topbar-height);
+  padding: calc(env(safe-area-inset-top) + var(--space-2)) var(--space-4) var(--space-2);
+  background: var(--bg);
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.topbar.is-scrolled { border-bottom-color: var(--border); }
+
+.topbar-left { display: flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 1; }
+.topbar-back { margin-left: calc(-1 * var(--space-2)); flex-shrink: 0; }
+.topbar-brand { font-weight: 700; font-size: var(--fs-lg); display: flex; align-items: center; gap: var(--space-2); color: var(--text); }
+.topbar-brand-name { white-space: nowrap; }
+.topbar-title {
+  font-size: var(--fs-md); font-weight: 600; margin: 0; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.topbar-title.is-hidden { opacity: 0; transform: translateY(4px); pointer-events: none; }
+
+.topbar-actions { display: flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
+.topbar-bell { position: relative; }
+.topbar-avatar { display: inline-flex; border-radius: 50%; outline-offset: 2px; text-decoration: none; margin-left: var(--space-1); transition: opacity var(--dur-fast) var(--ease); }
+.topbar-avatar:hover { opacity: 0.85; }
+
+.icon-btn {
+  position: relative; display: inline-grid; place-items: center;
+  width: 44px; height: 44px; border-radius: var(--radius); border: 1px solid transparent;
+  background: transparent; cursor: pointer; color: var(--text);
+  transition: background var(--dur-fast) var(--ease), transform 90ms var(--ease-standard);
+}
+.icon-btn:hover { background: var(--surface-2); }
+.icon-btn:active:not(:disabled) { transform: scale(0.95); }
+/* Unread count. The 11px size is the one exception to the 14px floor: it is a counter on an
+   icon that already has an accessible label with the full count. */
+.dot {
+  position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; line-height: 1;
+  border-radius: var(--radius-pill); background: var(--danger); color: var(--bg); font-size: .6875rem; font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--bg); box-sizing: content-box;
+  animation: badgePop var(--dur-med) var(--ease-spring);
+}
+
+.main { padding: var(--space-4) var(--space-4) calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--space-6)); max-width: 1240px; margin: 0 auto; width: 100%; }
+
+/* Bottom nav (phones): floating translucent glass pill, icon-only + avatar, sliding indicator. */
+.bottom-nav {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  transform: translateX(-50%);
+  z-index: 30;
+  width: min(calc(100vw - 32px), 360px);
+  height: 56px;
+  padding: 5px;
+  display: grid;
+  grid-template-columns: repeat(var(--tab-count, 3), minmax(0, 1fr));
+  align-items: stretch;
+  border-radius: var(--radius-pill);
+  background: var(--glass-nav-bg-fallback);
+  border: 1px solid var(--glass-nav-border);
+  box-shadow: var(--glass-nav-highlight), var(--glass-nav-shadow);
+  isolation: isolate;
+}
+.bottom-nav[data-tab-count='1'] {
+  width: min(calc(100vw - 32px), 120px);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .bottom-nav {
+    background: var(--glass-nav-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+  }
+}
+.bottom-nav::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  width: calc((100% - 10px) / var(--tab-count, 3));
+  border-radius: var(--radius-pill);
+  background: var(--glass-nav-pill);
+  box-shadow: var(--glass-nav-pill-shadow);
+  transform: translate3d(calc(var(--active-index, 0) * 100%), 0, 0);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: transform 280ms var(--ease-spring), opacity var(--dur-fast) var(--ease), width 220ms var(--ease-spring);
+}
+.bottom-nav[data-has-active='true']::before {
+  opacity: 1;
+}
+.bottom-tab {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  color: var(--glass-nav-ink);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 200ms var(--ease-standard);
+}
+.bottom-tab-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  position: relative;
+  transition: transform 240ms var(--ease-spring), opacity 180ms var(--ease);
+}
+.bottom-tab.active .bottom-tab-icon { transform: scale(1.07); }
+.bottom-tab:active .bottom-tab-icon { transform: scale(0.88); }
+.bottom-tab-avatar {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  transition: box-shadow 220ms var(--ease-spring), transform 240ms var(--ease-spring);
+}
+.bottom-tab-avatar .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: .75rem;
+}
+.bottom-tab.active .bottom-tab-avatar {
+  box-shadow: 0 0 0 2px var(--glass-nav-ink-active);
+}
+.bottom-tab:hover,
+.bottom-tab.active { color: var(--glass-nav-ink-active); }
+.bottom-tab svg { stroke-width: 1.95; transition: stroke-width 180ms var(--ease); }
+.bottom-tab.active svg { stroke-width: 2.35; }
+
+/* Sidebar links (tablet rail and desktop): quiet text, the active page in bold with a fill. */
+@media (min-width: 768px) {
+  .shell { display: grid; grid-template-columns: 80px 1fr; }
+  .bottom-nav { display: none; }
+  .sidebar {
+    display: flex; flex-direction: column; gap: 2px;
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    padding: var(--space-4) var(--space-2); background: var(--bg); border-right: 1px solid var(--border);
+  }
+  .sidebar-brand { display: grid; place-items: center; margin-bottom: var(--space-4); }
+  .sidebar .section-label { display: none; }
+  .sidebar-link {
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: var(--tap); padding: var(--space-2); border-radius: var(--radius);
+    color: var(--muted); font-size: var(--fs-sm); font-weight: 500; text-align: center;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .sidebar-icon { display: inline-flex; flex: none; }
+  .sidebar-link:hover { background: var(--surface-2); color: var(--text); }
+  .sidebar-link.active { background: var(--surface-2); color: var(--text); font-weight: 700; }
+  .sidebar-link.active .sidebar-icon { color: var(--primary); }
+  .sidebar .spacer { flex: 1; min-height: var(--space-4); }
+  .topbar { padding: var(--space-2) var(--space-6); }
+  .main { padding: var(--space-6) var(--space-8) var(--space-10); }
+}
+
+/* Tablet: icon rail with a tooltip for each label */
+@media (min-width: 768px) and (max-width: 1199px) {
+  /* The label stays for screen readers (the link's only name once the icon is alone); the tooltip is for sighted hover. */
+  .sidebar-brand-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .sidebar-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .sidebar-tooltip {
+    position: absolute;
+    left: calc(100% + var(--space-2));
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--text);
+    color: var(--bg);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--dur-fast) var(--ease), visibility var(--dur-fast) var(--ease);
+    z-index: 100;
+  }
+  .sidebar-link:hover .sidebar-tooltip,
+  .sidebar-link:focus-visible .sidebar-tooltip {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+/* Tablet: the toggle opens the rail into the full sidebar, names and all. */
+.sidebar-toggle { display: none; }
+@media (min-width: 768px) and (max-width: 1199px) {
+  .shell {
+    transition: grid-template-columns var(--dur-med) var(--ease-standard);
+  }
+  .sidebar {
+    transition: padding var(--dur-med) var(--ease-standard);
+  }
+  .sidebar-toggle {
+    display: flex; align-items: center; justify-content: center; min-height: var(--tap);
+    margin-bottom: var(--space-1); border: 0; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .sidebar-toggle:hover { background: var(--surface-2); color: var(--text); }
+  .shell.rail-open { grid-template-columns: 264px 1fr; }
+  .rail-open .sidebar { padding: var(--space-5) var(--space-3); }
+  .rail-open .sidebar-toggle { justify-content: flex-start; padding: 0 var(--space-2); }
+  .rail-open .sidebar-brand { display: flex; align-items: center; gap: var(--space-2); place-items: initial; padding: 0 var(--space-2) var(--space-3); font-weight: 700; font-size: var(--fs-lg); }
+  .rail-open .sidebar-brand-text { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; white-space: normal; display: inline; color: var(--text); }
+  .rail-open .sidebar-brand-text small { display: block; font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
+  .rail-open .sidebar .section-label { display: block; padding: var(--space-4) var(--space-2) var(--space-1); }
+  .rail-open .sidebar-link { flex-direction: row; justify-content: flex-start; gap: var(--space-3); min-height: 40px; font-size: var(--fs-md); text-align: left; }
+  .rail-open .sidebar-label { position: static; width: auto; height: auto; margin: 0; clip-path: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail-open .sidebar-tooltip { display: none; }
+}
+
+/* Desktop: full sidebar, links left-aligned in one column */
+@media (min-width: 1200px) {
+  .shell { grid-template-columns: 264px 1fr; }
+  .sidebar { padding: var(--space-5) var(--space-3); }
+  .sidebar-brand { display: flex; align-items: center; gap: var(--space-2); place-items: initial; padding: 0 var(--space-2) var(--space-3); font-weight: 700; font-size: var(--fs-lg); }
+  .sidebar-brand-text { display: inline; color: var(--text); }
+  .sidebar-brand-text small { display: block; font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
+  .sidebar .section-label { display: block; padding: var(--space-4) var(--space-2) var(--space-1); }
+  .sidebar-link {
+    flex-direction: row; justify-content: flex-start; gap: var(--space-3);
+    min-height: 40px; padding: var(--space-2); font-size: var(--fs-md); text-align: left;
+  }
+  .sidebar-label { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar-tooltip { display: none; }
+  .topbar { padding: var(--space-2) var(--space-8); }
+  .main { padding: var(--space-6) var(--space-10) var(--space-16); }
+}
+
+/* Waiting counts on staff nav links (sidebar, phone Admin tab and admin menu). */
+.nav-badge {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--radius-pill);
+  background: var(--danger); color: var(--bg); font-size: var(--fs-sm); font-weight: 700; line-height: 20px;
+  text-align: center; flex: none; margin-left: auto;
+}
+.sidebar-group { display: flex; flex-direction: column; gap: 2px; }
+.bottom-tab { background: none; border: 0; font: inherit; cursor: pointer; }
+.bottom-tab-icon { position: relative; }
+.bottom-tab-icon .nav-badge { position: absolute; top: -6px; left: 14px; min-width: 16px; height: 16px; line-height: 16px; padding: 0 4px; font-size: .6875rem; border: 1.5px solid rgb(0 0 0 / 0.22); box-shadow: 0 2px 6px rgb(0 0 0 / 0.28); box-sizing: content-box; }
+/* Inherit colour and never underline, including hover/focus: `a:hover` would
+   otherwise underline the row the pointer rests on (the last visible row in
+   screenshots). */
+.admin-sheet-link { gap: var(--space-3); align-items: center; text-decoration: none; color: inherit; }
+.admin-sheet-link:hover,
+.admin-sheet-link:focus,
+.admin-sheet-link:active { text-decoration: none; }
+.admin-sheet-link:hover:not(.active) { background: var(--surface-2); }
+.admin-sheet-link.active { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.admin-sheet-link.active .sidebar-icon { color: var(--primary); }
+.list > button.item.admin-sheet-link { padding-inline: 0; }
+.list > .item.admin-sheet-link { min-height: var(--tap); }
+.admin-sheet-link .nav-badge { margin-left: 0; }
+@media (min-width: 768px) and (max-width: 1199px) {
+  /* Icon rail: the count sits on the icon's corner. */
+  .sidebar-link .nav-badge { position: absolute; top: 2px; right: 6px; min-width: 16px; height: 16px; line-height: 16px; padding: 0 4px; font-size: .6875rem; }
+  .sidebar-group + .sidebar-group { border-top: 1px solid var(--border); padding-top: 4px; margin-top: 4px; }
+}
+
+/* Swipe-right-to-go-back edge indicator */
+.swipe-back-indicator,
+.swipe-tab-indicator {
+  position: fixed;
+  left: var(--space-3);
+  top: 50%;
+  z-index: 60;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-48px, -50%, 0);
+  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.swipe-tab-indicator.right {
+  left: auto;
+  right: var(--space-3);
+  transform: translate3d(48px, -50%, 0);
+}
+.swipe-back-indicator.is-active,
+.swipe-tab-indicator.is-active { opacity: 1; }
+.swipe-back-indicator.is-ready,
+.swipe-tab-indicator.is-ready {
+  background: var(--btn-bg);
+  color: var(--btn-ink);
+  border-color: var(--btn-bg);
+}
+
+/* ---- Reusable animated collapsible container & Desktop Sidebar Member Tools ---- */
+.collapsible-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-med) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease),
+    visibility 0s linear var(--dur-med);
+}
+.collapsible-grid.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--dur-med) var(--ease-standard),
+    opacity var(--dur-med) var(--ease),
+    visibility 0s linear 0s;
+}
+.collapsible-grid-inner {
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+
+.sidebar-section-toggle {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  background: none; border: 0; color: var(--muted); font: inherit; font-size: var(--fs-xs);
+  font-weight: 600; cursor: pointer; padding: 10px var(--space-2) 4px; text-align: left;
+  transition: color var(--dur-fast) var(--ease);
+}
+.sidebar-section-toggle:hover { color: var(--text); }
+.sidebar-section-chevron {
+  flex: none;
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+.sidebar-section-chevron.is-open {
+  transform: rotate(90deg);
+}
+@media (min-width: 768px) and (max-width: 1199px) {
+  .shell:not(.rail-open) .sidebar-section-toggle { justify-content: center; padding-inline: 0; }
+  .shell:not(.rail-open) .sidebar-section-toggle > span {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+}
+@media (min-width: 1200px) and (pointer: fine) {
+  .sidebar { padding: var(--space-2) var(--space-3); gap: 1px; }
+  .sidebar-brand { padding: 0 var(--space-2) var(--space-1); }
+  .sidebar .section-label, .sidebar-section-toggle { padding: 6px var(--space-2) 2px; }
+  .sidebar-link { min-height: 32px; padding: 4px 10px; font-size: var(--fs-sm); gap: var(--space-2); }
+  .sidebar-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

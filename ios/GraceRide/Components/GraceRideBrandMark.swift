@@ -7,7 +7,6 @@ public struct GraceRideBrandMark: View {
     public let animated: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse: Bool = false
 
     public init(size: CGFloat = 56, animated: Bool = true) {
         self.size = size
@@ -16,7 +15,7 @@ public struct GraceRideBrandMark: View {
 
     public var body: some View {
         ZStack {
-            if animated && !reduceMotion {
+            if animated && MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion) {
                 TimelineView(.animation) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     Canvas { gc, canvasSize in

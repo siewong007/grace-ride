@@ -2,6 +2,7 @@
 // Drawn as an ER / database diagram so drivers can see cars, areas and the event at a glance.
 // Designed for crystal-clear readability (Retina 2x/3x scale) when shared on mobile chats.
 import { fmtDateTime, fmtTime } from '../../format';
+import { downloadDataUrl } from '../../lib/download';
 import { Draft, Plan, PlanDriver, PlanRide } from './planLogic';
 
 const CANVAS_WIDTH = 1200;
@@ -1270,14 +1271,7 @@ export function sanitizeFilename(name: string): string {
   return name.trim().replace(/[/\\?%*:|"<>]/g, '_').replace(/\s+/g, '_') || 'event';
 }
 
-export function downloadDataUrl(dataUrl: string, filename: string) {
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-}
+export { downloadDataUrl };
 
 export async function copyCanvasToClipboard(canvas: HTMLCanvasElement): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.clipboard || typeof ClipboardItem === 'undefined') {

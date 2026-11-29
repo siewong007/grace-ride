@@ -659,7 +659,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         return next.run(req).await;
     };
     let token_hash = hash_token(&token);
-    let row: Option<ResolvedSessionData> = sqlx::query_as(
+    let row: Result<Option<ResolvedSessionData>, sqlx::Error> = sqlx::query_as(
         "WITH RECURSIVE sess AS (
              SELECT u.id, u.name, u.email, u.roles, u.status, s.mfa_ok, s.expires_at, s.created_at, u.lang,
                     s.token AS session_id, s.locked_at, s.last_seen_at, u.auto_lock_mins, u.totp_enabled
@@ -696,13 +696,26 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
     .bind(&token_hash)
     .bind(perms::MEMBER_ROLE)
     .fetch_optional(&st.db)
-    .await
-    .ok()
-    .flatten();
+    .await;
 
-    let Some(data) = row else {
-        req.extensions_mut().insert(ResolvedSession::Invalid);
-        return next.run(req).await;
+    let data = match row {
+        Ok(Some(data)) => data,
+        Ok(None) => {
+            req.extensions_mut().insert(ResolvedSession::Invalid);
+            return next.run(req).await;
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "session_guard db query failed");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "5")],
+                Json(json!({
+                    "error": "Service temporarily unavailable",
+                    "code": "SERVICE_UNAVAILABLE"
+                })),
+            )
+                .into_response();
+        }
     };
 
     let now_str = now();

@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, ExternalLink, HelpCircle, Info, Lightbulb, X } from 'lucide-react';
@@ -222,30 +222,39 @@ export function GuideRunnerProvider({ children }: { children: ReactNode }) {
 
   // The guide whose steps cover the current page (see guideForPage for which one wins).
   const guidesApi = useApi<(GuideSummary & { steps?: GuideStep[] })[]>('/help/guides?full=true');
-  const matchingGuideForPage = guideForPage(guidesApi.data ?? [], loc.pathname);
+  const matchingGuideForPage = useMemo(
+    () => guideForPage(guidesApi.data ?? [], loc.pathname),
+    [guidesApi.data, loc.pathname],
+  );
 
   /** Go to a step's page. Item-page patterns are left to the person, except when a walkthrough starts. */
-  const goTo = (link: string | undefined, starting: boolean) => {
-    if (!link || isHere(link, loc.pathname, loc.search)) return;
-    if (isPatternLink(link) && !starting) return;
-    const target = navigableLink(link);
-    if (target && !isHere(target, loc.pathname, loc.search)) nav(target);
-  };
+  const goTo = useCallback(
+    (link: string | undefined, starting: boolean) => {
+      if (!link || isHere(link, loc.pathname, loc.search)) return;
+      if (isPatternLink(link) && !starting) return;
+      const target = navigableLink(link);
+      if (target && !isHere(target, loc.pathname, loc.search)) nav(target);
+    },
+    [loc.pathname, loc.search, nav],
+  );
 
-  const startWalkthrough = (guide: GuideDetailData, startAtStep = 0) => {
-    const safeIdx = Math.max(0, Math.min(startAtStep, guide.steps.length - 1));
-    setActive({ guide, stepIndex: safeIdx });
-    setMinimised(false);
+  const startWalkthrough = useCallback(
+    (guide: GuideDetailData, startAtStep = 0) => {
+      const safeIdx = Math.max(0, Math.min(startAtStep, guide.steps.length - 1));
+      setActive({ guide, stepIndex: safeIdx });
+      setMinimised(false);
 
-    // If the starting step has a page and we're not on it, go there.
-    goTo(guide.steps[safeIdx]?.link, true);
-  };
+      // If the starting step has a page and we're not on it, go there.
+      goTo(guide.steps[safeIdx]?.link, true);
+    },
+    [goTo],
+  );
 
-  const stopWalkthrough = () => {
+  const stopWalkthrough = useCallback(() => {
     setActive(null);
-  };
+  }, []);
 
-  const nextStep = () => {
+  const nextStep = useCallback(() => {
     if (!active) return;
     const { guide, stepIndex } = active;
     markDone(guide.slug, guide.steps, stepIndex);
@@ -260,30 +269,43 @@ export function GuideRunnerProvider({ children }: { children: ReactNode }) {
       stopWalkthrough();
       nav(`/help/guides/${guide.slug}`);
     }
-  };
+  }, [active, goTo, nav, stopWalkthrough, t, toast]);
 
-  const prevStep = () => {
+  const prevStep = useCallback(() => {
     if (!active || active.stepIndex <= 0) return;
     const prevIdx = active.stepIndex - 1;
     setActive({ guide: active.guide, stepIndex: prevIdx });
     goTo(active.guide.steps[prevIdx]?.link, false);
-  };
+  }, [active, goTo]);
+
+  const ctxValue = useMemo(
+    () => ({
+      active,
+      startWalkthrough,
+      stopWalkthrough,
+      nextStep,
+      prevStep,
+      matchingGuideForPage,
+      hasProvider: true,
+      guides: guidesApi.data,
+      guidesLoading: guidesApi.loading,
+      reloadGuides: guidesApi.reload,
+    }),
+    [
+      active,
+      guidesApi.data,
+      guidesApi.loading,
+      guidesApi.reload,
+      matchingGuideForPage,
+      nextStep,
+      prevStep,
+      startWalkthrough,
+      stopWalkthrough,
+    ],
+  );
 
   return (
-    <GuideRunnerCtx.Provider
-      value={{
-        active,
-        startWalkthrough,
-        stopWalkthrough,
-        nextStep,
-        prevStep,
-        matchingGuideForPage,
-        hasProvider: true,
-        guides: guidesApi.data,
-        guidesLoading: guidesApi.loading,
-        reloadGuides: guidesApi.reload,
-      }}
-    >
+    <GuideRunnerCtx.Provider value={ctxValue}>
       {children}
 
       {active && <WalkthroughCard

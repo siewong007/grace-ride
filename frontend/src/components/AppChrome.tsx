@@ -17,7 +17,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     console.error('UI error', error, info.componentStack);
     if (import.meta.env.VITE_SENTRY_DSN) {
       void import('@sentry/react')
-        .then((Sentry) => Sentry.captureException(error))
+        .then((Sentry) =>
+          Sentry.captureException(error, { contexts: { react: { componentStack: info.componentStack } } }),
+        )
         .catch(() => {});
     }
     hideSplash();

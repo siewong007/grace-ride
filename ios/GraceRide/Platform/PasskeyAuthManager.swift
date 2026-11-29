@@ -102,6 +102,7 @@ public final class PasskeyAuthManager: NSObject, ASAuthorizationControllerDelega
 
     private func runAuthorization(request: ASAuthorizationRequest) async throws -> JSONValue {
         try await withCheckedThrowingContinuation { cont in
+            self.continuation?.resume(throwing: CancellationError())
             self.continuation = cont
             let controller = ASAuthorizationController(authorizationRequests: [request])
             controller.delegate = self
@@ -291,6 +292,10 @@ private struct TurnstileWKView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "grTurnstile")
+    }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let baseHost: String?

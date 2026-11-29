@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Lock } from 'lucide-react';
@@ -274,8 +274,13 @@ export function AutoLockProvider({ children }: { children: ReactNode }) {
     nav('/login');
   };
 
+  const ctxValue = useMemo(
+    () => ({ isLocked: effectiveLocked, canLock, lock, unlock }),
+    [effectiveLocked, canLock, lock, unlock],
+  );
+
   return (
-    <Ctx.Provider value={{ isLocked: effectiveLocked, canLock, lock, unlock }}>
+    <Ctx.Provider value={ctxValue}>
       <div ref={bgRef} data-autolock-state={effectiveLocked ? 'locked' : 'unlocked'}>
         {!effectiveLocked && children}
       </div>

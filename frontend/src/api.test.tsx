@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
-import { api, useApi } from './api';
+import { api, ApiError, uploadFile, useApi } from './api';
 import { AuthProvider, useAuth } from './auth';
 
 function deferredResponse() {
@@ -171,5 +171,35 @@ describe('api GET deduplication & ref-counted abort handling', () => {
     expect(signals2[0].aborted).toBe(true);
     await expect(q1).rejects.toMatchObject({ name: 'AbortError' });
     await expect(q2).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('uploadFile session & error handling', () => {
+  it('dispatches gr:unauthorized on 401 and gr:session-locked on 423', async () => {
+    const onUnauth = vi.fn();
+    const onLocked = vi.fn();
+    window.addEventListener('gr:unauthorized', onUnauth);
+    window.addEventListener('gr:session-locked', onLocked);
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn()
+          .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }))
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({ error: 'locked', code: 'SESSION_LOCKED' }), { status: 423 }),
+          ),
+      );
+      const file = new File(['abc'], 'receipt.png', { type: 'image/png' });
+
+      await expect(uploadFile(file)).rejects.toBeInstanceOf(ApiError);
+      expect(onUnauth).toHaveBeenCalledTimes(1);
+      expect(onLocked).toHaveBeenCalledTimes(0);
+
+      await expect(uploadFile(file)).rejects.toBeInstanceOf(ApiError);
+      expect(onLocked).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('gr:unauthorized', onUnauth);
+      window.removeEventListener('gr:session-locked', onLocked);
+    }
   });
 });

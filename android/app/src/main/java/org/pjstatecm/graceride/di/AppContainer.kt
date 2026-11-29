@@ -45,7 +45,7 @@ import org.pjstatecm.graceride.platform.BiometricAuthManager
 import org.pjstatecm.graceride.platform.BiometricCryptoDriver
 import org.pjstatecm.graceride.platform.NetworkMonitor
 import retrofit2.Retrofit
-import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit

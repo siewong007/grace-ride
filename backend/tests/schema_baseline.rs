@@ -1,5 +1,6 @@
-//! Migrations: one squashed `0001_init.sql`, re-frozen 2026-11-21 when it absorbed
-//! every numbered file 0002–0025. Later changes are new numbered files again.
+//! Migrations: one squashed `0001_init.sql`, re-frozen 2026-11-29 when it absorbed
+//! the numbered files 0002–0020. Reference rows are `backend/seed.sql`.
+//! Later changes are new numbered files again.
 //! - A history whose version 1 is this file is kept; later files run once.
 //! - A history from an older schema (its version 1 differs: the pre-November numbered
 //!   files, the first frozen 0001, 0001–0005, or the 0001–0025 chain — including
@@ -186,8 +187,47 @@ fn the_initial_schema_is_frozen() {
     .unwrap();
     assert_eq!(
         hex::encode(Sha256::digest(&sql)),
-        "d4bff3ec956a1ac4aba077b1402d8ecc4517d59b198f58d52941bc7c5d3b0748",
+        "df4ec5b18f2723c34641b45018269860bb3f67418328ed78aa15b5d60755443a",
         "0001_init.sql changed; add a new migration file instead"
+    );
+}
+
+/// `backend/seed.sql` seeds settings, all 13 canonical areas (only when empty),
+/// built-in groups, and starter guides idempotently without recreating deleted areas.
+#[tokio::test]
+async fn reference_seed_is_idempotent_and_respects_deleted_areas() {
+    let url = common::fresh_db().await;
+    let db = connect_db(&url).await.expect("initial connect");
+
+    let (areas, groups, guides, settings): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM areas),
+                (SELECT COUNT(*) FROM groups),
+                (SELECT COUNT(*) FROM guide_workflows),
+                (SELECT COUNT(*) FROM system_settings)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(areas, 13);
+    assert_eq!(groups, 4);
+    assert_eq!(guides, 32);
+    assert_eq!(settings, 5);
+
+    sqlx::query("DELETE FROM areas WHERE name = 'UT'")
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
+
+    let db = connect_db(&url).await.expect("reconnect");
+    let ut_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM areas WHERE name = 'UT')")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(
+        !ut_exists,
+        "deleted default area must not be recreated when areas is non-empty"
     );
 }
 

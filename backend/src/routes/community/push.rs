@@ -520,14 +520,8 @@ pub(super) async fn create_telegram_link_token(
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    let key = hmac::Key::new(hmac::HMAC_SHA256, b"grace-ride-ct-eq");
+    hmac::verify(&key, b, hmac::sign(&key, a).as_ref()).is_ok()
 }
 
 async fn handle_telegram_webhook_inner(

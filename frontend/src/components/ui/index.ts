@@ -46,6 +46,3 @@ export type {
   TableSort,
   UniversalTableProps,
 } from './UniversalTable';
-
-export { VirtualList } from './VirtualList';
-export type { VirtualListProps } from './VirtualList';

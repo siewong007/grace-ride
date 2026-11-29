@@ -5,13 +5,24 @@ import SwiftUI
 /// Reads compiled `Localizable.xcstrings` -> `{en,zh-Hans}.lproj/Localizable.strings`
 /// so toggling language in Login or Profile updates every screen immediately without restart.
 public enum L10n {
-    private static func bundle(for lang: String) -> Bundle {
-        let code = lang.hasPrefix("zh") ? "zh-Hans" : "en"
-        if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
-           let localized = Bundle(path: path) {
-            return localized
+    private static let enBundle: Bundle = {
+        guard let path = Bundle.main.path(forResource: "en", ofType: "lproj"),
+              let localized = Bundle(path: path) else {
+            return .main
         }
-        return .main
+        return localized
+    }()
+
+    private static let zhHansBundle: Bundle = {
+        guard let path = Bundle.main.path(forResource: "zh-Hans", ofType: "lproj"),
+              let localized = Bundle(path: path) else {
+            return .main
+        }
+        return localized
+    }()
+
+    private static func bundle(for lang: String) -> Bundle {
+        lang.hasPrefix("zh") ? zhHansBundle : enBundle
     }
 
     public static func tr(_ key: String, lang: String) -> String {
@@ -20,12 +31,9 @@ public enum L10n {
         if resolved != key {
             return resolved
         }
-        if let enPath = Bundle.main.path(forResource: "en", ofType: "lproj"),
-           let enBundle = Bundle(path: enPath) {
-            let fallback = enBundle.localizedString(forKey: key, value: key, table: nil)
-            if fallback != key {
-                return fallback
-            }
+        let fallback = enBundle.localizedString(forKey: key, value: key, table: nil)
+        if fallback != key {
+            return fallback
         }
         return resolved
     }
@@ -49,15 +57,6 @@ public enum L10n {
         case "alt_transport": return tr("ride_status_alt_transport", lang: lang)
         case "no_show": return tr("ride_status_no_show", lang: lang)
         default: return status
-        }
-    }
-
-    public static func readiness(_ value: String?, lang: String) -> String {
-        switch value {
-        case "ready": return tr("readiness_ready", lang: lang)
-        case "almost_ready": return tr("readiness_almost", lang: lang)
-        case "need_time": return tr("readiness_need_time", lang: lang)
-        default: return tr("readiness_prompt", lang: lang)
         }
     }
 

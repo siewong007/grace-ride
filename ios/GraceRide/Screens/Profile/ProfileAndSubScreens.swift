@@ -40,7 +40,12 @@ public struct ProfileScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let msg = vm.message {
-                    CalloutBanner(tone: .success, icon: "checkmark.circle.fill", text: L10n.tr("profile_saved", lang: lang), actionTitle: L10n.tr("common_close", lang: lang)) {
+                    let bannerText = switch msg {
+                    case "saved": L10n.tr("profile_saved", lang: lang)
+                    case "prefs_saved": L10n.tr("notif_pref_saved", lang: lang)
+                    default: L10n.tr(msg, lang: lang)
+                    }
+                    CalloutBanner(tone: .success, icon: "checkmark.circle.fill", text: bannerText, actionTitle: L10n.tr("common_close", lang: lang)) {
                         vm.clearMessage()
                     }
                 }
