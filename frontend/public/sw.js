@@ -120,8 +120,16 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (isHashedAssetPath(url.pathname)) {
+    // Build-time assets are exact content-addressed paths. Match their precache
+    // entries with the same canonical request used by cache.addAll(), which has
+    // no `Origin` header. Some CDNs add `Vary: Origin` even for same-origin assets,
+    // so a module request's Origin header would otherwise miss the precache.
+    const isBuildAsset = !url.search && BUILD_ASSETS.includes(url.pathname);
+    const cachedAsset = isBuildAsset
+      ? caches.open(SHELL_CACHE).then((cache) => cache.match(url.pathname))
+      : caches.match(request);
     event.respondWith(
-      caches.match(request).then(
+      cachedAsset.then(
         (cached) =>
           cached ||
           fetch(request).then((res) => {

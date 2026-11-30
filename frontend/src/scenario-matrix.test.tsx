@@ -419,11 +419,13 @@ describe('Scenario Matrix — Frontend Components & Service Worker', () => {
 
   describe('Service Worker privacy and redirect guards (public/sw.js)', () => {
     function loadSwHarness() {
-      const swSource = fs.readFileSync(path.resolve(__dirname, '../public/sw.js'), 'utf-8');
+      const swSource = fs.readFileSync(path.resolve(__dirname, '../public/sw.js'), 'utf-8')
+        .replace('const BUILD_ASSETS = [];', 'const BUILD_ASSETS = ["/assets/app-abc123.js"];');
       const listeners = new Map<string, (e: unknown) => void>();
       const storedKeys: string[] = [];
       const mockCache = {
         addAll: vi.fn().mockResolvedValue(undefined),
+        match: vi.fn().mockResolvedValue(undefined),
         put: vi.fn((k: string | { url?: string }) => {
           storedKeys.push(typeof k === 'string' ? k : String(k?.url ?? k));
           return Promise.resolve();
@@ -477,6 +479,7 @@ describe('Scenario Matrix — Frontend Components & Service Worker', () => {
       const cachedBoot = { ok: true, status: 200, fromCache: true };
       const freshBoot = { ok: true, status: 200, clone: () => ({ ok: true, status: 200 }) };
       mockSelf.caches.match.mockResolvedValue(cachedBoot);
+      mockCache.match.mockResolvedValue(cachedBoot);
       mockFetch.mockResolvedValue(freshBoot);
 
       // 1. /assets/* hit must be pure cache-first (no background network fetch).
@@ -506,6 +509,58 @@ describe('Scenario Matrix — Frontend Components & Service Worker', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
       await Promise.all(waitUntilPromises);
       expect(mockCache.put).toHaveBeenCalledTimes(1);
+    });
+
+    it('matches exact build assets with the canonical request when the response varies by Origin', async () => {
+      const { listeners, mockSelf, mockFetch, mockCache } = loadSwHarness();
+      const cachedAsset = { ok: true, status: 200, fromCache: true };
+      const request = {
+        method: 'GET',
+        url: 'https://graceride.org/assets/app-abc123.js',
+        mode: 'cors',
+        headers: { get: (name: string) => (name.toLowerCase() === 'origin' ? 'https://graceride.org' : null) },
+      };
+      mockCache.match.mockResolvedValue(cachedAsset);
+      let assetPromise: Promise<unknown> | undefined;
+
+      listeners.get('fetch')!({
+        request,
+        respondWith: (p: Promise<unknown>) => {
+          assetPromise = p;
+        },
+      });
+
+      expect(await assetPromise).toBe(cachedAsset);
+      expect(mockSelf.caches.open).toHaveBeenCalledWith('grace-ride-shell-__GR_SW_BUILD_ID__');
+      expect(mockCache.match).toHaveBeenCalledWith('/assets/app-abc123.js');
+      expect(mockSelf.caches.match).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      const variantRequest = { ...request, url: `${request.url}?variant=1` };
+      const variantAsset = { ok: true, status: 200, variant: true };
+      mockSelf.caches.match.mockResolvedValue(variantAsset);
+      let variantPromise: Promise<unknown> | undefined;
+      listeners.get('fetch')!({
+        request: variantRequest,
+        respondWith: (p: Promise<unknown>) => {
+          variantPromise = p;
+        },
+      });
+      expect(await variantPromise).toBe(variantAsset);
+      expect(mockSelf.caches.match).toHaveBeenCalledWith(variantRequest);
+
+      const unknownRequest = { ...request, url: 'https://graceride.org/assets/not-in-build.js' };
+      mockSelf.caches.match.mockResolvedValue(undefined);
+      let unknownPromise: Promise<unknown> | undefined;
+      listeners.get('fetch')!({
+        request: unknownRequest,
+        respondWith: (p: Promise<unknown>) => {
+          unknownPromise = p;
+        },
+      });
+      await unknownPromise;
+      expect(mockSelf.caches.match).toHaveBeenCalledWith(unknownRequest);
+      expect(mockFetch).toHaveBeenCalledWith(unknownRequest);
     });
 
     it('never intercepts /api/* and never caches bearer capability URLs', async () => {
