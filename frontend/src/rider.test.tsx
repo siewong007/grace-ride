@@ -343,6 +343,178 @@ describe('RideNew page', () => {
     }
   });
 
+  it('preserves a manually selected outbound date and time when switching to round trip', async () => {
+    const postMock = vi.mocked(post);
+    postMock.mockClear();
+    mockApiData['/events/98'] = { id: 98, title: 'Late Event', location: 'Grace Hall', starts_at: '2099-12-01T19:00:00', my_signup: { status: 'going' } };
+    try {
+      render(<MemoryRouter initialEntries={['/rides/new?event=98']}><RideNew /></MemoryRouter>);
+      const dateInput = document.getElementById('field-date') as HTMLInputElement;
+      const timeInput = document.getElementById('field-time') as HTMLInputElement;
+      fireEvent.change(dateInput, { target: { value: '2099-12-03' } });
+      fireEvent.change(timeInput, { target: { value: '23:00' } });
+      fireEvent.click(screen.getByRole('button', { name: /round trip/i }));
+
+      expect(dateInput).toHaveValue('2099-12-03');
+      expect(timeInput).toHaveValue('23:00');
+      fireEvent.change(document.getElementById('field-returnDate')!, { target: { value: '2099-12-04' } });
+      fireEvent.change(document.getElementById('field-returnTime')!, { target: { value: '01:00' } });
+      fireEvent.change(screen.getByLabelText(/pickup area/i), { target: { value: '1' } });
+      fireEvent.change(screen.getByRole('combobox', { name: /detailed pickup address/i }), { target: { value: 'Home' } });
+      fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+
+      await waitFor(() => expect(postMock).toHaveBeenCalledWith('/rides', expect.objectContaining({
+        pickup_at: '2099-12-03T23:00',
+        return_pickup_at: '2099-12-04T01:00',
+      })));
+    } finally {
+      delete mockApiData['/events/98'];
+    }
+  });
+
+  it('preserves explicit round-trip return scheduling when switching between round and outbound', () => {
+    render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /round trip/i }));
+    fireEvent.change(document.getElementById('field-returnDate')!, { target: { value: '2026-11-30' } });
+    fireEvent.change(document.getElementById('field-returnTime')!, { target: { value: '01:00' } });
+    fireEvent.click(screen.getByRole('button', { name: /to event/i }));
+    fireEvent.click(screen.getByRole('button', { name: /round trip/i }));
+
+    expect(document.getElementById('field-returnDate')).toHaveValue('2026-11-30');
+    expect(document.getElementById('field-returnTime')).toHaveValue('01:00');
+  });
+
+  it('does not reset edited return time when the active return-only direction is selected again', () => {
+    render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+    const returnButton = screen.getByRole('button', { name: /return only/i });
+    fireEvent.click(returnButton);
+    fireEvent.change(document.getElementById('field-time')!, { target: { value: '20:00' } });
+    fireEvent.click(returnButton);
+
+    expect(document.getElementById('field-time')).toHaveValue('20:00');
+  });
+
+  it('preserves a manually entered home pickup in the submitted booking after switching to return-only and back', async () => {
+    const postMock = vi.mocked(post);
+    postMock.mockClear();
+    render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+    fireEvent.change(screen.getByRole('combobox', { name: /detailed pickup address/i }), { target: { value: 'Work Address' } });
+    fireEvent.click(screen.getByRole('button', { name: /return only/i }));
+    fireEvent.click(screen.getByRole('button', { name: /to event/i }));
+
+    expect(screen.getByRole('combobox', { name: /detailed pickup address/i })).toHaveValue('Work Address');
+    expect(screen.getByRole('combobox', { name: /destination/i })).toHaveValue('Grace Hall');
+    fireEvent.change(screen.getByLabelText(/pickup area/i), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith('/rides', expect.objectContaining({
+      pickup_address: 'Work Address',
+      destination: 'Grace Hall',
+    })));
+  });
+
+  it('restores the member home destination when switching from a family ride across direction changes', async () => {
+    const postMock = vi.mocked(post);
+    postMock.mockClear();
+    const previousPlaces = mockApiData['/saved-places'];
+    const previousAreas = mockApiData['/areas'];
+    mockApiData['/saved-places'] = [{ id: 5, label: 'Home', area_id: 2, address: 'Own Home', is_default: 1 }];
+    mockApiData['/areas'] = [
+      { id: 1, name: 'Event Area', active: true },
+      { id: 2, name: 'Home Area', active: true },
+    ];
+    try {
+      render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', { name: /book for family/i }));
+      fireEvent.click(screen.getByRole('button', { name: /sister chen/i }));
+      fireEvent.click(screen.getByRole('button', { name: /return only/i }));
+      fireEvent.click(screen.getByRole('button', { name: /for myself/i }));
+
+      expect(screen.getByRole('combobox', { name: /destination/i })).toHaveValue('Own Home');
+      expect(screen.getByLabelText(/pickup area/i)).toHaveValue('1');
+      fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+      await waitFor(() => expect(postMock).toHaveBeenCalledWith('/rides', expect.objectContaining({
+        pickup_address: 'Grace Hall',
+        destination: 'Own Home',
+        is_proxy: false,
+      })));
+    } finally {
+      mockApiData['/areas'] = previousAreas;
+      if (previousPlaces === undefined) delete mockApiData['/saved-places'];
+      else mockApiData['/saved-places'] = previousPlaces;
+    }
+  });
+
+  it('uses the selected family rider pickup area after changing from return to outbound', async () => {
+    const postMock = vi.mocked(post);
+    postMock.mockClear();
+    const previousPlaces = mockApiData['/saved-places'];
+    const previousRiders = mockApiData['/proxy-riders'];
+    const previousAreas = mockApiData['/areas'];
+    mockApiData['/saved-places'] = [{ id: 5, label: 'Home', area_id: 3, address: 'Own Home', is_default: 1 }];
+    mockApiData['/areas'] = [
+      { id: 1, name: 'Event Area', active: true },
+      { id: 2, name: 'Family Area', active: true },
+      { id: 3, name: 'Member Area', active: true },
+    ];
+    mockApiData['/proxy-riders'] = [
+      { id: 1, name: 'Sister Chen', phone: '012-3456789', relationship: 'parent', area_id: 2, pickup_address: 'Family Home' },
+    ];
+    try {
+      render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', { name: /book for family/i }));
+      fireEvent.click(screen.getByRole('button', { name: /sister chen/i }));
+      expect(screen.getByLabelText(/pickup area/i)).toHaveValue('2');
+      fireEvent.click(screen.getByRole('button', { name: /return only/i }));
+      expect(screen.getByLabelText(/pickup area/i)).toHaveValue('1');
+      fireEvent.click(screen.getByRole('button', { name: /to event/i }));
+
+      expect(screen.getByLabelText(/pickup area/i)).toHaveValue('2');
+      expect(screen.getByRole('combobox', { name: /detailed pickup address/i })).toHaveValue('Family Home');
+      fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+      await waitFor(() => expect(postMock).toHaveBeenCalledWith('/rides', expect.objectContaining({
+        pickup_area_id: 2,
+        pickup_address: 'Family Home',
+        is_proxy: true,
+      })));
+    } finally {
+      mockApiData['/areas'] = previousAreas;
+      mockApiData['/proxy-riders'] = previousRiders;
+      if (previousPlaces === undefined) delete mockApiData['/saved-places'];
+      else mockApiData['/saved-places'] = previousPlaces;
+    }
+  });
+
+  it('clears the previous family destination when selecting a rider without a saved address', () => {
+    const previousRiders = mockApiData['/proxy-riders'];
+    const previousPlaces = mockApiData['/saved-places'];
+    mockApiData['/proxy-riders'] = [
+      { id: 1, name: 'Sister Chen', phone: '012-3456789', relationship: 'parent', area_id: 2, pickup_address: 'Family Home' },
+      { id: 2, name: 'Uncle Lim', phone: '012-1111111', relationship: 'uncle' },
+    ];
+    mockApiData['/saved-places'] = [{ id: 5, label: 'Home', area_id: 1, address: 'Own Home', is_default: 1 }];
+    try {
+      render(<MemoryRouter initialEntries={['/rides/new?event=1']}><RideNew /></MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', { name: /return only/i }));
+      fireEvent.click(screen.getByRole('button', { name: /book for family/i }));
+      fireEvent.click(screen.getByRole('button', { name: /sister chen/i }));
+      fireEvent.click(screen.getByRole('button', { name: /uncle lim/i }));
+
+      expect(screen.getByRole('combobox', { name: /destination/i })).toHaveValue('');
+      expect(screen.getByLabelText(/pickup area/i)).toHaveValue('1');
+      fireEvent.click(screen.getByRole('button', { name: /submit ride request/i }));
+      expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
+      expect(vi.mocked(post)).not.toHaveBeenCalledWith('/rides', expect.anything());
+      fireEvent.click(screen.getByRole('button', { name: /to event/i }));
+      expect(screen.getByRole('combobox', { name: /detailed pickup address/i })).toHaveValue('');
+      expect(screen.getByRole('combobox', { name: /destination/i })).toHaveValue('Grace Hall');
+      expect(screen.getByLabelText(/pickup area/i)).toHaveValue('');
+    } finally {
+      mockApiData['/proxy-riders'] = previousRiders;
+      if (previousPlaces === undefined) delete mockApiData['/saved-places'];
+      else mockApiData['/saved-places'] = previousPlaces;
+    }
+  });
+
   it('validates fields and shows error on empty submission', () => {
     render(
       <MemoryRouter initialEntries={['/rides/new?event=1']}>
