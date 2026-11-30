@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import { del, put, post } from '../api';
 import { _setInstalledForTesting, _setDeferredPromptForTesting, BeforeInstallPromptEvent } from '../pwaInstall';
@@ -755,6 +755,62 @@ describe('Profile compact layout', () => {
     const phoneInput = screen.getByDisplayValue(baseMe.phone);
     expect(nameInput).toHaveAttribute('autoComplete', 'name');
     expect(phoneInput).toHaveAttribute('autoComplete', 'tel');
+  });
+
+  it('keeps an unsaved name draft when the account object refreshes', async () => {
+    const view = renderProfile(baseMe);
+    fireEvent.click(screen.getByRole('button', { name: /Personal details/i }));
+    const name = screen.getByDisplayValue(baseMe.name);
+    fireEvent.change(name, { target: { value: 'Synthetic draft name' } });
+
+    currentMe = { ...baseMe, name: 'Refreshed server name' };
+    view.rerender(
+      <MemoryRouter initialEntries={['/me']}>
+        <Profile />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByDisplayValue('Synthetic draft name')).toBeInTheDocument());
+  });
+
+  it('does not submit default notification preferences before saved settings load', () => {
+    notifPrefsData = null;
+    renderProfile(baseMe, '/me?section=preferences');
+
+    const save = screen.getByRole('button', { name: /^Save$/ });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(put).not.toHaveBeenCalledWith('/notifications/preferences', expect.anything());
+  });
+
+  it('does not claim recovery codes copied when clipboard access is denied or absent', async () => {
+    currentMe = { ...baseMe, totp_enabled: true };
+    vi.mocked(confirmMock).mockResolvedValueOnce(true);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'));
+    Object.assign(navigator, { clipboard: { writeText } });
+    vi.mocked(post).mockResolvedValueOnce({ backup_codes: ['SYNTHETIC-1', 'SYNTHETIC-2'] });
+    try {
+      renderProfile(currentMe, '/me?section=security');
+      fireEvent.click(screen.getByRole('button', { name: 'regenBackupCodes' }));
+
+      expect(await screen.findByText('SYNTHETIC-1')).toBeInTheDocument();
+      const copy = screen.getByRole('button', { name: 'copyBackupCodes' });
+      await act(async () => { fireEvent.click(copy); });
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('SYNTHETIC-1\nSYNTHETIC-2'));
+      expect(screen.queryByText('backupCodesCopied')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'copyBackupCodes' })).toBeInTheDocument();
+
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      await act(async () => { fireEvent.click(copy); });
+      expect(screen.queryByText('backupCodesCopied')).not.toBeInTheDocument();
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
   });
 
   it('shows empty state when user has no saved addresses and adds first address as default', async () => {
