@@ -217,7 +217,7 @@ export default {
     batchAssignRole: '分配系统角色',
     batchConfirm: '确认批量批准 ({count})',
     batchApproveSuccess: '已成功批量批准 {count} 位新会友',
-    batchApprovePartial: '批量批准：{count} 位成功；以下账号失败并仍为待审核：{names}',
+    batchApprovePartial: '批量批准：{count} 位成功；以下账号未能更新。请查看当前状态，并在需要时重试：{names}',
     batchClear: '清除选择',
     filterPending: '仅待审核',
     approveMember: '批准',
