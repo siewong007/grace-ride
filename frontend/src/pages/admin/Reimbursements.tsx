@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Download, ZoomIn, ZoomOut, RotateCw, RotateCcw } from 'lucide-react';
@@ -639,19 +639,30 @@ interface PayoutBatch {
   created_by_id: number;
   paid_by: string | null;
   paid_at: string | null;
+  can_pay: boolean;
 }
 
 function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
   const { t } = useTranslation('admin');
-  const { can, me } = useAuth();
+  const { can } = useAuth();
   const canPay = can('admin_reimb_pay', 'update');
-  const { data: raw, reload } = useApi<PayoutBatch[]>('/reimbursements/batches');
+  const { data: raw, reload, loading } = useApi<PayoutBatch[]>('/reimbursements/batches');
   const batches = Array.isArray(raw) ? raw : [];
+  const [payBatchId, setPayBatchId] = useState<number | null>(null);
+  const eligibleBatches = batches.filter((b) => b.status === 'open' && b.can_pay);
+  const payBatch = eligibleBatches.find((b) => b.id === payBatchId) ?? null;
   const [month, setMonth] = useState(() => todayStr().slice(0, 7));
-  const [payBatch, setPayBatch] = useState<PayoutBatch | null>(null);
   const [verified, setVerified] = useState(false);
   const [paidRef, setPaidRef] = useState('');
   const { busy, error, run } = useAction();
+
+  useEffect(() => {
+    if (payBatchId !== null && !loading && !payBatch) {
+      setPayBatchId(null);
+      setVerified(false);
+      setPaidRef('');
+    }
+  }, [payBatchId, loading, payBatch]);
 
   const createBatch = () => {
     run(async () => {
@@ -694,13 +705,16 @@ function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
   };
 
   const confirmPay = () => {
-    if (!payBatch) return;
+    if (!payBatch) {
+      setPayBatchId(null);
+      return;
+    }
     run(async () => {
       await post(`/reimbursements/batches/${payBatch.id}/pay`, {
         payee_verified: verified,
         paid_ref: paidRef.trim(),
       });
-      setPayBatch(null);
+      setPayBatchId(null);
       setVerified(false);
       setPaidRef('');
       await reload();
@@ -772,11 +786,11 @@ function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
                       >
                         {t('reimb.batchCancel')}
                       </Button>
-                      {b.created_by_id !== me?.id && <Button
+                      {b.can_pay && <Button
                         variant="primary"
                         size="sm"
                         onClick={() => {
-                          setPayBatch(b);
+                          setPayBatchId(b.id);
                           setVerified(false);
                           setPaidRef('');
                         }}
@@ -796,7 +810,7 @@ function MonthlyPayoutBatches({ onChanged }: { onChanged: () => void }) {
       {payBatch && (
         <Modal
           title={t('reimb.batchPayTitle', { title: payBatch.title, amount: rm(payBatch.total_cents) })}
-          onClose={() => setPayBatch(null)}
+          onClose={() => setPayBatchId(null)}
         >
           <div className="stack-sm">
             <label className={`check ${verified ? 'on' : ''}`}>

@@ -37,6 +37,7 @@ struct PayoutBatchRow {
     paid_by: Option<String>,
     paid_at: Option<String>,
     created_at: String,
+    can_pay: bool,
 }
 
 pub(super) async fn list_payout_batches(
@@ -46,15 +47,35 @@ pub(super) async fn list_payout_batches(
     require(&u, Page::AdminReimbPay, Act::View)?;
     let rows: Vec<PayoutBatchRow> = sqlx::query_as(
         "SELECT b.id, b.month, b.title, b.total_cents, b.claim_count, b.status, b.paid_ref,
-                b.created_by AS created_by_id, c.name AS created_by, p.name AS paid_by, b.paid_at, b.created_at
+                b.created_by AS created_by_id, c.name AS created_by, p.name AS paid_by, b.paid_at, b.created_at,
+                ($1 AND b.status = 'open' AND b.created_by <> $2 AND b.claim_count > 0
+                 AND eligibility.claim_count = b.claim_count
+                 AND eligibility.approved_count = b.claim_count
+                 AND eligibility.approved_total = b.total_cents
+                 AND NOT COALESCE(eligibility.has_payer_conflict, false)
+                 AND NOT COALESCE(eligibility.has_cancelled_claim, false)
+                ) AS can_pay
          FROM payout_batches b
          JOIN users c ON c.id = b.created_by
          LEFT JOIN users p ON p.id = b.paid_by
+         LEFT JOIN LATERAL (
+             SELECT COUNT(*)::BIGINT AS claim_count,
+                    COUNT(*) FILTER (WHERE r.status='approved')::BIGINT AS approved_count,
+                    COALESCE(SUM(r.amount_cents) FILTER (WHERE r.status='approved'), 0)::BIGINT AS approved_total,
+                    BOOL_OR(r.user_id=$2 OR r.requested_by=$2 OR r.reviewed_by=$2) AS has_payer_conflict,
+                    BOOL_OR(r.kind IN ('mileage', 'visitor_special') AND ev.status='cancelled') AS has_cancelled_claim
+             FROM reimbursements r
+             LEFT JOIN rides rd ON rd.id=r.ride_id
+             LEFT JOIN events ev ON ev.id=COALESCE(r.event_id, rd.event_id)
+             WHERE r.batch_id=b.id
+         ) eligibility ON true
          WHERE b.status = 'open' OR b.id IN (
              SELECT id FROM payout_batches WHERE status = 'paid' ORDER BY id DESC LIMIT 50
          )
          ORDER BY b.id DESC",
     )
+    .bind(u.can(Page::AdminReimbPay, Act::Update))
+    .bind(u.id)
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!(rows
@@ -72,6 +93,7 @@ pub(super) async fn list_payout_batches(
             "paid_by": b.paid_by,
             "paid_at": b.paid_at,
             "created_at": b.created_at,
+            "can_pay": b.can_pay,
         }))
         .collect::<Vec<_>>())))
 }
