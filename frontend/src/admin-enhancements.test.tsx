@@ -393,13 +393,51 @@ describe('Admin UX Enhancements', () => {
       expect(putSpy).toHaveBeenCalledTimes(2);
       expect(putSpy).toHaveBeenCalledWith('/admin/users/101', expect.objectContaining({
         status: 'active',
+        pending_only: true,
         group_ids: [5],
       }));
       expect(putSpy).toHaveBeenCalledWith('/admin/users/102', expect.objectContaining({
         status: 'active',
+        pending_only: true,
         group_ids: [5],
       }));
+      for (const [, body] of putSpy.mock.calls) {
+        expect(body).not.toHaveProperty('roles');
+      }
     });
+  });
+
+  it('single member approval is pending-only and keeps the member roles shown in the directory', async () => {
+    vi.spyOn(authMod, 'useAuth').mockReturnValue({
+      can: (page: string) => page === 'admin_members',
+      me: { id: 1, name: 'Admin', roles: ['admin'] },
+      refresh: vi.fn(),
+    } as any);
+    const pendingUser = {
+      id: 103, name: 'Pending Driver', email: 'driver-pending@church.org', phone: '',
+      roles: ['driver'], status: 'pending', created_at: '2026-11-20', passkeys: 0, groups: '',
+    };
+    vi.spyOn(apiMod, 'useApi').mockImplementation((path: string | null) => {
+      if (path?.startsWith('/admin/users')) {
+        return { data: { items: [pendingUser], total: 1, page: 1, page_size: 50, total_pages: 1 }, loading: false, error: null, reload: vi.fn() } as any;
+      }
+      if (path === '/groups') return { data: [], loading: false, error: null, reload: vi.fn() } as any;
+      if (path?.startsWith('/admin/roles')) return { data: { roles: [] }, loading: false, error: null, reload: vi.fn() } as any;
+      return { data: [], loading: false, error: null, reload: vi.fn() } as any;
+    });
+    const putSpy = vi.spyOn(apiMod, 'put').mockResolvedValue({ ok: true });
+
+    render(<MemoryRouter initialEntries={['/admin/members']}><Members /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /^approve$/i }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Volunteer driver')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: /^approve$/i }));
+
+    await waitFor(() => expect(putSpy).toHaveBeenCalledWith('/admin/users/103', expect.objectContaining({
+      status: 'active',
+      pending_only: true,
+    })));
+    expect(putSpy.mock.calls[0][1]).not.toHaveProperty('roles');
   });
 
   it('Reimbursements renders the 4-stage Maker-Checker payout stepper', async () => {

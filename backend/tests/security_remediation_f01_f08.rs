@@ -632,6 +632,26 @@ async fn f04_payout_batch_and_claim_enforce_creator_and_requester_separation_of_
     assert_eq!(b1.status, StatusCode::OK, "{}", b1.json);
     let b1_id = b1.json["id"].as_i64().unwrap();
 
+    for (viewer, expected) in [(&finance, false), (&root, false)] {
+        let listed = call(
+            &app,
+            Method::GET,
+            "/api/reimbursements/batches",
+            Some(viewer),
+            None,
+        )
+        .await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.json);
+        let row = listed
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"].as_i64() == Some(b1_id))
+            .expect("open batch remains visible");
+        assert_eq!(row["can_pay"], expected, "{}", row);
+    }
+
     let batch_own_req = call(
         &app,
         Method::POST,
@@ -724,6 +744,160 @@ async fn f04_payout_batch_and_claim_enforce_creator_and_requester_separation_of_
         .find(|b| b["id"].as_i64() == Some(viol_batch))
         .expect("viol_batch in finance report");
     assert_eq!(batch_entry["maker_checker_ok"], false, "{}", batch_entry);
+}
+
+#[tokio::test]
+async fn payout_batch_list_reports_user_eligibility_and_cancelled_event_blocks_pay() {
+    let (app, st) = setup().await;
+    let finance_id = user_id(&st, "finance@example.org").await;
+    let transport_id = user_id(&st, "transport@example.org").await;
+    let admin_id = user_id(&st, "admin@example.org").await;
+    let driver_id = user_id(&st, "driver@example.org").await;
+    let root = login(&st, "superadmin@example.org").await;
+    let area_id: i64 =
+        sqlx::query_scalar("SELECT id FROM areas WHERE active=1 ORDER BY id LIMIT 1")
+            .fetch_one(&st.db)
+            .await
+            .unwrap();
+
+    // Synthetic staff fixtures: the finance requester, reviewer, and batch
+    // maker are each separately authorized to read the batch list.
+    sqlx::query("UPDATE users SET roles='finance,traffic_head' WHERE id=$1")
+        .bind(finance_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET roles='transport,driver,finance' WHERE id=$1")
+        .bind(transport_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET roles='admin,finance' WHERE id=$1")
+        .bind(admin_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
+    let finance = login(&st, "finance@example.org").await;
+    let transport = login(&st, "transport@example.org").await;
+    let admin = login(&st, "admin@example.org").await;
+
+    let ev_id: i64 = sqlx::query_scalar(
+        "INSERT INTO events (title, starts_at, location, status, created_by, area_id)
+         VALUES ('Batch cancellation eligibility', $1, 'Hall', 'published', $2, $3) RETURNING id",
+    )
+    .bind(tomorrow("19:00"))
+    .bind(finance_id)
+    .bind(area_id)
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    let vis_id: i64 = sqlx::query_scalar(
+        "INSERT INTO plan_visitors (event_id, name, seats, driver_id, created_by, created_at)
+         VALUES ($1, 'Guest batch', 1, $2, $3, app_now()) RETURNING id",
+    )
+    .bind(ev_id)
+    .bind(driver_id)
+    .bind(finance_id)
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    let claim = call(
+        &app,
+        Method::POST,
+        &format!("/api/admin/events/{ev_id}/plan/visitors/{vis_id}/reimbursement"),
+        Some(&finance),
+        Some(json!({ "amount_cents": 2000, "reason": "Far pickup" })),
+    )
+    .await;
+    assert_eq!(claim.status, StatusCode::OK, "{}", claim.json);
+    let claim_id = claim.json["id"].as_i64().unwrap();
+    let reviewed = call(
+        &app,
+        Method::POST,
+        &format!("/api/reimbursements/{claim_id}/review"),
+        Some(&transport),
+        Some(json!({ "action": "approve", "note": "" })),
+    )
+    .await;
+    assert_eq!(reviewed.status, StatusCode::OK, "{}", reviewed.json);
+    let batch = call(
+        &app,
+        Method::POST,
+        "/api/reimbursements/batches",
+        Some(&admin),
+        Some(json!({ "claim_ids": [claim_id] })),
+    )
+    .await;
+    assert_eq!(batch.status, StatusCode::OK, "{}", batch.json);
+    let batch_id = batch.json["id"].as_i64().unwrap();
+
+    for (viewer, expected) in [
+        (&finance, false),
+        (&transport, false),
+        (&admin, false),
+        (&root, true),
+    ] {
+        let listed = call(
+            &app,
+            Method::GET,
+            "/api/reimbursements/batches",
+            Some(viewer),
+            None,
+        )
+        .await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.json);
+        let row = listed
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"].as_i64() == Some(batch_id))
+            .expect("open batch remains visible");
+        assert_eq!(row["can_pay"], expected, "{}", row);
+    }
+
+    let cancelled = call(
+        &app,
+        Method::POST,
+        &format!("/api/events/{ev_id}/cancel"),
+        Some(&root),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.json);
+    let listed_after_cancel = call(
+        &app,
+        Method::GET,
+        "/api/reimbursements/batches",
+        Some(&root),
+        None,
+    )
+    .await;
+    let row = listed_after_cancel
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"].as_i64() == Some(batch_id))
+        .expect("cancelled-event batch remains visible");
+    assert_eq!(row["status"], "open");
+    assert_eq!(row["can_pay"], false, "{}", row);
+
+    let cancelled_pay = call(
+        &app,
+        Method::POST,
+        &format!("/api/reimbursements/batches/{batch_id}/pay"),
+        Some(&root),
+        Some(json!({ "payee_verified": true, "paid_ref": "FT-CANCELLED-EVENT" })),
+    )
+    .await;
+    assert_eq!(
+        cancelled_pay.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        cancelled_pay.json
+    );
+    assert_eq!(cancelled_pay.json["code"], "EVENT_NOT_OPEN");
 }
 
 #[tokio::test]

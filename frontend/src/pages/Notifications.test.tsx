@@ -349,6 +349,59 @@ describe('Notifications filters, actions and subscribe_failed', () => {
     );
   });
 
+  it('loads past 100 synthetic notifications through successive cursor pages', async () => {
+    const makeItems = (high: number, low: number) => Array.from(
+      { length: high - low + 1 },
+      (_, index) => {
+        const id = high - index;
+        return {
+          id,
+          title: `Synthetic notification ${id}`,
+          body: 'Synthetic pagination fixture',
+          link: '',
+          read: true,
+          category: 'event',
+          created_at: new Date().toISOString(),
+        };
+      },
+    );
+    mockUseApiData = { items: makeItems(150, 121), next_before: 121, unread: 0 };
+    vi.mocked(api)
+      .mockResolvedValueOnce({ items: makeItems(120, 91), next_before: 91, unread: 0 })
+      .mockResolvedValueOnce({ items: makeItems(90, 61), next_before: 61, unread: 0 })
+      .mockResolvedValueOnce({ items: makeItems(60, 31), next_before: null, unread: 0 });
+
+    const originalObserver = globalThis.IntersectionObserver;
+    class SyntheticIntersectionObserver {
+      private readonly callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+      }
+      observe() {
+        this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+      disconnect() {}
+      unobserve() {}
+      takeRecords() { return []; }
+      root = null;
+      rootMargin = '0px';
+      thresholds = [0];
+    }
+    globalThis.IntersectionObserver = SyntheticIntersectionObserver as unknown as typeof IntersectionObserver;
+    try {
+      renderNotifications();
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+      expect(useApiPaths[0]).toBe('/notifications?limit=30');
+      expect(api).toHaveBeenNthCalledWith(1, '/notifications?limit=30&before=121');
+      expect(api).toHaveBeenNthCalledWith(2, '/notifications?limit=30&before=91');
+      expect(api).toHaveBeenNthCalledWith(3, '/notifications?limit=30&before=61');
+      expect(screen.getByText('Synthetic notification 31')).toBeInTheDocument();
+      expect(document.querySelectorAll('.notif-item')).toHaveLength(120);
+    } finally {
+      globalThis.IntersectionObserver = originalObserver;
+    }
+  });
+
   it('surfaces subscribe_failed message when PushManager subscription fails', async () => {
     setUA('Mozilla/5.0 (Linux; Android 14) Chrome/120.0');
     setPushManager(true);

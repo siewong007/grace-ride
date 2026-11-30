@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::CurrentUser;
-use crate::error::{bad, forbidden, not_found, AppResult};
+use crate::error::{bad, conflict, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
 use crate::perms::{self, parse_roles, Act, Page};
 use crate::state::AppState;
@@ -283,9 +283,13 @@ pub(super) async fn list_users(
 
 #[derive(Deserialize)]
 pub(super) struct UserUpdate {
-    roles: Vec<String>,
+    /// If omitted, retain the target's roles as read under the row lock.
+    roles: Option<Vec<String>>,
     status: String,
     group_ids: Option<Vec<i64>>,
+    /// Approval actions must only transition an account that is still pending.
+    #[serde(default)]
+    pending_only: bool,
     /// Sent by a Vice-President when promoting an ordinary member to administrator,
     /// after the President has acknowledged the appointment.
     #[serde(default)]
@@ -337,8 +341,13 @@ pub(super) async fn update_user(
         v.dedup();
         v
     };
-    let new_roles = sorted(parse_roles(&req.roles.join(",")));
     let old_parsed = parse_roles(&old_roles);
+    let new_roles = sorted(
+        req.roles
+            .as_ref()
+            .map(|roles| parse_roles(&roles.join(",")))
+            .unwrap_or_else(|| old_parsed.clone()),
+    );
     let roles_changed = new_roles != sorted(old_parsed.clone());
     // Chain of command (see `perms::RANKED_ROLES`). Read the caller's roles under the
     // lock rather than trusting `u`, which was loaded before it.
@@ -575,6 +584,12 @@ pub(super) async fn update_user(
         if recently_recovered_by_caller.is_some() {
             return Err(forbidden(u.lang, ErrorKey::SecondAdminRequired));
         }
+    }
+    // Approval actions are transitions, not general edits. Check only after the
+    // existing authorization and hierarchy rules so stale approvals cannot reveal
+    // target state to callers who otherwise lack access to update that target.
+    if req.pending_only && (req.status != "active" || old_status != "pending") {
+        return Err(conflict(u.lang, ErrorKey::RequestAlreadyHandled));
     }
     let roles = if roles_changed {
         new_roles.join(",")

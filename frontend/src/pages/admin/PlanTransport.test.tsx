@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ConfirmProvider } from '../../components/ui';
 import PlanTransport from './PlanTransport';
+import type { Plan } from './planLogic';
 import * as apiMod from '../../api';
 import * as authMod from '../../auth';
 
@@ -552,5 +553,118 @@ describe('PlanTransport draft & traffic lead approval', () => {
     expect(postSpy).toHaveBeenCalledWith('/admin/events/5/plan/drafts', expect.objectContaining({
       label: 'Plan B',
     }));
+  });
+
+  it('shows the real assignment through withdraw, substitute assignment, and confirmation snapshots', async () => {
+    (authMod.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      can: () => true,
+      me: { id: 7005, name: 'Synthetic Coordinator', roles: ['traffic_head'] },
+    });
+
+    const originalDriver = {
+      id: 7003,
+      name: 'Original Driver',
+      carpool: true,
+      cap: 4,
+      other_seats: 0,
+      other_rides: 0,
+      other_outbound_seats: 0,
+      other_outbound_rides: 0,
+      other_return_seats: 0,
+      other_return_rides: 0,
+      area_ids: [1],
+      drive_group_ids: [],
+      vehicle: { model: 'Synthetic', plate: 'SYN 0', seats: 5, wheelchair_ok: false, low_step: false, child_seat: false },
+    };
+    const substitute = {
+      id: 7004,
+      name: 'Synthetic Substitute',
+      carpool: false,
+      cap: 1,
+      other_seats: 0,
+      other_rides: 0,
+      other_outbound_seats: 0,
+      other_outbound_rides: 0,
+      other_return_seats: 0,
+      other_return_rides: 0,
+      area_ids: [1],
+      drive_group_ids: [],
+      vehicle: { model: 'Synthetic', plate: 'SYN 1', seats: 2, wheelchair_ok: false, low_step: false, child_seat: false },
+    };
+    const makePlan = (status: string, driverId: number | null): Plan => ({
+      event: {
+        id: 7001,
+        title: 'After-start return test',
+        starts_at: '2026-11-29T10:00:00',
+        location: 'Synthetic Hall',
+        status: 'published',
+      },
+      rides: [{
+        id: 99001,
+        passenger: { id: 7002, name: 'Synthetic Rider' },
+        seats: 1,
+        area: { id: 1, name: 'Synthetic Area' },
+        pickup_at: '2026-11-29T11:30:00',
+        pickup_address: 'Synthetic return pickup',
+        assistance: '',
+        notes: '',
+        status,
+        driver_id: driverId,
+        leg: 'return',
+        paired_ride_id: null,
+        match_group_id: null,
+        reimbursement_excluded: false,
+        last: null,
+      }],
+      drivers: [originalDriver, substitute],
+      draft: null,
+      drafts: [],
+      can_approve: false,
+      visitors: [],
+    });
+    const snapshots = [
+      { label: 'original assigned', status: 'confirmed', driverId: 7003, expectedCar: 'Car 1 · O.D.' },
+      { label: 'after original withdraws', status: 'pending_driver', driverId: null, expectedCar: 'Unassigned' },
+      { label: 'substitute assigned with one seat', status: 'pending_driver_confirm', driverId: 7004, expectedCar: 'Car 2 · S.S.' },
+      { label: 'after substitute confirms', status: 'confirmed', driverId: 7004, expectedCar: 'Car 2 · S.S.' },
+    ] as const;
+    let currentPlan = makePlan(snapshots[0].status, snapshots[0].driverId);
+    const useApiSpy = vi.spyOn(apiMod, 'useApi').mockImplementation(() => ({
+      data: currentPlan,
+      error: null,
+      loading: false,
+      refreshing: false,
+      reload: vi.fn(),
+      setData: vi.fn(),
+    }));
+
+    const renderPage = () => (
+      <MemoryRouter initialEntries={['/admin/events/7001/plan']}>
+        <Routes>
+          <Route path="/admin/events/:id/plan" element={<PlanTransport />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const view = render(renderPage());
+    expect(useApiSpy).toHaveBeenCalledWith('/admin/events/7001/plan');
+    await userEvent.click(screen.getByRole('button', { name: /return whiteboard/i }));
+
+    for (const [index, snapshot] of snapshots.entries()) {
+      if (index > 0) {
+        currentPlan = makePlan(snapshot.status, snapshot.driverId);
+        view.rerender(renderPage());
+      }
+      const dialog = screen.getByRole('dialog', { name: /return whiteboard/i });
+      const table = within(dialog).getByRole('table', { name: /return whiteboard/i });
+      const riderRow = within(table).getAllByRole('row')[1];
+      await waitFor(() => {
+        expect(riderRow).toHaveTextContent('S.R.');
+        expect(riderRow).toHaveTextContent(snapshot.expectedCar);
+        expect(riderRow).toHaveTextContent('Confirm with driver');
+        expect(within(riderRow).getByRole('cell', { name: '1' })).toBeInTheDocument();
+      });
+    }
+    expect(currentPlan.rides[0].status).toBe('confirmed');
+    expect(currentPlan.rides[0].driver_id).toBe(7004);
   });
 });

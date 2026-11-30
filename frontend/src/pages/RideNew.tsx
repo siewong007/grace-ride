@@ -177,7 +177,9 @@ function RideNewForm() {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { busy, error, run } = useAction();
-  const proxyAppliedRef = useRef<{ area?: string; address?: string; notes?: string }>({});
+  const proxyAppliedRef = useRef<{ area?: string; homeAddress?: string; notes?: string }>({});
+  const proxyBaseRef = useRef<{ area: string; homeAddress: string } | null>(null);
+  const returnHomeRef = useRef<{ area: string } | null>(null);
   const savedPlaceAppliedRef = useRef<{ notes?: string }>({});
   const prefilledPlaceRef = useRef(false);
 
@@ -200,6 +202,8 @@ function RideNewForm() {
   };
 
   const handleTripTypeChange = (newType: 'outbound' | 'round' | 'return') => {
+    const previousType = tripType;
+    if (newType === previousType) return;
     setTripType(newType);
     setIncludeReturn(newType === 'round');
     if (!event) {
@@ -213,27 +217,45 @@ function RideNewForm() {
     if (newType === 'return') {
       const retMins = Math.min(23 * 60 + 59, h * 60 + m + 120);
       const retHhmm = `${String(Math.floor(retMins / 60)).padStart(2, '0')}:${String(retMins % 60).padStart(2, '0')}`;
+      const homeAddress = address;
+      returnHomeRef.current = { area };
       setTime(retHhmm);
       setDate(event.starts_at.slice(0, 10));
       setAddress(event.location);
-      setDestination(isProxy && proxyAppliedRef.current.address ? proxyAppliedRef.current.address : preferredPlace?.address || lastOwnRide?.pickup_address || '');
+      setDestination(homeAddress);
       setArea(event.area?.id ? String(event.area.id) : preferredPlace?.area_id ? String(preferredPlace.area_id) : '');
     } else {
       const def = defaultOutboundDateTime(event.starts_at);
-      setDate(def.date);
-      setReturnDate(def.date);
-      setTime(def.time);
+      const leavingReturn = previousType === 'return';
+      const outboundDate = leavingReturn ? def.date : date || def.date;
+      const outboundTime = leavingReturn ? def.time : time || def.time;
+      setDate(outboundDate);
+      setTime(outboundTime);
+      if (newType === 'round') {
+        const outboundAt = new Date(`${outboundDate}T${outboundTime}`).getTime();
+        const returnAt = new Date(`${returnDate}T${returnTime}`).getTime();
+        if (!Number.isFinite(returnAt) || returnAt <= outboundAt) {
+          const eventAt = parseLocalEventTime(event.starts_at)?.getTime() ?? outboundAt;
+          const nextReturn = new Date(Math.max(eventAt + 120 * 60_000, outboundAt + 30 * 60_000));
+          setReturnDate(localDate(nextReturn));
+          setReturnTime(`${String(nextReturn.getHours()).padStart(2, '0')}:${String(nextReturn.getMinutes()).padStart(2, '0')}`);
+        }
+      }
+      const homeAddress = leavingReturn ? destination : address;
       setDestination(event.location);
-      if (address === event.location) {
-        setAddress(isProxy && proxyAppliedRef.current.address ? proxyAppliedRef.current.address : preferredPlace?.address || lastOwnRide?.pickup_address || '');
-        if (isProxy && proxyAppliedRef.current.area) setArea(proxyAppliedRef.current.area);
+      if (address === event.location || leavingReturn) {
+        setAddress(homeAddress);
+        const homeArea = leavingReturn
+          ? isProxy
+            ? proxyAppliedRef.current.area || ''
+            : proxyBaseRef.current?.area || returnHomeRef.current?.area
+          : undefined;
+        if (isProxy) setArea(homeArea || '');
+        else if (homeArea) setArea(homeArea);
         else if (preferredPlace?.area_id) setArea(String(preferredPlace.area_id));
         else if (lastOwnRide?.area?.id) setArea(String(lastOwnRide.area.id));
       }
-      if (newType === 'round') {
-        const retMins = Math.min(23 * 60 + 59, Math.max(def.mins + 30, h * 60 + m + 120));
-        setReturnTime(`${String(Math.floor(retMins / 60)).padStart(2, '0')}:${String(retMins % 60).padStart(2, '0')}`);
-      }
+      if (leavingReturn) returnHomeRef.current = null;
     }
   };
 
@@ -317,14 +339,22 @@ function RideNewForm() {
 
   const selectFrequentRider = (fr: ProxyRider) => {
     const prev = proxyAppliedRef.current;
+    const base = proxyBaseRef.current ?? {
+      area: tripType === 'return'
+        ? returnHomeRef.current?.area || (preferredPlace?.area_id ? String(preferredPlace.area_id) : '') || (lastOwnRide?.area?.id ? String(lastOwnRide.area.id) : '')
+        : area,
+      homeAddress: tripType === 'return' ? destination : address,
+    };
+    proxyBaseRef.current = base;
+    const restoredArea = prev.area && area === prev.area ? base.area : area;
     setRiderName(fr.name);
     setRiderPhone(fr.phone);
     setRiderRelationship(fr.relationship || 'parent');
 
     const nextArea = fr.area_id ? String(fr.area_id) : '';
     if (tripType === 'return') {
-      setArea(event?.area?.id ? String(event.area.id) : '');
-    } else if (fr.area_id || prev.area === area) {
+      setArea(event?.area?.id ? String(event.area.id) : restoredArea);
+    } else {
       setArea(nextArea);
       setErrors((cur) => ({ ...cur, area: '' }));
     }
@@ -332,9 +362,9 @@ function RideNewForm() {
     const nextAddr = fr.pickup_address || '';
     if (tripType === 'return') {
       setAddress(event?.location ?? '');
-      if (nextAddr) setDestination(nextAddr);
+      setDestination(nextAddr);
       if (event?.area?.id) setArea(String(event.area.id));
-    } else if (fr.pickup_address || prev.address === address) {
+    } else {
       setAddress(nextAddr);
       setErrors((cur) => ({ ...cur, address: '' }));
     }
@@ -348,21 +378,28 @@ function RideNewForm() {
     });
     proxyAppliedRef.current = {
       area: nextArea || undefined,
-      address: nextAddr || undefined,
+      homeAddress: nextAddr || undefined,
       notes: extraNotes || undefined,
     };
   };
 
   const switchToMyself = () => {
     const prev = proxyAppliedRef.current;
+    const base = proxyBaseRef.current;
     setIsProxy(false);
     setRiderName('');
     setRiderPhone('');
     setSaveProxyRider(false);
-    if (prev.area && area === prev.area) setArea('');
-    if (prev.address && address === prev.address) setAddress('');
+    if (tripType !== 'return' && prev.area && area === prev.area) setArea(base?.area ?? '');
+    if (tripType === 'return' && ((prev.homeAddress && destination === prev.homeAddress) || (!prev.homeAddress && !destination))) {
+      setDestination(base?.homeAddress ?? '');
+    }
+    if (tripType !== 'return' && ((prev.homeAddress && address === prev.homeAddress) || (!prev.homeAddress && !address))) {
+      setAddress(base?.homeAddress ?? '');
+    }
     if (prev.notes) setNotes((cur) => stripAppliedNotes(cur, prev.notes ?? ''));
     proxyAppliedRef.current = {};
+    proxyBaseRef.current = null;
   };
 
   const applySavedPlace = (sp: SavedPlace) => {

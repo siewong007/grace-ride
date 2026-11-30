@@ -565,8 +565,9 @@ function BatchApproveModal({
       const results = await Promise.allSettled(
         selectedUsers.map((u) =>
           put(`/admin/users/${u.id}`, {
-            roles: canAssign && role !== null ? (role === 'member' ? [] : [role]) : u.roles,
+            ...(canAssign && role !== null ? { roles: role === 'member' ? [] : [role] } : {}),
             status: 'active',
+            pending_only: true,
             ...(groups && groupsTouched ? { group_ids: selectedGroups } : {}),
             ...(viceNeedsAck && promotingAdmin && !u.roles.includes('admin')
               ? { president_acknowledged: true }
@@ -689,9 +690,8 @@ function MemberFormModal({
   const { assignable, names } = useRoleOptions();
   const { data: groups } = useApi<Group[]>('/groups');
 
-  const [roles, setRoles] = useState<string[]>(
-    mode === 'edit' ? user.roles : [],
-  );
+  const [roles, setRoles] = useState<string[]>(user.roles);
+  const [rolesTouched, setRolesTouched] = useState(false);
   const [status, setStatus] = useState(mode === 'approve' ? 'active' : user.status);
 
   // A Vice-President making an ordinary member an administrator must first
@@ -705,10 +705,12 @@ function MemberFormModal({
   const [gids, setGids] = useState<number[]>(mode === 'edit' ? user.group_ids ?? [] : []);
   const [groupsTouched, setGroupsTouched] = useState(false);
   const selectedG = gids;
+  const roleChoices = canAssign ? [...new Set([...assignable, ...roles])] : roles;
 
   const { busy, error, run } = useAction();
 
   const toggleRole = (r: string) => {
+    setRolesTouched(true);
     setRoles((curr) =>
       curr.includes(r) ? curr.filter((x) => x !== r) : [...curr, r],
     );
@@ -736,8 +738,9 @@ function MemberFormModal({
     run(
       () =>
         put(`/admin/users/${user.id}`, {
-          roles,
+          ...(mode === 'edit' || rolesTouched ? { roles } : {}),
           status,
+          pending_only: mode === 'approve',
           ...(groupsTouched ? { group_ids: selectedG } : {}),
           ...(needsAck ? { president_acknowledged: true } : {}),
         }).then(onSuccess),
@@ -774,7 +777,7 @@ function MemberFormModal({
         <div>
           <strong className="small">{t('members.role')}</strong>
           <div className="chips">
-            {(canAssign ? assignable : roles).map((r) => (
+            {roleChoices.map((r) => (
               <button
                 key={r}
                 type="button"

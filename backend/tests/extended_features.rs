@@ -852,6 +852,7 @@ async fn settlement_qr_receipt_extraction_payout_batches_and_demand() {
     let admin = login(&st, "admin@example.org").await;
     let transport = login(&st, "transport@example.org").await;
     let finance = login(&st, "finance@example.org").await;
+    let superadmin = login(&st, "superadmin@example.org").await;
     let driver = login(&st, "driver@example.org").await;
     let member = login(&st, "member@example.org").await;
     let member_id = user_id(&st, "member@example.org").await;
@@ -988,6 +989,26 @@ async fn settlement_qr_receipt_extraction_payout_batches_and_demand() {
     assert_eq!(batch.json["total_cents"], 2500);
     assert_eq!(batch.json["claim_count"], 1);
 
+    for (viewer, expected) in [(&finance, false), (&superadmin, true)] {
+        let listed = call(
+            &app,
+            Method::GET,
+            "/api/reimbursements/batches",
+            Some(viewer),
+            None,
+        )
+        .await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.json);
+        let row = listed
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"].as_i64() == Some(batch_id))
+            .expect("open batch visible to staff");
+        assert_eq!(row["can_pay"], expected, "{}", row);
+    }
+
     let (csv_status, csv_headers, csv_body) = call_raw(
         &app,
         Method::GET,
@@ -1026,12 +1047,11 @@ async fn settlement_qr_receipt_extraction_payout_batches_and_demand() {
     assert_eq!(self_batch_pay.status, StatusCode::FORBIDDEN);
     assert_eq!(self_batch_pay.json["code"], "CANNOT_PAY_OWN_BATCH");
 
-    let finance2 = login(&st, "superadmin@example.org").await;
     let fin_pay = call(
         &app,
         Method::POST,
         &format!("/api/reimbursements/batches/{batch_id}/pay"),
-        Some(&finance2),
+        Some(&superadmin),
         Some(json!({ "payee_verified": true, "paid_ref": "FT-BATCH-01" })),
     )
     .await;
@@ -1041,7 +1061,7 @@ async fn settlement_qr_receipt_extraction_payout_batches_and_demand() {
         &app,
         Method::POST,
         &format!("/api/reimbursements/batches/{batch_id}/pay"),
-        Some(&finance2),
+        Some(&superadmin),
         Some(json!({ "payee_verified": true, "paid_ref": "FT-BATCH-02" })),
     )
     .await;
