@@ -58,8 +58,7 @@ class BugfixRegressionTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         server = MockWebServer()
         server.start()
-        container = AppContainer(null, InMemoryStore())
-        container.setBaseUrl(server.url("/").toString())
+        container = AppContainer(null, InMemoryStore(), defaultBaseUrl = server.url("/").toString())
     }
 
     @After

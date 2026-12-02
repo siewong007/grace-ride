@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.PlanDataDto
 import org.pjstatecm.graceride.domain.EffectiveVisitor
 import org.pjstatecm.graceride.domain.KlTime
@@ -23,6 +24,59 @@ import java.io.FileOutputStream
  */
 object PlanImageExporter {
 
+    internal data class Group(val header: String, val rows: List<String>)
+    internal data class ShareablePlan(val title: String, val date: String, val groups: List<Group>)
+
+    private val wordBreak = Regex("[\\s\\p{Z}\uFEFF]+")
+    private val letterOrNumber = Regex("[\\p{L}\\p{N}]")
+
+    /** Matches the web boardInitials rule, including proxy bookings and non-Latin names. */
+    private fun initials(name: String): String {
+        val riderName = name.substringBefore('(').substringBefore('（')
+        return wordBreak.splitToSequence(riderName)
+            .filter { it.isNotEmpty() }
+            .take(3)
+            .mapNotNull { word -> letterOrNumber.find(word)?.value?.uppercase()?.plus(".") }
+            .joinToString("")
+            .ifEmpty { "–" }
+    }
+
+    internal fun shareablePlan(
+        plan: PlanDataDto,
+        assign: Map<Long, Long?>,
+        visitors: List<EffectiveVisitor>,
+        outboundLabel: String,
+        returnLabel: String,
+        unassignedLabel: String,
+        carLabel: (Int) -> String,
+    ): ShareablePlan {
+        val cars = plan.drivers.mapIndexed { index, driver ->
+            driver.id to "${carLabel(index + 1)} · ${initials(driver.name)}"
+        }.toMap()
+        val rows = mutableMapOf<Long?, MutableList<String>>()
+        fun addRow(driverId: Long?, name: String, leg: String, seats: Long, area: String?) {
+            val legLabel = if (leg == "return") returnLabel else outboundLabel
+            val areaLabel = if (area.isNullOrBlank()) "" else " · $area"
+            val car = driverId?.takeIf { it in cars }
+            rows.getOrPut(car) { mutableListOf() }.add("[$legLabel] ${initials(name)} ($seats)$areaLabel")
+        }
+        for (ride in plan.rides) {
+            addRow(assign[ride.id], ride.passenger.name, ride.leg, ride.seats, ride.area.name)
+        }
+        for (visitor in visitors) {
+            if (visitor.draftOp != "delete") {
+                addRow(visitor.driverId, visitor.name, visitor.leg, visitor.seats, visitor.areaName)
+            }
+        }
+        val groups = buildList {
+            for ((driverId, label) in cars) {
+                rows[driverId]?.let { add(Group(label, it)) }
+            }
+            rows[null]?.let { add(Group(unassignedLabel, it)) }
+        }
+        return ShareablePlan(plan.event.title, KlTime.display(plan.event.startsAt), groups)
+    }
+
     suspend fun exportAndCreateShareUri(
         context: Context,
         plan: PlanDataDto,
@@ -32,29 +86,31 @@ object PlanImageExporter {
         returnLabel: String,
         unassignedLabel: String,
     ): Uri = withContext(Dispatchers.Default) {
+        val board = shareablePlan(plan, assign, visitors, outboundLabel, returnLabel, unassignedLabel) { number ->
+            context.getString(R.string.plan_export_car_number, number)
+        }
+        val bmp = render(board)
+        withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "shared_plans").apply { mkdirs() }
+            val outFile = File(dir, "plan-${plan.event.id}.png")
+            FileOutputStream(outFile).use { stream ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 95, stream)
+            }
+            bmp.recycle()
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        }
+    }
+
+    private fun render(board: ShareablePlan): Bitmap {
         val width = 1080
         val pad = 44f
         val lineH = 38f
         val cardGap = 24f
 
-        val driversById = plan.drivers.associateBy { it.id }
-        val activeVisitors = visitors.filter { it.draftOp != "delete" }
-        val ridesByDriver = plan.rides.groupBy { assign[it.id] }
-        val visitorsByDriver = activeVisitors.groupBy { it.driverId }
-
-        val driverIds = (ridesByDriver.keys.filterNotNull() + visitorsByDriver.keys.filterNotNull()).distinct()
-        val unassignedRides = ridesByDriver[null].orEmpty()
-        val unassignedVisitors = visitorsByDriver[null].orEmpty()
-
         // Measure total height before allocating bitmap.
         var estHeight = 200f
-        driverIds.forEach { dId ->
-            val rCount = ridesByDriver[dId].orEmpty().size
-            val vCount = visitorsByDriver[dId].orEmpty().size
-            estHeight += 96f + (rCount + vCount).coerceAtLeast(1) * lineH + cardGap
-        }
-        if (unassignedRides.isNotEmpty() || unassignedVisitors.isNotEmpty()) {
-            estHeight += 96f + (unassignedRides.size + unassignedVisitors.size) * lineH + cardGap
+        for (group in board.groups) {
+            estHeight += 96f + group.rows.size * lineH + cardGap
         }
         val height = estHeight.toInt().coerceIn(520, 6400)
 
@@ -91,68 +147,27 @@ object PlanImageExporter {
         }
 
         var y = 64f
-        canvas.drawText(plan.event.title, pad, y, titlePaint)
+        canvas.drawText(board.title, pad, y, titlePaint)
         y += 42f
-        val subtitle = "${KlTime.display(plan.event.startsAt)}${if (plan.event.location.isNotBlank()) " · ${plan.event.location}" else ""}"
-        canvas.drawText(subtitle, pad, y, subPaint)
+        canvas.drawText(board.date, pad, y, subPaint)
         y += 38f
 
-        fun drawGroup(header: String, rows: List<String>) {
+        for (group in board.groups) {
             val boxTop = y
-            val boxH = 68f + rows.size.coerceAtLeast(1) * lineH + 16f
+            val boxH = 68f + group.rows.size * lineH + 16f
             val rect = RectF(pad, boxTop, width - pad, boxTop + boxH)
             canvas.drawRoundRect(rect, 18f, 18f, cardFill)
             canvas.drawRoundRect(rect, 18f, 18f, cardStroke)
-            canvas.drawText(header, pad + 24f, boxTop + 44f, hdrPaint)
+            canvas.drawText(group.header, pad + 24f, boxTop + 44f, hdrPaint)
             var ry = boxTop + 82f
-            for (line in rows) {
+            for (line in group.rows) {
                 canvas.drawText(line.take(66), pad + 24f, ry, rowPaint)
                 ry += lineH
             }
             y += boxH + cardGap
         }
 
-        for (dId in driverIds) {
-            val drv = driversById[dId]
-            val rides = ridesByDriver[dId].orEmpty()
-            val vis = visitorsByDriver[dId].orEmpty()
-            val header = "${drv?.name ?: "#$dId"}${drv?.vehicle?.plate?.let { " · $it" } ?: ""}"
-            val lines = buildList {
-                rides.forEach { r ->
-                    val legTag = if (r.leg == "return") returnLabel else outboundLabel
-                    add("[$legTag] ${r.passenger.name} (${r.seats}) · ${r.area.name}")
-                }
-                vis.forEach { v ->
-                    val legTag = if (v.leg == "return") returnLabel else outboundLabel
-                    add("[$legTag] ${v.name} (${v.seats}) · ${v.areaName.orEmpty()}")
-                }
-            }
-            drawGroup(header, lines)
-        }
-
-        if (unassignedRides.isNotEmpty() || unassignedVisitors.isNotEmpty()) {
-            val lines = buildList {
-                unassignedRides.forEach { r ->
-                    val legTag = if (r.leg == "return") returnLabel else outboundLabel
-                    add("[$legTag] ${r.passenger.name} (${r.seats}) · ${r.area.name}")
-                }
-                unassignedVisitors.forEach { v ->
-                    val legTag = if (v.leg == "return") returnLabel else outboundLabel
-                    add("[$legTag] ${v.name} (${v.seats}) · ${v.areaName.orEmpty()}")
-                }
-            }
-            drawGroup(unassignedLabel, lines)
-        }
-
-        withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "shared_plans").apply { mkdirs() }
-            val outFile = File(dir, "plan-${plan.event.id}.png")
-            FileOutputStream(outFile).use { stream ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 95, stream)
-            }
-            bmp.recycle()
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-        }
+        return bmp
     }
 
     fun launchShareIntent(context: Context, uri: Uri, title: String) {

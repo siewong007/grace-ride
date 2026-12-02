@@ -92,6 +92,8 @@ class AuthRepository(
         return runCatching { apiJson.decodeFromString(Me.serializer(), raw) }.getOrNull()
     }
 
+    internal fun cachedMemberId(): Long? = loadCachedMe()?.id
+
     private fun isCachedIdleExpired(m: Me): Boolean {
         val effectiveMins = when {
             m.autoLockMins > 0 -> m.autoLockMins
@@ -133,7 +135,7 @@ class AuthRepository(
         try {
             val m = apiCall(bus) { api.me() }
             withContext(NonCancellable + Dispatchers.IO) {
-                val prevId = userIdOf() ?: loadCachedMe()?.id
+                val prevId = userIdOf() ?: cachedMemberId()
                 if (prevId != null && prevId != m.id) {
                     store?.remove(HIDE_LOCK_DETAILS_KEY)
                     store?.remove(NOTIF_PREFS_KEY)

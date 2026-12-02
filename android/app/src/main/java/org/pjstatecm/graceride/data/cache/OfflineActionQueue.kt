@@ -1,6 +1,5 @@
 package org.pjstatecm.graceride.data.cache
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,9 +29,12 @@ data class QueuedRideAction(
  * Actions triggered offline (`ApiException.status == 0`) are deduplicated per `(rideId, kind)` and
  * flushed in FIFO order when connectivity returns or when the user taps "Sync now".
  */
-class OfflineActionQueue(private val store: SecureStore?) {
+class OfflineActionQueue(private val store: SecureStore?, private val sessionReady: () -> Boolean = { true }) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val mutex = Mutex()
+    @Volatile
+    var sessionGeneration = 0L
+        private set
 
     private val _pending = MutableStateFlow(loadInitial())
     val pending: StateFlow<List<QueuedRideAction>> = _pending.asStateFlow()
@@ -48,24 +50,24 @@ class OfflineActionQueue(private val store: SecureStore?) {
     }
 
     private fun persist(list: List<QueuedRideAction>) {
-        _pending.value = list
-        val localStore = store ?: return
         if (list.isEmpty()) {
-            localStore.remove(STORAGE_KEY)
+            store?.remove(STORAGE_KEY)
         } else {
-            runCatching {
-                localStore.putString(STORAGE_KEY, json.encodeToString(ListSerializer(QueuedRideAction.serializer()), list))
-            }
+            store?.putString(STORAGE_KEY, json.encodeToString(ListSerializer(QueuedRideAction.serializer()), list))
         }
+        _pending.value = list
     }
 
+    @Synchronized
     fun enqueue(
         rideId: Long,
         kind: String,
         minutes: Int? = null,
         readinessStatus: String? = null,
         notes: String? = null,
-    ): QueuedRideAction {
+        generation: Long = sessionGeneration,
+    ): QueuedRideAction? {
+        if (generation != sessionGeneration || !sessionReady()) return null
         val item = QueuedRideAction(
             id = UUID.randomUUID().toString(),
             rideId = rideId,
@@ -76,46 +78,51 @@ class OfflineActionQueue(private val store: SecureStore?) {
             createdAtMs = System.currentTimeMillis(),
         )
         val filtered = _pending.value.filterNot { it.rideId == rideId && it.kind == kind }
-        persist(filtered + item)
+        if (runCatching { persist(filtered + item) }.isFailure) return null
         return item
     }
 
     fun pendingForRide(rideId: Long): List<QueuedRideAction> =
         _pending.value.filter { it.rideId == rideId }
 
+    @Synchronized
     fun clear() {
+        sessionGeneration++
         persist(emptyList())
+    }
+
+    @Synchronized
+    private fun remove(action: QueuedRideAction): Boolean {
+        val current = _pending.value
+        if (action !in current) return false
+        persist(current - action)
+        return true
     }
 
     /**
      * Replays queued items in FIFO order.
-     * - Successful replays and 4xx client/conflict errors (e.g. `409 RIDE_STATUS_CHANGED`) remove the item.
-     * - Network errors (`status == 0`) or 5xx errors keep the remaining queue intact and stop flushing.
+     * Permanent client errors (e.g. `409 RIDE_STATUS_CHANGED`) retire that action.
+     * A session gate, rate limit, or temporary failure pauses the FIFO until another sync.
      */
     suspend fun flush(rides: RidesRepository): Int = mutex.withLock {
         val initial = _pending.value
-        if (initial.isEmpty()) return@withLock 0
+        if (initial.isEmpty() || !sessionReady()) return@withLock 0
         _syncing.value = true
         var syncedCount = 0
         try {
-            var remaining = initial
             for (action in initial) {
-                try {
+                if (!sessionReady()) break
+                if (action !in _pending.value) continue
+                val succeeded = try {
                     replayAction(rides, action)
-                    syncedCount += 1
-                    remaining = remaining.filterNot { it.id == action.id }
-                    persist(remaining)
-                } catch (c: CancellationException) {
-                    throw c
+                    true
                 } catch (e: ApiException) {
-                    if (e.status in 400..499) {
-                        // Stale transition or already superseded on server; discard instead of blocking later actions.
-                        remaining = remaining.filterNot { it.id == action.id }
-                        persist(remaining)
-                    } else {
-                        break
-                    }
+                    if (e.status !in 400..499 || e.status in setOf(401, 408, 423, 425, 429) ||
+                        e.code == "SESSION_LOCKED" || e.code == "ACCOUNT_PENDING"
+                    ) break
+                    false
                 }
+                if (remove(action) && succeeded) syncedCount++
             }
             syncedCount
         } finally {

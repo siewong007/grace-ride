@@ -148,6 +148,8 @@ data class ReimbursementDto(
     @SerialName("special_reason") val specialReason: String? = null,
     @SerialName("high_amount") val highAmount: Boolean = false,
     @SerialName("requested_by") val requestedBy: UserRefDto? = null,
+    @SerialName("reviewer_id") val reviewerId: Long? = null,
+    @SerialName("batch_id") val batchId: Long? = null,
 )
 
 @Serializable
@@ -193,6 +195,7 @@ data class PayoutBatchDto(
     val status: String = "open",
     @SerialName("paid_ref") val paidRef: String = "",
     @SerialName("created_by_id") val createdById: Long = 0,
+    @SerialName("can_pay") val canPay: Boolean = false,
     @SerialName("created_by") val createdBy: String = "",
     @SerialName("paid_by") val paidBy: String? = null,
     @SerialName("paid_at") val paidAt: String? = null,

@@ -48,8 +48,7 @@ class NotificationsTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         server = MockWebServer()
         server.start()
-        container = AppContainer(null, InMemoryStore())
-        container.setBaseUrl(server.url("/").toString())
+        container = AppContainer(null, InMemoryStore(), defaultBaseUrl = server.url("/").toString())
     }
 
     @After fun teardown() {
@@ -282,8 +281,7 @@ class NotificationsTest {
 
     @Test fun syncNotificationsPersistsPerUserWatermarkAndDeduplicates() = runBlocking {
         val store = InMemoryStore()
-        val syncContainer = AppContainer(null, store)
-        syncContainer.setBaseUrl(server.url("/").toString())
+        val syncContainer = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
 
         // Initial baseline establishes watermark at 10 without surfacing old items.
         val initialPage = """
@@ -619,8 +617,7 @@ class NotificationsTest {
 
     @Test fun syncNotificationsSurfacesBurstAboveFiveItemsWithoutDropping() = runBlocking {
         val store = InMemoryStore()
-        val syncContainer = AppContainer(null, store)
-        syncContainer.setBaseUrl(server.url("/").toString())
+        val syncContainer = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
 
         server.enqueue(
             json("""{"items":[{"id":100,"title":"Old","body":"b","link":"/rides/1","read":true,"created_at":"2026-11-25 08:00:00","category":"ride"}],"next_before":null,"unread":0}"""),

@@ -9,8 +9,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -54,10 +54,11 @@ import java.util.concurrent.TimeUnit
  * Manual dependency container (application-scoped singletons). Keeps the graph
  * explicit and unit-testable without annotation processing.
  */
-class AppContainer(
+class AppContainer internal constructor(
     context: Context?,
     private val storeOverride: SecureStore? = null,
     biometricDriverOverride: BiometricCryptoDriver? = null,
+    defaultBaseUrl: String = BuildConfig.API_BASE_URL,
 ) {
 
     internal val appContext: Context? = context?.applicationContext
@@ -185,7 +186,7 @@ class AppContainer(
     @Volatile
     var baseUrl: String = (uiPrefs?.getString("base_url_override", null) ?: storeOverride?.getString("base_url_override"))
         ?.takeIf { BuildConfig.DEBUG }
-        ?: BuildConfig.API_BASE_URL
+        ?: defaultBaseUrl
         private set
 
     fun setBaseUrl(url: String, clearSessionIfChanged: Boolean = false) {
@@ -300,7 +301,10 @@ class AppContainer(
 
     val networkMonitor: NetworkMonitor = NetworkMonitor(appContext)
     val offlineCache: OfflineCache = OfflineCache(appContext)
-    val offlineQueue: OfflineActionQueue = OfflineActionQueue(secureStore)
+    private val sharedAuthState = MutableStateFlow<AuthState>(AuthState.Loading)
+    private fun replayUserId(): Long? = (sharedAuthState.value as? AuthState.SignedIn)?.me?.id
+        ?.takeUnless { biometric.requiresAppGate(it) }
+    val offlineQueue = OfflineActionQueue(secureStore) { replayUserId() != null }
 
     private fun buildApi(): ApiService =
         Retrofit.Builder()
@@ -309,8 +313,6 @@ class AppContainer(
             .addConverterFactory(apiJson.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(ApiService::class.java)
-
-    private val sharedAuthState = MutableStateFlow<AuthState>(AuthState.Loading)
 
     /** Callback wired by [org.pjstatecm.graceride.GraceRideApp] to evict image caches on sign-out. */
     @Volatile
@@ -394,6 +396,10 @@ class AppContainer(
     )
 
     init {
+        // A legacy queue can only belong to the member whose verified profile was cached with it.
+        if (offlineQueue.pending.value.isNotEmpty() && auth.cachedMemberId() == null) {
+            offlineQueue.clear()
+        }
         biometric.onRelocked = {
             rides.clearAreasCache()
             appScope.launch {
@@ -437,12 +443,10 @@ class AppContainer(
             }
         }
         appScope.launch {
-            networkMonitor.isOnline.drop(1).filter { it }.collect {
-                val signedIn = auth.state.value as? AuthState.SignedIn
-                if (signedIn != null &&
-                    !biometric.requiresAppGate(signedIn.me.id) &&
-                    offlineQueue.pending.value.isNotEmpty()
-                ) {
+            combine(networkMonitor.isOnline, auth.state, biometric.appUnlocked) { online, _, _ ->
+                replayUserId()?.takeIf { online }
+            }.distinctUntilChanged().collect { userId ->
+                if (userId != null && userId == replayUserId()) {
                     runSuspendCatching { offlineQueue.flush(rides) }
                 }
             }

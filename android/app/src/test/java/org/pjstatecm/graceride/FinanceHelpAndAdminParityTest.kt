@@ -43,6 +43,7 @@ import org.pjstatecm.graceride.ui.Routes
 import org.pjstatecm.graceride.ui.screens.admin.AdminSettingsViewModel
 import org.pjstatecm.graceride.ui.screens.help.GuideStepDraft
 import org.pjstatecm.graceride.ui.screens.help.HelpGuideEditorUiState
+import org.pjstatecm.graceride.ui.screens.reimbursements.AdminReimbursementsViewModel
 import org.pjstatecm.graceride.ui.screens.reimbursements.ReimbursementFormViewModel
 import org.pjstatecm.graceride.ui.screens.reimbursements.ReimbursementsViewModel
 import org.pjstatecm.graceride.ui.screens.reports.AdminReportsViewModel
@@ -53,6 +54,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.time.YearMonth
+import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import kotlin.time.Duration.Companion.seconds
@@ -86,8 +88,7 @@ class FinanceHelpAndAdminParityTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         server = MockWebServer()
         server.start()
-        container = AppContainer(null, InMemoryStore())
-        container.setBaseUrl(server.url("/").toString())
+        container = AppContainer(null, InMemoryStore(), defaultBaseUrl = server.url("/").toString())
     }
 
     @After
@@ -419,6 +420,72 @@ class FinanceHelpAndAdminParityTest {
 
         assertEquals(listOf("REF-100", "REF-200"), vm.fetchOcrCandidates(10L))
         assertEquals(emptyList<String>(), vm.fetchOcrCandidates(99L))
+    }
+
+    @Test
+    fun batchPayoutUsesRefreshedServerEligibilityWhileOpenBatchesCanStillBeCancelled(): Unit = runBlocking {
+        signInFinanceUpdater()
+        server.enqueue(MockResponse().setBody("""[{"id":1,"status":"open","can_pay":true}]"""))
+        val vm = AdminReimbursementsViewModel(container, "batches")
+        vm.state.awaitUntil { !it.loading && it.batches.size == 1 }
+        server.takeRequest()
+
+        val batches = """[
+            {"id":1,"status":"open","created_by_id":7,"can_pay":false},
+            {"id":2,"status":"open"},
+            {"id":3,"status":"paid","can_pay":true},
+            {"id":4,"status":"open","created_by_id":8,"can_pay":true}
+        ]"""
+        server.enqueue(MockResponse().setBody(batches))
+        vm.refresh()
+        vm.state.awaitUntil { !it.refreshing && it.batches.size == 4 }
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setBody(batches))
+        for (id in listOf(1L, 2L, 3L, 4L)) vm.payBatch(id, true, "REF1")
+        assertEquals("/api/reimbursements/batches/4/pay", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        assertEquals("/api/reimbursements/batches", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        vm.state.awaitUntil { !it.busy && !it.refreshing }
+
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setBody("[]"))
+        vm.cancelBatch(3L)
+        vm.cancelBatch(1L)
+        val cancel = server.takeRequest(5, TimeUnit.SECONDS)
+        assertEquals("DELETE", cancel?.method)
+        assertEquals("/api/reimbursements/batches/1", cancel?.path)
+        vm.state.awaitUntil { it.batches.isEmpty() }
+    }
+
+    @Test
+    fun individualPayoutSkipsOwnRequestedReviewedAndBatchedClaims(): Unit = runBlocking {
+        signInFinanceUpdater()
+        server.enqueue(MockResponse().setBody("""{"items":[
+            {"id":1,"user":{"id":7},"status":"approved"},
+            {"id":2,"user":{"id":8},"status":"approved","requested_by":{"id":7}},
+            {"id":3,"user":{"id":8},"status":"approved","reviewer_id":7},
+            {"id":4,"user":{"id":8},"status":"approved","batch_id":21},
+            {"id":5,"user":{"id":8},"status":"paid"},
+            {"id":6,"user":{"id":8},"status":"approved","reviewer_id":9,"batch_id":null}
+        ]}"""))
+        val vm = AdminReimbursementsViewModel(container, "payout")
+        vm.state.awaitUntil { !it.loading && it.claims.size == 6 }
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setBody("""{"items":[]}"""))
+        for (id in 1L..6L) vm.pay(id, true, "REF2")
+        assertEquals("/api/reimbursements/6/pay", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        vm.state.awaitUntil { it.claims.isEmpty() }
+    }
+
+    private suspend fun signInFinanceUpdater() {
+        server.enqueue(MockResponse().setBody(
+            """{"id":7,"name":"Finance","email":"f@example.org","permissions":["admin_reimb_pay.view","admin_reimb_pay.update"]}""",
+        ))
+        container.auth.refresh(throwOnError = true)
+        server.takeRequest()
     }
 
     @Test

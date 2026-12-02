@@ -11,8 +11,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.CreatePayoutBatchReq
+import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.PayoutBatchDto
 import org.pjstatecm.graceride.data.api.ReimbursementDto
+import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 
@@ -30,7 +32,20 @@ data class AdminReimbursementsUiState(
     val error: String? = null,
     val message: String? = null,
     val exportedBatchCsv: Pair<String, ByteArray>? = null,
-)
+) {
+    private fun canUpdatePayouts(me: Me?): Boolean =
+        !loading && !refreshing && error == null && me?.can("admin_reimb_pay", "update") == true
+
+    fun canCancel(batch: PayoutBatchDto, me: Me?): Boolean =
+        tab == "batches" && batch.status == "open" && canUpdatePayouts(me)
+
+    fun canPay(batch: PayoutBatchDto, me: Me?): Boolean = canCancel(batch, me) && batch.canPay
+
+    fun canPay(claim: ReimbursementDto, me: Me?): Boolean =
+        tab == "payout" && me != null && canUpdatePayouts(me) && claim.status == "approved" &&
+            claim.batchId == null && claim.user.id != me.id && claim.requestedBy?.id != me.id &&
+            claim.reviewerId != me.id
+}
 
 class AdminReimbursementsViewModel(
     private val container: AppContainer,
@@ -44,6 +59,9 @@ class AdminReimbursementsViewModel(
     )
     val state: StateFlow<AdminReimbursementsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private val operatorId = container.auth.userIdOf()
+    private val currentOperator: Me?
+        get() = (container.auth.state.value as? AuthState.SignedIn)?.me?.takeIf { it.id == operatorId }
 
     init {
         load(first = true)
@@ -120,20 +138,26 @@ class AdminReimbursementsViewModel(
         container.finance.reviewReimbursement(id, action, note)
     }
 
-    fun pay(id: Long, payeeVerified: Boolean, paidRef: String) = act {
-        container.finance.payReimbursement(id, payeeVerified, paidRef)
+    fun pay(id: Long, payeeVerified: Boolean, paidRef: String) {
+        val s = _state.value
+        if (s.claims.none { it.id == id && s.canPay(it, currentOperator) }) return
+        act { container.finance.payReimbursement(id, payeeVerified, paidRef) }
     }
 
     fun createBatch(month: String = KlTime.today().take(7)) = act {
         container.finance.createPayoutBatch(CreatePayoutBatchReq(month = month))
     }
 
-    fun cancelBatch(batchId: Long) = act {
-        container.finance.cancelPayoutBatch(batchId)
+    fun cancelBatch(batchId: Long) {
+        val s = _state.value
+        if (s.batches.none { it.id == batchId && s.canCancel(it, currentOperator) }) return
+        act { container.finance.cancelPayoutBatch(batchId) }
     }
 
-    fun payBatch(batchId: Long, payeeVerified: Boolean, paidRef: String) = act {
-        container.finance.payPayoutBatch(batchId, payeeVerified, paidRef)
+    fun payBatch(batchId: Long, payeeVerified: Boolean, paidRef: String) {
+        val s = _state.value
+        if (s.batches.none { it.id == batchId && s.canPay(it, currentOperator) }) return
+        act { container.finance.payPayoutBatch(batchId, payeeVerified, paidRef) }
     }
 
     fun downloadBatchCsv(batch: PayoutBatchDto) {

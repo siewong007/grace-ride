@@ -115,7 +115,7 @@ fun AdminReimbursementsScreen(
 ) {
     val authState by container.auth.state.collectAsStateWithLifecycle()
     SecureScreenEffect()
-    val me = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
+    val me = (authState as? AuthState.SignedIn)?.me
     val canReview = me?.can("admin_reimb_review") == true
     val canPay = me?.can("admin_reimb_pay") == true
     val effectiveInitial = when {
@@ -125,7 +125,7 @@ fun AdminReimbursementsScreen(
         else -> initialTab
     }
     val vm: AdminReimbursementsViewModel = viewModel(
-        key = "admin-reimb-$effectiveInitial",
+        key = "admin-reimb-${me?.id}-$effectiveInitial",
         factory = AdminReimbursementsViewModel.factory(container, effectiveInitial),
     )
     val state by vm.state.collectAsStateWithLifecycle()
@@ -136,8 +136,12 @@ fun AdminReimbursementsScreen(
     val copiedMsg = stringResource(R.string.common_copied)
 
     var reviewingClaim by remember { mutableStateOf<ReimbursementDto?>(null) }
-    var payingClaim by remember { mutableStateOf<ReimbursementDto?>(null) }
-    var payingBatch by remember { mutableStateOf<PayoutBatchDto?>(null) }
+    var paymentId by remember(vm, state.tab) { mutableStateOf<Long?>(null) }
+    val payingClaim = paymentId?.let { id -> state.claims.find { it.id == id && state.canPay(it, me) } }
+    val payingBatch = paymentId?.let { id -> state.batches.find { it.id == id && state.canPay(it, me) } }
+    LaunchedEffect(paymentId, payingClaim, payingBatch) {
+        if (payingClaim == null && payingBatch == null) paymentId = null
+    }
     var zoomedReceiptId by remember { mutableStateOf<Long?>(null) }
     var batchMonth by remember {
         mutableStateOf(
@@ -374,13 +378,14 @@ fun AdminReimbursementsScreen(
                                 items(state.batches, key = { it.id }) { batch ->
                                     PayoutBatchCard(
                                         batch = batch,
-                                        canPay = me?.can("admin_reimb_pay", "update") == true,
+                                        canCancel = state.canCancel(batch, me),
+                                        canPay = state.canPay(batch, me),
                                         busy = state.busy,
                                         onCsv = { vm.downloadBatchCsv(batch) },
                                         onCancel = { vm.cancelBatch(batch.id) },
                                         onPay = {
                                             UiHaptics.tick(view)
-                                            payingBatch = batch
+                                            paymentId = batch.id
                                         },
                                     )
                                 }
@@ -400,8 +405,7 @@ fun AdminReimbursementsScreen(
                                             when {
                                                 claim.status != "paid" && state.tab == "review" && me?.can("admin_reimb_review", "update") == true ->
                                                     reviewingClaim = claim
-                                                state.tab == "payout" && claim.status == "approved" && me?.can("admin_reimb_pay", "update") == true ->
-                                                    payingClaim = claim
+                                                state.canPay(claim, me) -> paymentId = claim.id
                                                 else -> nav.navigate(AppRoute.ReimbursementDetail(claim.id))
                                             }
                                         },
@@ -579,10 +583,10 @@ fun AdminReimbursementsScreen(
             subtitle = r.payeePhone,
             showCopyPhone = !r.payeePhone.isNullOrBlank(),
             onCopied = { scope.launch { snackbar.showSnackbar(copiedMsg) } },
-            onDismiss = { payingClaim = null },
+            onDismiss = { paymentId = null },
             onConfirm = { verified, paidRef ->
                 vm.pay(r.id, verified, paidRef)
-                payingClaim = null
+                paymentId = null
             },
         )
     }
@@ -593,10 +597,10 @@ fun AdminReimbursementsScreen(
             subtitle = b.month,
             showCopyPhone = false,
             onCopied = {},
-            onDismiss = { payingBatch = null },
+            onDismiss = { paymentId = null },
             onConfirm = { verified, paidRef ->
                 vm.payBatch(b.id, verified, paidRef)
-                payingBatch = null
+                paymentId = null
             },
         )
     }
@@ -613,6 +617,7 @@ fun AdminReimbursementsScreen(
 @Composable
 private fun PayoutBatchCard(
     batch: PayoutBatchDto,
+    canCancel: Boolean,
     canPay: Boolean,
     busy: Boolean,
     onCsv: () -> Unit,
@@ -646,10 +651,12 @@ private fun PayoutBatchCard(
                     Spacer(Modifier.width(Spacing.xxs))
                     Text(stringResource(R.string.common_export_csv))
                 }
-                if (!isPaid && canPay) {
+                if (canCancel) {
                     OutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                         Text(stringResource(R.string.common_cancel))
                     }
+                }
+                if (canPay) {
                     Button(
                         onClick = onPay,
                         enabled = !busy,

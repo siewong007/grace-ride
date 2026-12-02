@@ -152,6 +152,7 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
         block: suspend () -> Unit,
     ) {
         if (_state.value.busy) return
+        val queueGeneration = container.offlineQueue.sessionGeneration
         loadJob?.cancel()
         _state.value = _state.value.copy(busy = true, message = null, queuedOfflineNotice = false)
         viewModelScope.launch {
@@ -161,14 +162,18 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
                 onSuccess?.invoke()
             } catch (e: ApiException) {
                 if (e.status == 0 && offlineKind != null) {
-                    container.offlineQueue.enqueue(
+                    val saved = container.offlineQueue.enqueue(
                         rideId = id,
                         kind = offlineKind,
                         minutes = offlineMinutes,
                         readinessStatus = offlineReadiness?.first,
                         notes = offlineReadiness?.second,
+                        generation = queueGeneration,
                     )
-                    _state.value = _state.value.copy(queuedOfflineNotice = true)
+                    _state.value = _state.value.copy(
+                        queuedOfflineNotice = saved != null,
+                        message = if (saved == null) e.message else null,
+                    )
                 } else if (e.code == "RIDE_STATUS_CHANGED") {
                     // Optimistic concurrency: someone else moved the ride. Re-fetch.
                     _state.value = _state.value.copy(staleReload = true)

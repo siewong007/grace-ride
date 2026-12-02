@@ -1019,6 +1019,7 @@
     <string name="plan_special_reimb_high_warn">提示：超过 RM 100 的金额会向审批人发出高额提醒（仍可提交）。</string>
 
     <string name="plan_export_title">导出接送排班图</string>
+    <string name="plan_export_car_number">%1$d 号车</string>
     <string name="plan_export_share">分享图片</string>
     <string name="plan_export_ready">排班图片已生成</string>
 

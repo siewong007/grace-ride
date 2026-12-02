@@ -2,7 +2,9 @@ package org.pjstatecm.graceride
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -18,10 +20,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.pjstatecm.graceride.data.cache.OfflineActionQueue
+import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.data.session.InMemoryStore
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.NotifLinkRouter
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PublicAndSecurityParityTest {
@@ -36,8 +40,7 @@ class PublicAndSecurityParityTest {
         server = MockWebServer()
         server.start()
         store = InMemoryStore()
-        container = AppContainer(null, store)
-        container.setBaseUrl(server.url("/").toString())
+        container = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
     }
 
     @After
@@ -132,5 +135,117 @@ class PublicAndSecurityParityTest {
 
         q2.clear()
         assertFalse(q2.pending.value.isNotEmpty())
+    }
+
+    @Test fun sessionLockPreservesFifoUntilSameMemberUnlocks() = checkReplayAfterTemporaryFailure(423)
+
+    @Test fun rateLimitPreservesFifoUntilRetry() = checkReplayAfterTemporaryFailure(429)
+
+    @Test fun unreadableCachedMemberCannotReplayLegacyQueueAsNextMember() = runBlocking {
+        OfflineActionQueue(store).enqueue(10L, OfflineActionQueue.KIND_PICKUP)
+        store.putString("cached_me_v1", "{")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path == "/api/auth/me") MockResponse().setBody(Fixtures.ME_MEMBER)
+                else MockResponse().setBody("""{"ok":true}""")
+        }
+        val restarted = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+        restarted.auth.refresh()
+        restarted.offlineQueue.flush(restarted.rides)
+        assertEquals(1, server.requestCount) // Only the new member's /me request.
+        assertTrue(OfflineActionQueue(store).pending.value.isEmpty())
+    }
+
+    private fun checkReplayAfterTemporaryFailure(status: Int) = runBlocking {
+        val refuseReplay = AtomicBoolean(true)
+        val replayed = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/api/auth/me") return MockResponse().setBody(Fixtures.ME_MEMBER)
+                replayed += request.path.orEmpty()
+                return if (refuseReplay.get()) {
+                    MockResponse().setResponseCode(status).setBody("""{"error":"Try again"}""")
+                } else MockResponse().setBody("""{"ok":true}""")
+            }
+        }
+        // Seed the durable queue from a previously verified member session.
+        container.auth.refresh()
+        val queue = OfflineActionQueue(store)
+        val pickup = queue.enqueue(10L, OfflineActionQueue.KIND_PICKUP)
+        val complete = queue.enqueue(10L, OfflineActionQueue.KIND_COMPLETE)
+        if (status == 423) {
+            val restarted = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+            restarted.auth.refresh()
+            withTimeout(3000) { restarted.auth.state.first { it is AuthState.Locked } }
+            assertEquals(listOf(pickup, complete), OfflineActionQueue(store).pending.value)
+            assertEquals(0, restarted.offlineQueue.flush(restarted.rides))
+            assertEquals(1, replayed.size)
+            refuseReplay.set(false)
+            restarted.auth.refresh()
+            withTimeout(3000) { restarted.offlineQueue.pending.first { it.isEmpty() } }
+        } else {
+            assertEquals(0, queue.flush(container.rides))
+            assertEquals(listOf(pickup, complete), OfflineActionQueue(store).pending.value)
+            assertEquals(listOf("/api/rides/10/pickup"), replayed)
+            refuseReplay.set(false)
+            assertEquals(2, queue.flush(container.rides))
+        }
+        assertEquals(listOf("/api/rides/10/pickup", "/api/rides/10/pickup", "/api/rides/10/complete"), replayed)
+        assertTrue(OfflineActionQueue(store).pending.value.isEmpty())
+    }
+
+    @Test fun replacingPendingActionDuringReplayKeepsReplacementForNextFlush() = runBlocking {
+        val queue = OfflineActionQueue(store)
+        queue.enqueue(10L, OfflineActionQueue.KIND_PICKUP)
+        queue.enqueue(11L, OfflineActionQueue.KIND_READINESS, readinessStatus = "ready")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/api/rides/10/pickup") {
+                    queue.enqueue(11L, OfflineActionQueue.KIND_READINESS, readinessStatus = "waiting")
+                }
+                return MockResponse().setBody("""{"ok":true}""")
+            }
+        }
+        assertEquals(1, queue.flush(container.rides))
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf("waiting"), OfflineActionQueue(store).pending.value.map { it.readinessStatus })
+    }
+
+    @Test fun clearingSessionDuringReplayNeverSendsOrRestoresItsRemainingActions() = runBlocking {
+        server.enqueue(MockResponse().setBody(Fixtures.ME_MEMBER))
+        container.auth.refresh()
+        val queue = container.offlineQueue
+        queue.enqueue(10L, OfflineActionQueue.KIND_PICKUP)
+        queue.enqueue(11L, OfflineActionQueue.KIND_COMPLETE)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/api/rides/10/pickup") {
+                    container.auth.onUnauthorized()
+                    return MockResponse().setBody("""{"ok":true}""")
+                }
+                return MockResponse().setResponseCode(503)
+            }
+        }
+        queue.flush(container.rides)
+        assertEquals(2, server.requestCount) // /me and the in-flight pickup
+        assertTrue(OfflineActionQueue(store).pending.value.isEmpty())
+    }
+
+    @Test fun accountSwitchDropsPendingActionsAndLateFailuresFromPreviousMember() = runBlocking {
+        var activeProfile = Fixtures.ME_MEMBER
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path == "/api/auth/me") MockResponse().setBody(activeProfile)
+                else MockResponse().setResponseCode(429)
+        }
+        container.auth.refresh()
+        val queue = container.offlineQueue
+        val previousSession = queue.sessionGeneration
+        assertTrue(queue.enqueue(10L, OfflineActionQueue.KIND_PICKUP) != null)
+        activeProfile = Fixtures.ME_MEMBER.replace(""""id":1""", """"id":2""")
+        container.auth.refresh()
+        assertEquals(2L, container.auth.me?.id)
+        assertNull(queue.enqueue(11L, OfflineActionQueue.KIND_COMPLETE, generation = previousSession))
+        assertTrue(OfflineActionQueue(store).pending.value.isEmpty())
     }
 }

@@ -17,6 +17,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,8 +47,7 @@ class PerformanceRegressionTest {
         server = MockWebServer()
         server.start()
         store = InMemoryStore()
-        container = AppContainer(null, store)
-        container.setBaseUrl(server.url("/").toString())
+        container = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
     }
 
     @After fun teardown() {
@@ -94,8 +94,7 @@ class PerformanceRegressionTest {
 
     @Test fun appContainerCachesLangAndSendsUpdatedAcceptLanguageHeader() = runBlocking {
         val countingStore = CountingSecureStore(InMemoryStore())
-        val appContainer = AppContainer(null, countingStore)
-        appContainer.setBaseUrl(server.url("/").toString())
+        val appContainer = AppContainer(null, countingStore, defaultBaseUrl = server.url("/").toString())
 
         val readsBefore = countingStore.getCalls.get()
         appContainer.lang = "zh"
@@ -238,12 +237,11 @@ class PerformanceRegressionTest {
         assertEquals(listOf(11L), snap!!.rides.map { it.id })
     }
 
-    @Test fun setBaseUrlSwapsApiServiceWhilePreservingRepositoryIdentity() = runBlocking {
+    @Test fun serverSwitchFollowsBuildTypePolicyAndPreservesRepositories() = runBlocking {
         val secondServer = MockWebServer()
         secondServer.start()
         try {
-            val container = AppContainer(null, InMemoryStore())
-            container.setBaseUrl(server.url("/").toString())
+            val container = AppContainer(null, InMemoryStore(), defaultBaseUrl = server.url("/").toString())
             val ridesRepo = container.rides
             val authRepo = container.auth
 
@@ -251,7 +249,14 @@ class PerformanceRegressionTest {
             val firstAreas = container.rides.areas()
             assertEquals("PJ", firstAreas.single().name)
 
-            container.setBaseUrl(secondServer.url("/").toString())
+            val secondUrl = secondServer.url("/").toString()
+            if (!BuildConfig.DEBUG) {
+                assertThrows(IllegalArgumentException::class.java) { container.setBaseUrl(secondUrl) }
+                assertEquals(server.url("/").toString(), container.baseUrl)
+                assertEquals(0, secondServer.requestCount)
+                return@runBlocking
+            }
+            container.setBaseUrl(secondUrl)
             org.junit.Assert.assertSame(ridesRepo, container.rides)
             org.junit.Assert.assertSame(authRepo, container.auth)
 
@@ -289,8 +294,7 @@ class PerformanceRegressionTest {
 
         val closedUrl = server.url("/").toString()
         server.shutdown()
-        val coldContainer = AppContainer(null, store)
-        coldContainer.setBaseUrl(closedUrl)
+        val coldContainer = AppContainer(null, store, defaultBaseUrl = closedUrl)
         coldContainer.auth.refresh()
         val coldState = coldContainer.auth.state.value
         assertTrue(coldState is org.pjstatecm.graceride.data.repo.AuthState.Locked)

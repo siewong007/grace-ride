@@ -66,20 +66,25 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/rides" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/events" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/costs" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/notifications" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/drive" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/admin/traffic" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/admin/rides" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/admin/events" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/admin/live" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/admin/members" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/admin/announcements" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:pathPrefix="/history" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:path="/me" />
-                <data android:scheme="https" android:host="graceride.saliminn.my" android:path="/profile" />
+                <data android:scheme="https" />
+                <data android:host="graceride.saliminn.my" />
+                <data android:pathPrefix="/invite/" />
+                <data android:pathPrefix="/visit/" />
+                <data android:pathPrefix="/care/" />
+                <data android:pathPrefix="/rides" />
+                <data android:pathPrefix="/events" />
+                <data android:pathPrefix="/costs" />
+                <data android:pathPrefix="/notifications" />
+                <data android:pathPrefix="/drive" />
+                <data android:pathPrefix="/admin/traffic" />
+                <data android:pathPrefix="/admin/rides" />
+                <data android:pathPrefix="/admin/events" />
+                <data android:pathPrefix="/admin/live" />
+                <data android:pathPrefix="/admin/members" />
+                <data android:pathPrefix="/admin/announcements" />
+                <data android:pathPrefix="/history" />
+                <data android:path="/me" />
+                <data android:path="/profile" />
             </intent-filter>
 
             <meta-data

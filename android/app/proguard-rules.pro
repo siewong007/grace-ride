@@ -1,3 +1,8 @@
+# Room creates WorkManager's database by invoking its no-argument constructor.
+-keepclassmembers class androidx.work.impl.WorkDatabase_Impl {
+    public <init>();
+}
+
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses, EnclosingMethod, Signature, Exceptions
 -dontnote kotlinx.serialization.**

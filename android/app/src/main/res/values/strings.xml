@@ -1019,6 +1019,7 @@
     <string name="plan_special_reimb_high_warn">Heads up: amounts above RM 100 are flagged for reviewer attention.</string>
 
     <string name="plan_export_title">Export transport board</string>
+    <string name="plan_export_car_number">Car %1$d</string>
     <string name="plan_export_share">Share image</string>
     <string name="plan_export_ready">Schedule image ready</string>
 

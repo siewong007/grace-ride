@@ -101,23 +101,40 @@ Native Material 3 translation of the web design tokens (`frontend/src/styles.css
 cd android
 echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # if missing
 ./gradlew :app:assembleDebug             # debug APK (API base: http://10.0.2.2:8080/)
-./gradlew :app:testDebugUnitTest         # 184 JVM unit tests across 20 suites (MockWebServer)
-./gradlew :app:lintDebug                 # Android Lint check
-./gradlew :app:connectedDebugAndroidTest # 45 Compose UI tests across 7 files (emulator/device)
+./gradlew :app:testDebugUnitTest         # JVM and MockWebServer regressions
+./gradlew -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false :app:testReleaseUnitTest
+./gradlew :app:lintDebug :app:lintRelease  # Android Lint checks
+./gradlew :app:connectedDebugAndroidTest # device tests on the connected emulator
 ./gradlew :app:bundleRelease             # signed AAB if keystore.properties or GR_STORE_* env vars exist
+
+# Check a fresh, signed release install on an English or Chinese test emulator.
+./gradlew :app:assembleRelease
+adb install app/build/outputs/apk/release/app-release.apk
+bash ../scripts/test_android_release.sh
 ```
 
 From the repository root, `Makefile` also exposes `make lint-android` and `make test-android` (unit tests + compiling `debugAndroidTest` Kotlin).
 
 - **Dev vs. Release API Target:** Debug builds point at `http://10.0.2.2:8080/` (`make db-up`, then run backend with `DEV_MODE=true`) and expose the dev quick-login + LAN server override. Release builds target `https://graceride.saliminn.my/` (override via `-Pgraceride.apiBaseUrl=…`).
 - **Signing:** `keystore.properties` (gitignored) or `GR_STORE_FILE` / `GR_STORE_PASSWORD` / `GR_KEY_ALIAS` / `GR_KEY_PASSWORD` env vars configure release signing outside the repository. Replace any local verification upload key with the ministry's own upload key and enroll in Play App Signing before Play Store upload. Never commit keystores.
-- **Passkeys & App Links (`ANDROID_CERT_SHA256_FINGERPRINTS`):** Set `ANDROID_CERT_SHA256_FINGERPRINTS` (comma-separated colon-hex SHA-256 signing fingerprints) on the Rust backend so it serves `/.well-known/assetlinks.json` and registers `android:apk-key-hash:` origins in WebAuthn (`backend/src/lib.rs`, `state.rs`).
+- **Passkeys and App Links** use the SHA-256 fingerprint under **App signing key certificate** in Play Console for `org.pjstatecm.graceride`. Play signs the APKs delivered on its internal track. Configure this public fingerprint in `ANDROID_CERT_SHA256_FINGERPRINTS` in the production backend environment and recreate the API container so it reads the setting. The backend uses the same list for its Digital Asset Links document and allowed WebAuthn origins. The upload certificate identifies the AAB submitted to Play.
+- **Internal-track sign-in check**. Confirm `https://graceride.saliminn.my/.well-known/assetlinks.json` serves the package name, Play fingerprint, and both `common.handle_all_urls` and `common.get_login_creds` relations. On a Play-installed phone, run `adb shell pm get-app-links org.pjstatecm.graceride`, confirm the production domain is verified, tap a test invite, then enroll a passkey and sign in again. The local release smoke test checks startup and the APK's declared routes.
 
 ---
 
 ## 5. Verification Status & Pre-Launch Scope
 
-- **Latest Local JVM, Lint & Build Verification (2026-11-26, JDK 17):**
+### Internal testing candidate, 2 December 2026
+
+Version 0.1.0 (code 1) reached passkey sign-in on a fresh API 37 ARM64 emulator install from both the signed APK and device-specific APKs generated from the AAB. The locally signed splits opened the invite, visitor and caregiver screens with synthetic tokens. The release crash buffer was empty after these checks.
+
+All 201 JVM tests passed in both debug and release, and all 58 debug instrumentation tests passed. The suite covers replay after a lock or rate limit, account changes, redaction in a rendered transport PNG, and eligibility for reimbursement payments. Lint reported zero errors, 184 debug warnings and 192 release warnings, with one hint per variant.
+
+Hold tester invitations while the production Digital Asset Links endpoint returns `[]`. Publish the Play app-signing certificate fingerprint, verify the domain on a Play-installed phone, then use a dedicated test account to enroll a passkey and sign in again. Section 4 lists the configuration and checks.
+
+### Earlier verification
+
+- **Local JVM, Lint & Build Verification (2026-11-26, JDK 17):**
   - **184 JVM unit tests across 20 suites (`184/184` passed — `0` failures, `0` errors, `0` skipped):** `AdminMembersAndAnnouncementsTest` (`6/6`), `ApiSessionTest` (`10/10`), `ArchitectureAndPlatformTest` (`9/9`), `AreaMatchAndRoutesTest` (`2/2`), `BugfixRegressionTest` (`10/10`), `FinanceHelpAndAdminParityTest` (`13/13`), `GrokBotMotionTest` (`12/12`), `KlTimeTest` (`8/8`), `LocationServicePolicyTest` (`6/6`), `MoneyTest` (`6/6`), `NotificationsTest` (`16/16`), `PerformanceRegressionTest` (`8/8`), `PersistentCookieJarTest` (`8/8`), `PublicAndSecurityParityTest` (`3/3`), `RegressionTest` (`10/10`), `RideStatusTest` (`5/5`), `SecurityAndOfflineTest` (`9/9`), `ThemeAndBadgeTest` (`4/4`), `TrafficAdminAndDraftsTest` (`7/7`), and `ViewModelTest` (`32/32`).
   - **Android Lint, String Parity & Compilation:** `:app:lintDebug` passed (`0` errors, `193` warnings, `1` hint), `:app:assembleDebug` and `:app:compileDebugAndroidTestKotlin` succeeded, and EN/ZH `strings.xml` parity check passed (`2,037` keys matched, `0` duplicates, `0` unescaped apostrophes).
   - **Compose UI Instrumentation Suite (`45` tests across `7` files — `45/45` passed at `1x`, plus `17/17` passed at `0x` reduced motion):** Executed cleanly on API 37 `Medium_Phone_API_37.0` (`-gpu host`) with `0` `AndroidRuntime`/`TestRunner` failures across `AdminMembersAndAnnouncementsAndroidTest` (`4/4`), `TransitionsAndAnimationsAndroidTest` (`7/7`), `TrafficAdminAndroidTest` (`6/6`), `ComposeUiTest` (`15/15`), `RoleAndFeatureMatrixAndroidTest` (`5/5`), `FullAppPagesAndScenariosAndroidTest` (`7/7`), and `FullWebParityAndroidTest` (`1/1`); all `17/17` tests across `AdminMembersAndAnnouncementsAndroidTest`, `TransitionsAndAnimationsAndroidTest`, and `TrafficAdminAndroidTest` also passed with `animator_duration_scale = 0` (`1x` animation scales restored afterward).
