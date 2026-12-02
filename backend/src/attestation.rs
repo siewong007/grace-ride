@@ -2,13 +2,13 @@
 //!
 //! Used by `routes::auth::biometrics` (`AND-05`) to verify that enrolled P-256 biometric
 //! signing keys are hardware-backed (`TrustedEnvironment` / `StrongBox`), biometric-gated
-//! (`userAuthType` bit 2), challenge-bound, and bound to `org.pjstatecm.graceride`.
+//! (`userAuthType` bit 2), challenge-bound, and bound to `com.graceride`.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use ring::signature;
 use sha2::{Digest, Sha256};
 
-pub const EXPECTED_ANDROID_PACKAGE: &str = "org.pjstatecm.graceride";
+pub const EXPECTED_ANDROID_PACKAGE: &str = "com.graceride";
 
 /// Official Google Android Hardware Attestation Root CA SPKI SHA-256 digests:
 /// 1) Legacy & RSA-4096 Hardware Attestation Roots (`serialNumber=f92009e853b6b045`)

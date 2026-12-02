@@ -392,7 +392,7 @@ async fn assetlinks_json(State(st): State<AppState>) -> Json<Value> {
         ],
         "target": {
             "namespace": "android_app",
-            "package_name": "org.pjstatecm.graceride",
+            "package_name": "com.graceride",
             "sha256_cert_fingerprints": st.cfg.android_cert_sha256_fingerprints,
         }
     }]))

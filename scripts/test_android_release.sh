@@ -2,9 +2,9 @@
 # Run on a freshly installed, signed release with the emulator set to English or Chinese.
 set -euo pipefail
 
-app=org.pjstatecm.graceride
+app=com.graceride
 adb shell am force-stop "$app"
-adb shell am start -W -n "$app/.MainActivity"
+adb shell am start -W -n "$app/org.pjstatecm.graceride.MainActivity"
 
 for attempt in {1..30}; do
     if ! adb shell pidof "$app" >/dev/null; then
@@ -26,7 +26,7 @@ done
 for path in invite visit care; do
     if ! adb shell cmd package query-activities --brief -a android.intent.action.VIEW \
         -c android.intent.category.BROWSABLE -d "https://graceride.saliminn.my/$path/smoke" \
-        -p "$app" | grep -F "$app/.MainActivity" >/dev/null; then
+        -p "$app" | grep -F "$app/org.pjstatecm.graceride.MainActivity" >/dev/null; then
         echo "Android cannot route /$path/ links to Grace Ride." >&2
         exit 1
     fi

@@ -21,7 +21,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "org.pjstatecm.graceride"
+        applicationId = "com.graceride"
         minSdk = 28
         targetSdk = 36
         versionCode = 1

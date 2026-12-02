@@ -2,7 +2,7 @@
 
 Kotlin · Jetpack Compose · Material 3 · MVVM. Reuses the existing Rust/Axum backend and REST API unchanged; the React web app remains untouched.
 
-- **Package:** `org.pjstatecm.graceride`
+- **Package:** `com.graceride`
 - **SDK:** `minSdk 28` · `targetSdk 36` · `compileSdk 36` · Java `17`
 - **Toolchain & Core Libraries:** AGP `8.13.0` · Gradle `8.13` · Kotlin `2.2.20` · Compose BOM `2025.10.00` · Navigation Compose `2.9.5` · `material3-adaptive-navigation-suite` · Retrofit `2.11.0` · OkHttp `4.12.0` (`okhttp-sse`) · `kotlinx.serialization` `1.9.0` · Coil `2.7.0` (`coil-compose`, `coil-gif`) · AndroidX Biometric `1.1.0` · Credential Manager `1.5.0` · WorkManager `2.10.1` · Glance AppWidget `1.1.1` (`glance-material3`) · ZXing Core `3.5.4` · Play Services Code Scanner `16.1.0` · Core Splashscreen `1.0.1` · AndroidX Browser Custom Tabs `1.9.0`
 
@@ -117,8 +117,8 @@ From the repository root, `Makefile` also exposes `make lint-android` and `make 
 
 - **Dev vs. Release API Target:** Debug builds point at `http://10.0.2.2:8080/` (`make db-up`, then run backend with `DEV_MODE=true`) and expose the dev quick-login + LAN server override. Release builds target `https://graceride.saliminn.my/` (override via `-Pgraceride.apiBaseUrl=…`).
 - **Signing:** `keystore.properties` (gitignored) or `GR_STORE_FILE` / `GR_STORE_PASSWORD` / `GR_KEY_ALIAS` / `GR_KEY_PASSWORD` env vars configure release signing outside the repository. Replace any local verification upload key with the ministry's own upload key and enroll in Play App Signing before Play Store upload. Never commit keystores.
-- **Passkeys and App Links** use the SHA-256 fingerprint under **App signing key certificate** in Play Console for `org.pjstatecm.graceride`. Play signs the APKs delivered on its internal track. Configure this public fingerprint in `ANDROID_CERT_SHA256_FINGERPRINTS` in the production backend environment and recreate the API container so it reads the setting. The backend uses the same list for its Digital Asset Links document and allowed WebAuthn origins. The upload certificate identifies the AAB submitted to Play.
-- **Internal-track sign-in check**. Confirm `https://graceride.saliminn.my/.well-known/assetlinks.json` serves the package name, Play fingerprint, and both `common.handle_all_urls` and `common.get_login_creds` relations. On a Play-installed phone, run `adb shell pm get-app-links org.pjstatecm.graceride`, confirm the production domain is verified, tap a test invite, then enroll a passkey and sign in again. The local release smoke test checks startup and the APK's declared routes.
+- **Passkeys and App Links** use the SHA-256 fingerprint under **App signing key certificate** in Play Console for `com.graceride`. Play signs the APKs delivered on its internal track. Configure this public fingerprint in `ANDROID_CERT_SHA256_FINGERPRINTS` in the production backend environment and recreate the API container so it reads the setting. The backend uses the same list for its Digital Asset Links document and allowed WebAuthn origins. The upload certificate identifies the AAB submitted to Play.
+- **Internal-track sign-in check**. Confirm `https://graceride.saliminn.my/.well-known/assetlinks.json` serves the package name, Play fingerprint, and both `common.handle_all_urls` and `common.get_login_creds` relations. On a Play-installed phone, run `adb shell pm get-app-links com.graceride`, confirm the production domain is verified, tap a test invite, then enroll a passkey and sign in again. The local release smoke test checks startup and the APK's declared routes.
 
 ---
 

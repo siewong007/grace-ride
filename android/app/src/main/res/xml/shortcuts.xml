@@ -9,7 +9,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="graceride://open/ride-new"
-            android:targetPackage="org.pjstatecm.graceride"
+            android:targetPackage="com.graceride"
             android:targetClass="org.pjstatecm.graceride.MainActivity" />
     </shortcut>
     <shortcut
@@ -21,7 +21,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="graceride://open/rides"
-            android:targetPackage="org.pjstatecm.graceride"
+            android:targetPackage="com.graceride"
             android:targetClass="org.pjstatecm.graceride.MainActivity" />
     </shortcut>
     <shortcut
@@ -33,7 +33,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="graceride://open/events"
-            android:targetPackage="org.pjstatecm.graceride"
+            android:targetPackage="com.graceride"
             android:targetClass="org.pjstatecm.graceride.MainActivity" />
     </shortcut>
 </shortcuts>
