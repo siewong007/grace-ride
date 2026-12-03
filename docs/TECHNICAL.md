@@ -377,6 +377,68 @@ Production deploys to `https://graceride.saliminn.my` on the shared AIC VPS (`de
 - **Skipping Deploy:** Include `[skip ci]` in a commit message to skip CI and deployment (note: `ci.yml` has no Markdown path filter, so regular doc commits to `master` trigger CI and deploy).
 - **Rollback Caveat:** Failed rollout health checks automatically restore the previous container image tag, which does **not** undo additive SQL migrations. Always write backward-compatible additive migrations.
 
+#### AIC TLS deployment check
+
+Run this check before and after changing host Caddy, the origin certificate, or Cloudflare TLS settings. Record the deployment revision, UTC time and results for each run.
+
+**Prepare rollback.** On the VPS, identify the active config and reload command with `systemctl cat caddy`. Record the Caddy version and retain the previous package if upgrading it. Record Cloudflare's current origin key agreement policy, trust settings and **Full (strict)** mode. Back up the Grace Ride site config and any other files the change will touch in a root-only directory, preserving ownership and permissions. Resolve the active `ORIGIN_CERT` and `ORIGIN_KEY` paths. For a rotation, stage the new pair under fresh filenames and keep the previous valid, trusted pair available for rollback. Record the public certificate's SHA-256 fingerprint and expiry. Keep private keys on the host.
+
+**Check both TLS hops.** From an external machine, send a fresh request through the proxied production hostname. Use a curl build with TLS 1.3 support and a current trust store.
+
+```sh
+curl --tlsv1.3 --tls-max 1.3 --max-time 20 --silent --show-error --fail \
+  --dump-header - "https://graceride.saliminn.my/api/health?tls_check=$(date +%s)"
+```
+
+Require HTTP 200 and the application's healthy response. Copy the `cf-ray` response header. In Cloudflare HTTP request logs, look up its Ray ID (omit the data-center suffix). Select a request with `OriginResponseStatus` 200 and, after a change, a fresh origin handshake (`OriginTLSHandshakeDurationMs` greater than zero). Retry if the response was cached or the origin connection was reused. Record the following fields from the same request. [Cloudflare HTTP request field definitions](https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/account/http_requests/)
+
+| Hop | Evidence |
+| --- | --- |
+| Client → Cloudflare | Record `ClientSSLProtocol` and `ClientTLSKeyExchangeGroup`. The result describes this curl client's connection. |
+| Cloudflare → host Caddy | Record `OriginSSLProtocol` and `OriginTLSKeyExchangeGroup`. Confirm the zone still uses **Full (strict)**. |
+
+For the proposed hybrid rollout, the target on each hop is TLS 1.3 with `X25519MLKEM768`. Record a classical group as fallback. If logs or group fields are unavailable, or the value is `UNK`, use browser connection details for the edge or the VPS check below for the origin. Record **unverified** for any hop without a measured group. A successful health request alone establishes connectivity. Use a hybrid-capable client to verify the edge target before diagnosing a classical result as an edge configuration problem.
+
+**Verify the origin group on the VPS.** From the local hotel-app-rust checkout, use its documented AIC admin SSH identity and pinned known-hosts file. The command below streams a bounded `tcpdump` capture from the shared VPS into a private local directory. It selects IPv6 packets on the origin interface whose TCP payload starts with a TLS handshake record. The interface and origin IPv6 address shown are those used for the December 3 check.
+
+```sh
+capture_dir=$(mktemp -d) || exit 1
+ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=deploy/credentials/aic-known-hosts \
+  -i deploy/credentials/aic-vps-ed25519 -p 20049 root@162.19.81.122 \
+  "timeout 80 tcpdump -p -i eth0 -U -s 2500 -w - 'ip6 and host 2001:41d0:306:277a::2450 and tcp port 443 and ip6[40+((ip6[52] & 0xf0)>>2)] = 22'" \
+  > "$capture_dir/hello.pcap"
+```
+
+1. Once tcpdump reports that it is listening, run the public health request above in a second terminal. Cloudflare can reuse an existing origin connection. Allow time for a new handshake. Exit status 124 is expected when the capture reaches its time limit.
+2. Open `$capture_dir/hello.pcap` locally in Wireshark. Filter on `tls.handshake.type == 1 && tls.handshake.extensions_server_name == "graceride.saliminn.my"`. Check the source IPv6 against [Cloudflare’s published ranges](https://www.cloudflare.com/ips/). Select a matching ClientHello and note its `tcp.stream` number.
+3. Replace `N` with that number in `tcp.stream == N && tls.handshake.type == 2 && tls.handshake.extensions_key_share_key_exchange`. In Caddy’s ServerHello, expand **Supported Versions** and **Key Share**. Record the selected TLS version and group. Group `4588` (`0x11ec`) means `X25519MLKEM768`. The ClientHello can offer several groups. If the capture lacks a decodable pair, repeat the check or record **unverified**. [Wireshark TLS fields](https://www.wireshark.org/docs/dfref/t/tls.html) · [TLS group registration](https://www.rfc-editor.org/rfc/rfc10024.html#section-7.1)
+4. Record the UTC timestamp and result, then delete the local capture. The shared interface can also see handshakes for other sites.
+
+**Production observations, December 3, 2026.** Two separate connections to `graceride.saliminn.my` negotiated the hybrid group. Each row records the evidence for its own hop.
+
+| Hop | Time (UTC) | Negotiated group | Evidence |
+| --- | --- | --- | --- |
+| Chrome → Cloudflare | About 12:05 | `X25519MLKEM768` | Chrome reported the group on the HTTP 200 health request, Ray ID `a6427112690b6da1-LAX`. A separate Cloudflare trace also reported TLS 1.3 and the same group. |
+| Cloudflare → Caddy | 13:58:36 | `X25519MLKEM768` | The VPS capture matched a Cloudflare source IPv6 and Grace Ride SNI to Caddy’s TLS 1.3 ServerHello on the same connection. Caddy selected group `4588`. |
+
+**Test real clients.** Use a test account. Record the OS, browser or app version, time, and pass/fail for each client. Confirm a fresh authenticated request reaches the origin using the request logs or Caddy access log. A cached screen can appear healthy while the API is unreachable.
+
+| Client | Connectivity check |
+| --- | --- |
+| Web | Open the production URL in a private window, sign in, then reload Events. In browser network tools confirm the Events API returns 200 over HTTPS. |
+| iOS | Launch the production-targeted Grace Ride app on an iPhone, sign in and refresh Events. Confirm the list loads without a connection or certificate error. |
+| Android | Use the production-targeted release build on an Android phone, sign in and refresh Events. Confirm the same result. The default debug build targets the emulator's local backend. |
+
+**Apply or roll back.** Validate the complete host config, including its imports, using the service's binary, environment, file access and config path. For a standard systemd install using the default paths:
+
+```sh
+sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+  sudo systemctl reload caddy
+```
+
+If validation fails, restore the staged files before reloading. If the reload causes new handshake failures, Cloudflare 525/526 responses, or a supported client loses connectivity, restore the previous Grace Ride config and matching certificate/key paths and permissions. Restore any changed Cloudflare policy or trust settings and keep **Full (strict)** enabled. If the binary changed, restore the saved compatible version as well and restart the service after validation to load that binary. For config or certificate changes alone, validate and reload as above. Preserve unrelated sites on this shared host. Repeat both hop checks and all three client tests, compare against the baseline, and record the rollback result. The app container rollback does not restore host Caddy or Cloudflare settings.
+
 ### Backups, Restore Drills & Monitoring
 
 - **Nightly Encrypted Backups (`scripts/backup.sh`):** Dumps PostgreSQL (`pg_dump -Fc` via `DATABASE_URL` or `PG_CONTAINER=grace-ride-db`), tars the upload volume, optionally encrypts with `age` (`BACKUP_AGE_RECIPIENT=age1…`, enforceable via `REQUIRE_ENCRYPTION=true`) or `gpg` (`BACKUP_GPG_RECIPIENT`), cleans up partial/failed archives and removes the unencrypted `.tar.gz` after encryption via its `EXIT` trap, and prunes archives older than `KEEP_DAYS` (default `30`):
@@ -516,7 +578,7 @@ Grace Ride holds home/pickup addresses, phone numbers, live trip GPS, health-rel
 ### Security Pre-Launch Checklist & Vulnerability Reporting
 
 - [ ] Host volume encryption enabled and off-site encrypted backup (`REQUIRE_ENCRYPTION=true`) + `scripts/restore_drill.sh` drill completed
-- [ ] Cloudflare Origin CA certificate installed and SSL/TLS set to **Full (strict)**, verified with an external TLS scan (e.g. SSL Labs)
+- [ ] Cloudflare Origin CA certificate installed and SSL/TLS set to **Full (strict)**, verified with the [AIC TLS deployment check](#aic-tls-deployment-check)
 - [ ] At least two distinct administrators enrolled with hardware/phone passkeys
 - [ ] Full backend, frontend, E2E, and dependency audit suites green ([Section 6](#6-testing--verification))
 
