@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.pjstatecm.graceride.data.api.Area
 import org.pjstatecm.graceride.data.api.DriverVehicleReq
+import org.pjstatecm.graceride.data.api.InviteAcceptReq
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.apiJson
 import org.pjstatecm.graceride.data.session.InMemoryStore
@@ -261,6 +262,24 @@ class ArchitectureAndPlatformTest {
         assertEquals("false", (obj["low_step"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertEquals("false", (obj["child_seat"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertEquals("false", (obj["is_active"] as kotlinx.serialization.json.JsonPrimitive).content)
+    }
+
+    @Test fun inviteAcceptKeepsTermsWhenItMatchesTheDefault() {
+        val recovery = apiJson.encodeToString(
+            InviteAcceptReq.serializer(),
+            InviteAcceptReq(terms = true),
+        )
+        val recoveryObj = apiJson.parseToJsonElement(recovery) as kotlinx.serialization.json.JsonObject
+        assertEquals("true", (recoveryObj["terms"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals(null, recoveryObj["name"])
+        assertEquals(null, recoveryObj["turnstile_token"])
+
+        val member = apiJson.encodeToString(
+            InviteAcceptReq.serializer(),
+            InviteAcceptReq(name = "Ada", email = "ada@example.com", phone = "0123456789", terms = true),
+        )
+        val memberObj = apiJson.parseToJsonElement(member) as kotlinx.serialization.json.JsonObject
+        assertEquals("true", (memberObj["terms"] as kotlinx.serialization.json.JsonPrimitive).content)
     }
 
     @Test fun qrCheckinAndMemberPassParsersValidateEventScope() {

@@ -21,12 +21,15 @@ data class InvitePreviewDto(
     val phone: String? = null,
 )
 
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class InviteAcceptReq(
     val name: String? = null,
     val email: String? = null,
     val phone: String? = null,
-    val terms: Boolean = true,
+    // kotlinx omits a value that equals the default, and the server treats a
+    // missing terms field as "not accepted" before it will use the invite.
+    @kotlinx.serialization.EncodeDefault val terms: Boolean = true,
     val turnstile_token: String? = null,
 )
 

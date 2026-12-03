@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Check, Copy, ExternalLink, Fingerprint, KeyRound } from 'lucide-react';
 import { api, ApiError, apiMessage, post, useApi } from '../api';
@@ -11,6 +11,7 @@ import { PublicDisplayBar } from '../components/AppChrome';
 import { TermsOptIn, TermsText } from '../components/Terms';
 import TurnstileWidget from '../components/TurnstileWidget';
 import { Button, ErrorBox, Field, Notice, Spinner, useAction, useConfirm } from '../components/ui';
+import { androidPlayInviteHandoff } from '../androidInviteHandoff';
 import { detectInAppBrowser, inAppBrowserName } from '../inAppBrowser';
 import { useTurnstile } from '../turnstile';
 import { passkeySupported, registerPasskey } from '../webauthn';
@@ -65,6 +66,10 @@ export default function Invite() {
   const [linkCopied, setLinkCopied] = useState(false);
   const inApp = detectInAppBrowser();
   const inviteTurnstile = useTurnstile();
+  const playHandoff = androidPlayInviteHandoff(window.location.href, navigator.userAgent);
+  useLayoutEffect(() => {
+    if (playHandoff) window.location.replace(playHandoff);
+  }, [playHandoff]);
 
   useEffect(() => {
     api<{ enabled?: boolean }>('/auth/google/config')
@@ -80,6 +85,7 @@ export default function Invite() {
     if (data.kind === 'family' && data.phone) setPhone(data.phone);
   }, [data]);
 
+  if (playHandoff) return <div className="auth-page"><Spinner /></div>;
   if (loading) return <div className="auth-page"><Spinner /></div>;
   if (error || !data)
     return (
