@@ -5,9 +5,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Invite from './pages/Invite';
 import { ConfirmProvider } from './components/ui';
 
-const handoff = vi.hoisted(() => vi.fn(() => null as string | null));
+const handoff = vi.hoisted(() =>
+  vi.fn((_href: string, _userAgent: string): string | null => null),
+);
 vi.mock('./androidInviteHandoff', () => ({
-  androidPlayInviteHandoff: (...args: unknown[]) => handoff(...args),
+  androidPlayInviteHandoff: (href: string, userAgent: string) => handoff(href, userAgent),
 }));
 
 vi.mock('./auth', () => ({
