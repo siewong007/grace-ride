@@ -422,6 +422,13 @@ ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
 | Chrome → Cloudflare | About 12:05 | `X25519MLKEM768` | Chrome reported the group on the HTTP 200 health request, Ray ID `a6427112690b6da1-LAX`. A separate Cloudflare trace also reported TLS 1.3 and the same group. |
 | Cloudflare → Caddy | 13:58:36 | `X25519MLKEM768` | The VPS capture matched a Cloudflare source IPv6 and Grace Ride SNI to Caddy’s TLS 1.3 ServerHello on the same connection. Caddy selected group `4588`. |
 
+**Post-deployment verification, December 3, 2026.** After commit `8291750` deployed, both TLS hops for `graceride.saliminn.my` negotiated TLS 1.3 with `X25519MLKEM768` on separate connections.
+
+| Hop | Time (UTC) | Time (Malaysia, UTC+8) | Evidence |
+| --- | --- | --- | --- |
+| Chrome → Cloudflare | 14:47:26 | 22:47:26 | Chrome reported `X25519MLKEM768` on the HTTP 200 `/api/health` request with Ray ID `a6435dd41ca913e3-KUL`. |
+| Cloudflare → Caddy | 14:48:12 | 22:48:12 | The VPS capture matched a Cloudflare source IPv6 address and the Grace Ride hostname to Caddy’s ServerHello on the same TCP connection. Caddy selected group `4588` (`0x11ec`, `X25519MLKEM768`). |
+
 **Test real clients.** Use a test account. Record the OS, browser or app version, time, and pass/fail for each client. Confirm a fresh authenticated request reaches the origin using the request logs or Caddy access log. A cached screen can appear healthy while the API is unreachable.
 
 | Client | Connectivity check |
