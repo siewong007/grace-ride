@@ -333,7 +333,7 @@ pub(super) async fn passkey_login_finish(
         .await;
         return Err(forbidden(lang, ErrorKey::AuthDisabled));
     }
-    let key_found = touch_passkey(&mut *tx, uid, &res).await?;
+    let key_found = touch_passkey(&mut tx, uid, &res).await?;
     if !key_found {
         tx.rollback().await?;
         audit(
