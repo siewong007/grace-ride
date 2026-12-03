@@ -494,6 +494,17 @@ pub fn rank_of(roles: &[String]) -> Option<usize> {
     roles.iter().filter_map(|r| role_rank(r)).min()
 }
 
+/// Whether a named leader can issue a passkey reset to a strictly lower role.
+pub fn can_issue_passkey_reset(actor: &[String], target: &[String], target_admin: bool) -> bool {
+    if can_manage_admins(actor) {
+        return outranks(actor, target);
+    }
+    actor.iter().any(|role| role == ADMIN_ROLE)
+        && rank_of(target).is_none()
+        && !target.iter().any(|role| role == ADMIN_ROLE)
+        && !target_admin
+}
+
 /// May an account with `actor` roles appoint someone to the ranked role `target`?
 /// Only the level directly below the actor's own.
 pub fn can_appoint(actor: &[String], target: &str) -> bool {
@@ -753,5 +764,39 @@ mod tests {
         let weak = set.usable_keys(false);
         assert!(weak.contains(&"events.create".to_string()));
         assert!(weak.iter().all(|k| !k.starts_with("admin_")));
+    }
+}
+
+#[cfg(test)]
+mod passkey_reset_tests {
+    use super::*;
+
+    #[test]
+    fn passkey_reset_requires_a_named_role_and_a_strictly_lower_target() {
+        let roles = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+        for (issuer, target, equivalent, allowed) in [
+            (SUPERADMIN_ROLE, SUPERADMIN_ROLE, true, false),
+            (SUPERADMIN_ROLE, PRESIDENT_ROLE, true, true),
+            (PRESIDENT_ROLE, VICE_PRESIDENT_ROLE, true, true),
+            (VICE_PRESIDENT_ROLE, PRESIDENT_ROLE, true, false),
+            (VICE_PRESIDENT_ROLE, FINANCE_ROLE, false, true),
+            (VICE_PRESIDENT_ROLE, ADMIN_ROLE, true, true),
+            (ADMIN_ROLE, FINANCE_ROLE, false, false),
+            (ADMIN_ROLE, AUDITOR_ROLE, false, false),
+            (ADMIN_ROLE, ADMIN_ROLE, true, false),
+            (ADMIN_ROLE, "custom", true, false),
+            (ADMIN_ROLE, MEMBER_ROLE, false, true),
+            (SECRETARY_ROLE, MEMBER_ROLE, false, false),
+        ] {
+            assert_eq!(
+                can_issue_passkey_reset(
+                    &roles(&[issuer]),
+                    &roles(&[MEMBER_ROLE, target]),
+                    equivalent
+                ),
+                allowed,
+                "{issuer} -> {target}"
+            );
+        }
     }
 }

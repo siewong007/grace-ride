@@ -240,6 +240,27 @@ public struct TurnstileConfigDto: Codable, Equatable, Sendable {
     }
 }
 
+public struct PasswordLoginReq: Codable, Equatable, Sendable {
+    public var email: String
+    public var password: String
+    public var code: String?
+    public var turnstileToken: String?
+
+    public init(email: String, password: String, code: String? = nil, turnstileToken: String? = nil) {
+        self.email = email
+        self.password = password
+        self.code = code
+        self.turnstileToken = turnstileToken
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case password
+        case code
+        case turnstileToken = "turnstile_token"
+    }
+}
+
 public struct PasskeyStartReq: Codable, Equatable, Sendable {
     public var email: String
     public var turnstileToken: String?

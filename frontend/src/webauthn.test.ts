@@ -4,6 +4,7 @@ import {
   clearDevicePasskey,
   getDevicePasskey,
   loginWithPasskey,
+  resetPasskey,
   saveDevicePasskey,
   withRecentSignIn,
 } from './webauthn';
@@ -141,4 +142,36 @@ describe('loginWithPasskey', () => {
     expect(getDevicePasskey()?.email).toBe('bob@example.com');
     vi.unstubAllGlobals();
   });
+});
+
+it('uses the reset token only for passkey enrollment', async () => {
+  post.mockReset();
+  post
+    .mockResolvedValueOnce({ challenge_id: 'reset-challenge', options: { publicKey: { challenge: 'AA', user: { id: 'AA' } } } })
+    .mockResolvedValueOnce({ ok: true });
+  const create = vi.fn().mockResolvedValue({
+    id: 'new-key',
+    rawId: new Uint8Array([1]).buffer,
+    type: 'public-key',
+    response: {
+      attestationObject: new Uint8Array([1]).buffer,
+      clientDataJSON: new Uint8Array([1]).buffer,
+    },
+    getClientExtensionResults: () => ({}),
+  });
+  vi.stubGlobal('navigator', { ...navigator, credentials: { create } });
+  try {
+    await resetPasskey('one-time-token');
+    expect(create).toHaveBeenCalledOnce();
+    expect(post.mock.calls).toEqual([
+      ['/auth/passkey/reset/start', { token: 'one-time-token' }],
+      ['/auth/passkey/reset/finish', expect.objectContaining({
+        token: 'one-time-token',
+        challenge_id: 'reset-challenge',
+        credential: expect.objectContaining({ id: 'new-key' }),
+      })],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

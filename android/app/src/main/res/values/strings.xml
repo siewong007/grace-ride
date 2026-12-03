@@ -554,6 +554,14 @@
     <string name="notif_pref_saved">Alert preferences saved</string>
     <string name="login_email">Email</string>
     <string name="login_email_required">Please enter your email address first.</string>
+    <string name="login_redirect_continue">If this page redirected you, continue.</string>
+    <string name="login_use_passkey">Use passkey</string>
+    <string name="login_password_label">Password</string>
+    <string name="login_password_required">Please enter your password.</string>
+    <string name="login_submit">Log in</string>
+    <string name="login_totp_label">2FA code or backup code</string>
+    <string name="login_totp_hint">Enter the 6-digit code from your authenticator, or an 8-character backup code.</string>
+    <string name="login_totp_required">Enter your authenticator or backup code.</string>
     <string name="login_server_url">API server (debug)</string>
     <string name="login_apply_server">Apply server</string>
     <string name="login_invalid_server">Enter a valid http:// or https:// server URL.</string>
@@ -2148,4 +2156,8 @@
         <item quantity="one">%d active ride</item>
         <item quantity="other">%d active rides</item>
     </plurals>
+    <string name="members_passkey_reset">Generate passkey reset link</string>
+    <string name="members_passkey_reset_verify">Verify this member’s identity before continuing.</string>
+    <string name="members_passkey_reset_second">A different eligible leader must open this member and confirm the reset.</string>
+    <string name="members_passkey_reset_copy">Copy reset link</string>
 </resources>

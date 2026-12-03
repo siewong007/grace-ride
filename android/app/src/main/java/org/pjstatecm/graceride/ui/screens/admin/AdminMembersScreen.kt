@@ -545,6 +545,52 @@ private fun MembersTab(
     hasBatchBar: Boolean,
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
+    var resetUser by remember { mutableStateOf<AdminUserDto?>(null) }
+    resetUser?.let { user ->
+        val url = state.passkeyResetUrl
+        val close = {
+            if (!state.passkeyResetBusy) {
+                vm.dismissPasskeyReset()
+                resetUser = null
+            }
+        }
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text(stringResource(R.string.members_passkey_reset)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text("${user.name} · ${user.email}")
+                    when {
+                        url != null -> {
+                            Text(stringResource(R.string.members_recovery_link_label))
+                            Text(url)
+                        }
+                        state.passkeyResetAwaitingSecond -> Text(stringResource(R.string.members_passkey_reset_second))
+                        else -> Text(stringResource(R.string.members_passkey_reset_verify))
+                    }
+                    state.passkeyResetError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                when {
+                    url != null -> TextButton(onClick = {
+                        if (copyToClipboard(context, "Grace Ride Passkey Reset", url, sensitive = true)) close()
+                    }) { Text(stringResource(R.string.members_passkey_reset_copy)) }
+                    !state.passkeyResetAwaitingSecond -> TextButton(
+                        enabled = !state.passkeyResetBusy,
+                        onClick = { vm.issuePasskeyReset(user.id) },
+                    ) { Text(stringResource(R.string.members_passkey_reset)) }
+                    else -> Unit
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !state.passkeyResetBusy, onClick = close) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
     var showRolePicker by remember { mutableStateOf(false) }
     var showSortPicker by remember { mutableStateOf(false) }
 
@@ -723,6 +769,12 @@ private fun MembersTab(
                                     modifier = Modifier.animateItem(),
                                     onToggleSelect = { vm.toggleSelectUser(user.id) },
                                     onActionClick = { onEditUser(user, user.status == "pending") },
+                                    onResetPasskey = {
+                                        if (!state.passkeyResetBusy) {
+                                            vm.dismissPasskeyReset()
+                                            resetUser = user
+                                        }
+                                    },
                                 )
                             }
 
@@ -907,6 +959,7 @@ private fun MemberCard(
     photoUrlFor: (Long) -> String?,
     onToggleSelect: () -> Unit,
     onActionClick: () -> Unit,
+    onResetPasskey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -970,6 +1023,11 @@ private fun MemberCard(
                 StatusPill(statusLabel, statusKind)
             }
 
+            if (user.canResetPasskey) {
+                TextButton(onClick = onResetPasskey) {
+                    Text(stringResource(R.string.members_passkey_reset))
+                }
+            }
             // Role pills
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

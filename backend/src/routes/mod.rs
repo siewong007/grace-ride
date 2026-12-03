@@ -5,6 +5,7 @@ pub mod care;
 pub mod community;
 pub mod events;
 pub mod files;
+mod passkey_reset;
 pub mod plan;
 pub mod plan_visitors;
 pub mod rides;

@@ -45,6 +45,7 @@ interface ApiService {
     @POST("api/care/{token}/readiness") suspend fun careReadiness(@Path("token") token: String, @Body body: ReadinessReq): OkResponse
     @GET("third-party-licenses.json") suspend fun thirdPartyLicenses(): List<LicensePackageDto>
     @GET("api/auth/turnstile") suspend fun turnstileConfig(): TurnstileConfigDto
+    @POST("api/auth/login") suspend fun passwordLogin(@Body body: PasswordLoginReq): OkResponse
     @POST("api/auth/passkey/login/start") suspend fun passkeyLoginStart(@Body body: PasskeyStartReq): PasskeyStart
     @POST("api/auth/passkey/login/finish") suspend fun passkeyLoginFinish(@Body body: PasskeyFinishReq): OkResponse
     @POST("api/auth/passkey/reauth/start") suspend fun passkeyReauthStart(): PasskeyStart
@@ -424,6 +425,9 @@ interface ApiService {
     @GET("api/admin/invites") suspend fun adminInvites(): List<AdminInviteDto>
     @POST("api/admin/invites") suspend fun createAdminInvite(): CreateInviteResDto
     @DELETE("api/admin/invites/{id}") suspend fun revokeAdminInvite(@Path("id") id: Long): OkResponse
+    @POST("api/admin/users/{id}/passkey-reset")
+    suspend fun issuePasskeyReset(@Path("id") id: Long): ApproveRecoveryResDto
+
     @GET("api/admin/recovery") suspend fun adminRecovery(): List<RecoveryRequestDto>
     @POST("api/admin/recovery/{id}/approve") suspend fun approveRecovery(@Path("id") id: Long): ApproveRecoveryResDto
     @POST("api/admin/recovery/{id}/reject") suspend fun rejectRecovery(@Path("id") id: Long): OkResponse

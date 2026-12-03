@@ -41,6 +41,7 @@ interface User {
   status: string;
   created_at: string;
   passkeys: number;
+  can_reset_passkey?: boolean;
   groups: string;
   group_ids?: number[];
   photo_file_id?: number | null;
@@ -155,6 +156,7 @@ function MemberList() {
   const ft = useFormatT();
   const { can, me } = useAuth();
   const canEdit = can('admin_members', 'update');
+  const [resetUser, setResetUser] = useState<User | null>(null);
   // A super admin's account is changed only by another super admin (the server enforces it).
   const isSuper = !!me?.roles?.includes('superadmin');
   const editable = (u: User) => isSuper || !u.roles.includes('superadmin');
@@ -328,16 +330,21 @@ function MemberList() {
       cellClassName: 'mono',
     },
   );
-  if (canEdit) {
+  const resetAction = (u: User) => u.can_reset_passkey && (
+    <Button variant="secondary" size="sm" onClick={() => setResetUser(u)}>
+      {t('members.passkeyReset')}
+    </Button>
+  );
+  if (canEdit || users.some((u) => u.can_reset_passkey)) {
     columns.push({
       key: 'actions',
       header: t('members.actions'),
       headerClassName: 'col-sticky-end',
       cellClassName: 'col-sticky-end',
       render: (u) =>
-        !editable(u) ? null : (
-          <>
-            {u.status === 'pending' ? (
+        <div className="row wrap gap-xs">
+          {resetAction(u)}
+          {canEdit && editable(u) && (u.status === 'pending' ? (
               <Button
                 variant="primary"
                 size="sm"
@@ -353,9 +360,8 @@ function MemberList() {
               >
                 {t('members.edit')}
               </Button>
-            )}
-          </>
-        ),
+          ))}
+        </div>,
     });
   }
 
@@ -417,6 +423,7 @@ function MemberList() {
                     {u.groups ? ` · ${u.groups}` : ''}
                   </div>
                 </div>
+                {resetAction(u)}
                 {canEdit && editable(u) && (
                   u.status === 'pending' ? (
                     <Button
@@ -501,6 +508,7 @@ function MemberList() {
         />
       )}
 
+      {resetUser && <PasskeyResetModal user={resetUser} onClose={() => setResetUser(null)} />}
       {batchModalOpen && selectedUsers.length > 0 && (
         <BatchApproveModal
           selectedUsers={selectedUsers}
@@ -1090,5 +1098,37 @@ function Recovery() {
         )}
       </Card>
     </div>
+  );
+}
+
+
+function PasskeyResetModal({ user, onClose }: { user: User; onClose: () => void }) {
+  const { t } = useTranslation('admin');
+  const copy = useCopy();
+  const { busy, error, run } = useAction();
+  const [result, setResult] = useState<{ url: string | null; awaiting_second: boolean }>();
+  return (
+    <Modal title={t('members.passkeyReset')} onClose={onClose}>
+      <div className="stack-sm">
+        <p>{user.name} · {user.email}</p>
+        <ErrorBox error={error} />
+        {result?.url ? (
+          <>
+            <p>{t('members.recoveryLinkLabel')}</p>
+            <code className="text-break">{result.url}</code>
+            <Button onClick={() => copy(result.url!)}>{t('members.copy')}</Button>
+          </>
+        ) : result?.awaiting_second ? (
+          <p role="status">{t('members.passkeyResetSecond')}</p>
+        ) : (
+          <>
+            <p>{t('members.passkeyResetVerify')}</p>
+            <Button loading={busy} onClick={() => run(async () => {
+              setResult(await post<{ url: string | null; awaiting_second: boolean }>(`/admin/users/${user.id}/passkey-reset`));
+            })}>{t('members.passkeyReset')}</Button>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }

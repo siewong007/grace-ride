@@ -12,6 +12,7 @@ public protocol GraceRideAPIProtocol: Sendable {
     func unlock(_ body: UnlockReq) async throws -> OkResponse
     func acceptTerms(_ body: TermsReq) async throws -> OkResponse
     func turnstileConfig() async throws -> TurnstileConfigDto
+    func passwordLogin(_ body: PasswordLoginReq) async throws -> OkResponse
     func passkeyLoginStart(_ body: PasskeyStartReq) async throws -> PasskeyStart
     func passkeyLoginFinish(_ body: PasskeyFinishReq) async throws -> OkResponse
     func passkeyReauthStart() async throws -> PasskeyStart
@@ -119,6 +120,9 @@ public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
     public func unlock(_ body: UnlockReq) async throws -> OkResponse { try await client.post("api/auth/unlock", body: body) }
     public func acceptTerms(_ body: TermsReq) async throws -> OkResponse { try await client.post("api/auth/terms", body: body) }
     public func turnstileConfig() async throws -> TurnstileConfigDto { try await client.get("api/auth/turnstile") }
+    public func passwordLogin(_ body: PasswordLoginReq) async throws -> OkResponse {
+        try await client.post("api/auth/login", body: body)
+    }
     public func passkeyLoginStart(_ body: PasskeyStartReq) async throws -> PasskeyStart {
         try await client.post("api/auth/passkey/login/start", body: body)
     }

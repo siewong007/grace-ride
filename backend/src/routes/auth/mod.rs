@@ -3,7 +3,7 @@
 mod biometrics;
 mod google;
 mod invites_recovery;
-mod passkeys;
+pub(super) mod passkeys;
 mod totp;
 
 pub use invites_recovery::TERMS_VERSION;
@@ -44,6 +44,14 @@ pub(super) const INVITE_BY_TOKEN: &str =
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/auth/passkey/reset/start",
+            post(super::passkey_reset::start),
+        )
+        .route(
+            "/auth/passkey/reset/finish",
+            post(super::passkey_reset::finish),
+        )
         .route("/auth/me", get(me))
         .route("/auth/turnstile", get(turnstile_config))
         .route("/auth/google/config", get(google::google_config))
@@ -250,6 +258,19 @@ pub(super) async fn create_session(
     user_id: i64,
     mfa_ok: bool,
 ) -> AppResult<CookieJar> {
+    let mut tx = state.db.begin().await?;
+    let jar = create_session_in(state, &mut tx, jar, user_id, mfa_ok).await?;
+    tx.commit().await?;
+    Ok(jar)
+}
+
+async fn create_session_in(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    jar: CookieJar,
+    user_id: i64,
+    mfa_ok: bool,
+) -> AppResult<CookieJar> {
     let cookie_name = session_cookie_name(state.cfg.secure_cookies());
     if let Some(prev) = jar
         .get(cookie_name)
@@ -258,15 +279,18 @@ pub(super) async fn create_session(
     {
         sqlx::query("DELETE FROM sessions WHERE token=$1")
             .bind(hash_token(&prev))
-            .execute(&state.db)
+            .execute(&mut *db)
             .await?;
     }
     let jar = google::clear_pending_auth_cookies(jar);
     let (roles,): (String,) = sqlx::query_as("SELECT roles FROM users WHERE id=$1")
         .bind(user_id)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *db)
         .await?;
-    let hours: i64 = if perms::is_privileged(&state.db, &roles).await? {
+    let hours: i64 = if perms::for_roles(&mut *db, &perms::parse_roles(&roles))
+        .await?
+        .privileged()
+    {
         12
     } else {
         24 * 30
@@ -280,7 +304,7 @@ pub(super) async fn create_session(
     .bind(mfa_ok as i64)
     .bind(in_hours(hours))
     .bind(now())
-    .execute(&state.db)
+    .execute(&mut *db)
     .await?;
     Ok(jar.add(build_session_cookie(state, token, hours)))
 }
@@ -296,10 +320,11 @@ pub(super) async fn rotate_session(
     refresh_sign_in: bool,
 ) -> AppResult<CookieJar> {
     let mut tx = state.db.begin().await?;
-    let (roles,): (String,) = sqlx::query_as("SELECT roles FROM users WHERE id=$1")
-        .bind(u.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (roles,): (String,) =
+        sqlx::query_as("SELECT roles FROM users WHERE id=$1 FOR NO KEY UPDATE")
+            .bind(u.id)
+            .fetch_one(&mut *tx)
+            .await?;
     let role_list = perms::parse_roles(&roles);
     let hours: i64 = if perms::for_roles(&mut *tx, &role_list).await?.privileged() {
         12

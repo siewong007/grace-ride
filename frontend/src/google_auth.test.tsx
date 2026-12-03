@@ -165,7 +165,7 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /sign in with password/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /if this page redirected you, continue/i }));
     fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'grace@example.org' } });
     fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'GraceRide2026!' } });
     fireEvent.click(screen.getByRole('button', { name: /^log in$/i }));

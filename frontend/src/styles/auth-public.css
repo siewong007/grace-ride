@@ -27,6 +27,20 @@
 .auth-alt-actions .link-btn:disabled { opacity: 0.5; cursor: default; }
 .auth-footnote { display: grid; gap: var(--space-1); margin-top: var(--space-6); text-align: center; font-size: var(--fs-sm); }
 .auth-footnote p { color: var(--muted); }
+.auth-redirect-word {
+  justify-self: center;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  cursor: pointer;
+}
+.auth-redirect-word:hover,
+.auth-redirect-word:focus-visible { text-decoration: underline; }
+.auth-redirect-word:disabled { opacity: 0.5; cursor: default; }
 .auth-divider {
   display: flex;
   align-items: center;

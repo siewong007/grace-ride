@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use webauthn_rs::fake::{FakePasskeyDistribution, WebauthnFakeCredentialGenerator};
 use webauthn_rs::prelude::*;
 
-use super::{create_session, revoke_other_sessions, rotate_session};
+use super::{create_session_in, revoke_other_sessions, rotate_session};
 use crate::auth::CurrentUser;
 use crate::error::{bad, forbidden, AppError, AppResult};
 use crate::i18n::ErrorKey;
@@ -32,7 +32,7 @@ async fn load_passkeys(st: &AppState, user_id: i64) -> AppResult<Vec<Passkey>> {
         .collect())
 }
 
-pub(super) async fn save_challenge(
+pub(in crate::routes) async fn save_challenge(
     st: &AppState,
     user_id: i64,
     kind: &str,
@@ -73,7 +73,7 @@ pub(super) async fn save_challenge(
     Ok(id)
 }
 
-pub(super) async fn take_challenge(
+pub(in crate::routes) async fn take_challenge(
     st: &AppState,
     id: &str,
     kind: &str,
@@ -311,14 +311,17 @@ pub(super) async fn passkey_login_finish(
         .await;
         return Err(bad(lang, ErrorKey::PasskeyFailed));
     };
-    let u_status: Option<(String,)> = sqlx::query_as("SELECT status FROM users WHERE id=$1")
-        .bind(uid)
-        .fetch_optional(&st.db)
-        .await?;
+    let mut tx = st.db.begin().await?;
+    let u_status: Option<(String,)> =
+        sqlx::query_as("SELECT status FROM users WHERE id=$1 FOR NO KEY UPDATE")
+            .bind(uid)
+            .fetch_optional(&mut *tx)
+            .await?;
     if !matches!(
         u_status.as_ref().map(|s| s.0.as_str()),
         Some("active" | "pending")
     ) {
+        tx.rollback().await?;
         audit(
             &st.db,
             None,
@@ -330,8 +333,9 @@ pub(super) async fn passkey_login_finish(
         .await;
         return Err(forbidden(lang, ErrorKey::AuthDisabled));
     }
-    let key_found = touch_passkey(&st, uid, &res).await?;
+    let key_found = touch_passkey(&mut *tx, uid, &res).await?;
     if !key_found {
+        tx.rollback().await?;
         audit(
             &st.db,
             None,
@@ -343,17 +347,22 @@ pub(super) async fn passkey_login_finish(
         .await;
         return Err(bad(lang, ErrorKey::PasskeyFailed));
     }
-    let jar = create_session(&st, jar, uid, true).await?;
+    let jar = create_session_in(&st, &mut tx, jar, uid, true).await?;
+    tx.commit().await?;
     audit(&st.db, Some(uid), "login.passkey", "user", Some(uid), "").await;
     Ok((jar, Json(json!({ "ok": true }))))
 }
 
 /// Stores the credential's new signature counter and last-used time after a successful sign-in.
-async fn touch_passkey(st: &AppState, uid: i64, res: &AuthenticationResult) -> AppResult<bool> {
+async fn touch_passkey(
+    db: &mut sqlx::PgConnection,
+    uid: i64,
+    res: &AuthenticationResult,
+) -> AppResult<bool> {
     let rows: Vec<(i64, String)> =
         sqlx::query_as("SELECT id, passkey FROM passkeys WHERE user_id=$1")
             .bind(uid)
-            .fetch_all(&st.db)
+            .fetch_all(&mut *db)
             .await?;
     let mut found = false;
     for (pid, pj) in rows {
@@ -365,7 +374,7 @@ async fn touch_passkey(st: &AppState, uid: i64, res: &AuthenticationResult) -> A
                     .bind(serde_json::to_string(&pk).map_err(anyhow::Error::from)?)
                     .bind(now())
                     .bind(pid)
-                    .execute(&st.db)
+                    .execute(&mut *db)
                     .await?;
             }
         }
@@ -440,7 +449,10 @@ pub(super) async fn passkey_reauth_finish(
         .await;
         return Err(bad(u.lang, ErrorKey::PasskeyFailed));
     };
-    if !touch_passkey(&st, u.id, &res).await? {
+    let mut conn = st.db.acquire().await?;
+    let found = touch_passkey(&mut conn, u.id, &res).await?;
+    drop(conn);
+    if !found {
         return Err(bad(u.lang, ErrorKey::PasskeyFailed));
     }
     let jar = rotate_session(&st, jar, &u, true, true, true).await?;
@@ -513,6 +525,21 @@ pub(super) async fn passkey_register_finish(
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(60).collect::<String>())
         .unwrap_or_else(|| t(u.lang, "我的设备", "My device").into());
+    // A reset that revoked this session must also prevent its in-flight enrollment.
+    let mut tx = st.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(u.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let live: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at >= $3 AND locked_at IS NULL)")
+        .bind(&u.session_id)
+        .bind(u.id)
+        .bind(now())
+        .fetch_one(&mut *tx)
+        .await?;
+    if !live {
+        return Err(crate::error::unauthorized(u.lang));
+    }
     sqlx::query(
         "INSERT INTO passkeys (user_id, cred_id, passkey, label, created_at) VALUES ($1,$2,$3,$4,$5)",
     )
@@ -521,8 +548,9 @@ pub(super) async fn passkey_register_finish(
     .bind(serde_json::to_string(&pk).map_err(anyhow::Error::from)?)
     .bind(&label)
     .bind(now())
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     // Registering a passkey upgrades and rotates the current session.
     let jar = rotate_session(&st, jar, &u, true, true, false).await?;
     audit(

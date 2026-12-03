@@ -120,6 +120,18 @@ pub(super) async fn list_users(
         Option<String>,
         Option<Vec<i64>>,
     );
+    let can_reset = staff && u.can(Page::AdminRecovery, Act::Update);
+    let admin_roles: Vec<String> = if can_reset
+        && !perms::can_manage_admins(&u.roles)
+        && u.roles.iter().any(|role| role == perms::ADMIN_ROLE)
+    {
+        sqlx::query_scalar("SELECT role_key FROM role_permissions WHERE permission = ANY($1)")
+            .bind(perms::admin_power_keys())
+            .fetch_all(&st.db)
+            .await?
+    } else {
+        Vec::new()
+    };
     let to_staff_json = |(
         id,
         name,
@@ -136,7 +148,18 @@ pub(super) async fn list_users(
         family_name,
         group_ids,
     ): StaffRow| {
-        json!({"id": id, "name": name, "email": email, "phone": phone, "roles": parse_roles(&roles), "status": status,
+        let roles = parse_roles(&roles);
+        let eligible = can_reset
+            && u.id != id
+            && matches!(status.as_str(), "active" | "pending")
+            && perms::can_issue_passkey_reset(
+                &u.roles,
+                &roles,
+                admin_roles
+                    .iter()
+                    .any(|role| role == perms::MEMBER_ROLE || roles.contains(role)),
+            );
+        json!({"id": id, "name": name, "email": email, "phone": phone, "roles": roles, "status": status, "can_reset_passkey": eligible,
                "created_at": created, "passkeys": pk, "groups": groups.unwrap_or_default(),
                "photo_file_id": photo, "avatar_color": color, "avatar_icon": icon,
                "family_name": family_name, "group_ids": group_ids.unwrap_or_default()})

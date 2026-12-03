@@ -105,4 +105,67 @@ final class ViewModelTests: XCTestCase {
         await loginVM.validateAndStartPasskey { _ in .null }
         XCTAssertEqual(loginVM.errorKey, "login_email_required")
     }
+
+    func testPasswordLoginStaysQuietThenAcceptsTotp() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockURLProtocol.self]
+        let container = AppContainer(
+            secureStore: InMemorySecureStore(),
+            offlineCache: OfflineCache(cacheDir: nil),
+            networkMonitor: NetworkMonitor(startMonitoring: false),
+            uiDefaults: nil,
+            widgetUserDefaults: nil,
+            urlSessionConfiguration: cfg,
+            debugMode: false,
+            initialBaseURL: "http://127.0.0.1:8080/"
+        )
+        let vm = LoginViewModel(container: container, devAvailable: false)
+        XCTAssertFalse(vm.passwordMode)
+        vm.showPasswordForm()
+        vm.setEmail("member@example.org")
+        await vm.signInWithPassword()
+        XCTAssertEqual(vm.errorKey, "login_password_required")
+        XCTAssertTrue(MockURLProtocol.recordedRequests.isEmpty)
+
+        vm.setPassword("GraceRide2026!")
+        MockURLProtocol.setHandler { req in
+            let path = req.url?.path ?? ""
+            let raw = Self.bodyText(req)
+            if path == "/api/auth/login" {
+                if raw.contains("123456") {
+                    return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true}"#.utf8))
+                }
+                let err = #"{"error":"Enter the code","code":"TOTP_REQUIRED"}"#
+                return (HTTPURLResponse(url: req.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!, Data(err.utf8))
+            }
+            let me = #"{"id":1,"name":"Test Member","email":"member@example.org","status":"active","permissions":["rides.view"]}"#
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(me.utf8))
+        }
+        await vm.signInWithPassword()
+        XCTAssertTrue(vm.needsTotp)
+        XCTAssertEqual(vm.error, "Enter the code")
+        vm.setTotpCode("123456")
+        await vm.signInWithPassword()
+        guard case .signedIn = container.auth.state else {
+            XCTFail("expected signed in, got \(container.auth.state)")
+            return
+        }
+        XCTAssertTrue(vm.password.isEmpty)
+    }
+
+    private static func bodyText(_ req: URLRequest) -> String {
+        if let body = req.httpBody, let text = String(data: body, encoding: .utf8) {
+            return text
+        }
+        guard let stream = req.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buf, maxLength: buf.count)
+            if n > 0 { data.append(buf, count: n) } else { break }
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
 }

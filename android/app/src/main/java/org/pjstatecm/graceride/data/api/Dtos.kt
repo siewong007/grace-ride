@@ -134,6 +134,14 @@ data class TurnstileConfigDto(
 data class PasskeyStartReq(val email: String, val turnstile_token: String? = null)
 
 @Serializable
+data class PasswordLoginReq(
+    val email: String,
+    val password: String,
+    val code: String? = null,
+    val turnstile_token: String? = null,
+)
+
+@Serializable
 data class PasskeyStart(val challenge_id: String, val options: JsonObject)
 
 @Serializable

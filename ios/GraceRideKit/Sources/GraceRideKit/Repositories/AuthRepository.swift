@@ -301,6 +301,18 @@ public final class AuthRepository {
         try await refresh(throwOnError: true)
     }
 
+    public func passwordLogin(email: String, password: String, code: String?, turnstileToken: String?) async throws {
+        let trimmedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTurnstile = turnstileToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try await api.passwordLogin(PasswordLoginReq(
+            email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password,
+            code: (trimmedCode?.isEmpty == false) ? trimmedCode : nil,
+            turnstileToken: (trimmedTurnstile?.isEmpty == false) ? trimmedTurnstile : nil
+        ))
+        try await refresh(throwOnError: true)
+    }
+
     public func passkeyReauthStart() async throws -> PasskeyStart {
         try await api.passkeyReauthStart()
     }

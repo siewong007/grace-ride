@@ -27,6 +27,10 @@ pub(crate) use reports::has_global_report_scope;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/admin/dashboard", get(dashboard))
+        .route(
+            "/admin/users/{id}/passkey-reset",
+            post(super::passkey_reset::issue),
+        )
         .route("/admin/users", get(members::list_users))
         .route("/admin/users/{id}", put(members::update_user))
         .route(

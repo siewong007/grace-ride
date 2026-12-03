@@ -33,7 +33,14 @@ interface ServerPasskeyOptions {
 export const passkeySupported = () => typeof window !== 'undefined' && !!window.PublicKeyCredential;
 
 export async function registerPasskey(label?: string, email?: string) {
-  const { challenge_id, options } = await post<{ challenge_id: string; options: ServerPasskeyOptions }>('/auth/passkey/register/start');
+  await enrollPasskey('/auth/passkey/register', {}, label);
+  if (email) saveDevicePasskey(email);
+}
+
+export const resetPasskey = (token: string) => enrollPasskey('/auth/passkey/reset', { token });
+
+async function enrollPasskey(path: string, body: { token?: string }, label?: string) {
+  const { challenge_id, options } = await post<{ challenge_id: string; options: ServerPasskeyOptions }>(`${path}/start`, body);
   const pk = options.publicKey;
   const cred = (await navigator.credentials.create({
     publicKey: {
@@ -56,10 +63,7 @@ export async function registerPasskey(label?: string, email?: string) {
     },
     extensions: cred.getClientExtensionResults(),
   };
-  await post('/auth/passkey/register/finish', { challenge_id, credential, label });
-  if (email) {
-    saveDevicePasskey(email);
-  }
+  await post(`${path}/finish`, { ...body, challenge_id, credential, label });
 }
 
 /** Asks the browser for a passkey assertion and posts it to `finishPath`. */

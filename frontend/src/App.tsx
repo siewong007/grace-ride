@@ -41,6 +41,7 @@ const namedRoute = <M extends Record<string, unknown>, K extends keyof M>(
     return { default: mod[key] as ComponentType };
   });
 
+const ResetPasskey = lazyRoute(() => import('./pages/ResetPasskey'), ['auth']);
 const Invite = lazyRoute(() => import('./pages/Invite'), ['invite']);
 const Visit = lazyRoute(() => import('./pages/Visit'), ['visit']);
 const CarePass = lazyRoute(() => import('./pages/CarePass'), ['visit']);
@@ -133,6 +134,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/licences" element={page(<Licenses />)} />
+        <Route path="/reset-passkey" element={page(<ResetPasskey />)} />
         <Route path="/invite/:token" element={page(<Invite />)} />
         {/* A visitor's ride: no account, outside the signed-in app. */}
         <Route path="/visit/:token" element={page(<Visit />)} />

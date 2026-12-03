@@ -30,6 +30,10 @@ import org.pjstatecm.graceride.platform.BiometricSignResult
 
 data class LoginUiState(
     val email: String = "",
+    val passwordMode: Boolean = false,
+    val password: String = "",
+    val totpCode: String = "",
+    val needsTotp: Boolean = false,
     val signingIn: Boolean = false,
     val error: String? = null,
     @param:StringRes @get:StringRes val errorRes: Int? = null,
@@ -129,6 +133,35 @@ class LoginViewModel(
 
     fun setEmail(value: String) {
         _state.value = _state.value.copy(email = value, error = null, errorRes = null)
+    }
+
+    fun setPassword(value: String) {
+        _state.value = _state.value.copy(password = value, error = null, errorRes = null)
+    }
+
+    fun setTotpCode(value: String) {
+        _state.value = _state.value.copy(totpCode = value, error = null, errorRes = null)
+    }
+
+    fun showPasswordForm() {
+        _state.value = _state.value.copy(
+            passwordMode = true,
+            error = null,
+            errorRes = null,
+            noPasskeyHint = false,
+        )
+    }
+
+    fun showPasskeyForm() {
+        _state.value = _state.value.copy(
+            passwordMode = false,
+            password = "",
+            totpCode = "",
+            needsTotp = false,
+            error = null,
+            errorRes = null,
+            noPasskeyHint = false,
+        )
     }
 
     fun loadDevUsers() {
@@ -405,6 +438,88 @@ class LoginViewModel(
                 throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message ?: context.getString(R.string.login_failed))
+            } finally {
+                _state.value = _state.value.copy(signingIn = false)
+            }
+        }
+    }
+
+    /**
+     * Email and password sign-in for Play, and for Huawei HMS devices that have no Play Services.
+     * The login screen keeps this behind the redirect line so passkey stays the obvious path.
+     */
+    fun signInWithPassword(turnstileToken: String? = null) {
+        if (_state.value.signingIn) return
+        val email = _state.value.email.trim()
+        val password = _state.value.password
+        if (email.isEmpty() || !email.contains('@')) {
+            _state.value = _state.value.copy(error = null, errorRes = R.string.login_email_required, noPasskeyHint = false)
+            return
+        }
+        if (password.isEmpty()) {
+            _state.value = _state.value.copy(error = null, errorRes = R.string.login_password_required, noPasskeyHint = false)
+            return
+        }
+        val code = _state.value.totpCode.trim()
+        if (_state.value.needsTotp && code.isEmpty()) {
+            _state.value = _state.value.copy(error = null, errorRes = R.string.login_totp_required, noPasskeyHint = false)
+            return
+        }
+        if (_state.value.turnstileEnabled && turnstileToken.isNullOrBlank()) {
+            _state.value = _state.value.copy(
+                error = null,
+                errorRes = null,
+                noPasskeyHint = false,
+                turnstilePrompted = true,
+                turnstileAction = "password_login",
+            )
+            return
+        }
+        _state.value = _state.value.copy(
+            signingIn = true,
+            error = null,
+            errorRes = null,
+            noPasskeyHint = false,
+            turnstilePrompted = false,
+        )
+        viewModelScope.launch {
+            try {
+                awaitTurnstileConfigIfPending()
+                if (_state.value.turnstileEnabled && turnstileToken.isNullOrBlank()) {
+                    _state.value = _state.value.copy(
+                        turnstilePrompted = true,
+                        turnstileAction = "password_login",
+                    )
+                    return@launch
+                }
+                container.auth.passwordLogin(
+                    email = email,
+                    password = password,
+                    code = code.ifBlank { null },
+                    turnstileToken = turnstileToken,
+                )
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    container.secureStore.putString("last_email", email)
+                }
+                _state.value = _state.value.copy(password = "", totpCode = "")
+            } catch (e: ApiException) {
+                if (e.code == "TOTP_REQUIRED") {
+                    _state.value = _state.value.copy(needsTotp = true, error = e.message, errorRes = null)
+                } else if (e.code == "TURNSTILE_REQUIRED" && turnstileToken.isNullOrBlank() && fetchTurnstileConfig()) {
+                    _state.value = _state.value.copy(
+                        turnstilePrompted = true,
+                        turnstileAction = "password_login",
+                    )
+                } else {
+                    _state.value = _state.value.copy(error = e.message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    error = e.message?.takeIf { it.isNotBlank() },
+                    errorRes = if (e.message.isNullOrBlank()) R.string.login_failed else null,
+                )
             } finally {
                 _state.value = _state.value.copy(signingIn = false)
             }

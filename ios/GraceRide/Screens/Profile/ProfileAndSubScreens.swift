@@ -409,6 +409,12 @@ public struct ProfileScreen: View {
                     onOpenWeb("/admin/traffic")
                 }
             }
+            if me.can("admin_members") && me.can("admin_recovery", act: "update")
+                && !Set(me.roles).isDisjoint(with: ["superadmin", "president", "vice_president", "admin"]) {
+                navRow(icon: "key", title: L10n.tr("profile_web_passkey_resets", lang: lang)) {
+                    onOpenWeb("/admin/members")
+                }
+            }
             if Routes.canManageSettlements(me) {
                 navRow(icon: "doc.text.magnifyingglass", title: L10n.tr("profile_settlements", lang: lang)) {
                     onOpenWeb("/settlements")

@@ -7,6 +7,10 @@ public final class LoginViewModel {
     private let container: AppContainer
 
     public var email: String = ""
+    public var passwordMode: Bool = false
+    public var password: String = ""
+    public var totpCode: String = ""
+    public var needsTotp: Bool = false
     public var signingIn: Bool = false
     public var error: String?
     public var errorKey: String?
@@ -17,6 +21,7 @@ public final class LoginViewModel {
     public var turnstileEnabled: Bool = false
     public var turnstileSiteKey: String?
     public var turnstilePrompted: Bool = false
+    public var turnstileAction: String = "passkey_login"
 
     public init(container: AppContainer, devAvailable: Bool? = nil) {
         self.container = container
@@ -50,6 +55,35 @@ public final class LoginViewModel {
         email = value
         error = nil
         errorKey = nil
+    }
+
+    public func setPassword(_ value: String) {
+        password = value
+        error = nil
+        errorKey = nil
+    }
+
+    public func setTotpCode(_ value: String) {
+        totpCode = value
+        error = nil
+        errorKey = nil
+    }
+
+    public func showPasswordForm() {
+        passwordMode = true
+        error = nil
+        errorKey = nil
+        noPasskeyHint = false
+    }
+
+    public func showPasskeyForm() {
+        passwordMode = false
+        password = ""
+        totpCode = ""
+        needsTotp = false
+        error = nil
+        errorKey = nil
+        noPasskeyHint = false
     }
 
     public func loadDevUsers() async {
@@ -102,6 +136,7 @@ public final class LoginViewModel {
             error = nil
             errorKey = nil
             noPasskeyHint = false
+            turnstileAction = "passkey_login"
             turnstilePrompted = true
             return
         }
@@ -129,6 +164,68 @@ public final class LoginViewModel {
             }
         } catch let e as ApiException {
             error = e.message
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    public func signInWithPassword(turnstileToken: String? = nil) async {
+        if signingIn { return }
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanEmail.isEmpty || !cleanEmail.contains("@") {
+            error = nil
+            errorKey = "login_email_required"
+            return
+        }
+        if password.isEmpty {
+            error = nil
+            errorKey = "login_password_required"
+            return
+        }
+        let cleanCode = totpCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needsTotp && cleanCode.isEmpty {
+            error = nil
+            errorKey = "login_totp_required"
+            return
+        }
+        if turnstileEnabled && (turnstileToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            error = nil
+            errorKey = nil
+            turnstileAction = "password_login"
+            turnstilePrompted = true
+            return
+        }
+        signingIn = true
+        error = nil
+        errorKey = nil
+        turnstilePrompted = false
+        defer { signingIn = false }
+        do {
+            try await container.auth.passwordLogin(
+                email: cleanEmail,
+                password: password,
+                code: cleanCode.isEmpty ? nil : cleanCode,
+                turnstileToken: turnstileToken
+            )
+            container.secureStore.putString("last_email", cleanEmail)
+            password = ""
+            totpCode = ""
+            container.realtimeStream.onAuthChanged()
+        } catch let e as ApiException {
+            if e.code == "TOTP_REQUIRED" {
+                needsTotp = true
+                error = e.message
+            } else if e.code == "TURNSTILE_REQUIRED" {
+                await loadTurnstileConfig()
+                if turnstileEnabled {
+                    turnstileAction = "password_login"
+                    turnstilePrompted = true
+                } else {
+                    error = e.message
+                }
+            } else {
+                error = e.message
+            }
         } catch {
             self.error = error.localizedDescription
         }

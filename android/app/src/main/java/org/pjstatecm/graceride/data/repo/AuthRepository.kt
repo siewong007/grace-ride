@@ -23,6 +23,7 @@ import org.pjstatecm.graceride.data.api.DevUser
 import org.pjstatecm.graceride.data.api.LogoutReq
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.OkResponse
+import org.pjstatecm.graceride.data.api.PasswordLoginReq
 import org.pjstatecm.graceride.data.api.PasskeyFinishReq
 import org.pjstatecm.graceride.data.api.PasskeyStart
 import org.pjstatecm.graceride.data.api.PasskeyStartReq
@@ -250,6 +251,30 @@ class AuthRepository(
         apiCall(bus) {
             api.passkeyLoginFinish(
                 PasskeyFinishReq(challengeId, apiJson.parseToJsonElement(credentialJson))
+            )
+        }
+        biometric?.markAppUnlocked()
+        withContext(NonCancellable) {
+            refresh(throwOnError = true)
+            me?.let { m ->
+                withContext(Dispatchers.IO) {
+                    biometric?.clearStaleEnrollmentIfOtherUser(m.id)
+                    biometric?.offerOptInIfEligible(m.id)
+                }
+            }
+        }
+    }
+
+    /** Password sign-in. Does not use Play Services, so Huawei HMS devices can use it. */
+    suspend fun passwordLogin(email: String, password: String, code: String? = null, turnstileToken: String? = null) {
+        apiCall(bus) {
+            api.passwordLogin(
+                PasswordLoginReq(
+                    email = email.trim(),
+                    password = password,
+                    code = code?.trim()?.ifBlank { null },
+                    turnstile_token = turnstileToken?.trim()?.ifBlank { null },
+                )
             )
         }
         biometric?.markAppUnlocked()

@@ -66,6 +66,11 @@ data class AdminMembersUiState(
     val saveError: String? = null,
     val batchBusy: Boolean = false,
 
+    val passkeyResetBusy: Boolean = false,
+    val passkeyResetUrl: String? = null,
+    val passkeyResetAwaitingSecond: Boolean = false,
+    val passkeyResetError: String? = null,
+
     // Invites tab
     val invites: List<AdminInviteDto> = emptyList(),
     val invitesLoading: Boolean = false,
@@ -544,6 +549,31 @@ class AdminMembersViewModel(
 
     fun dismissCreatedInviteUrl() {
         _state.update { it.copy(lastCreatedInviteUrl = null) }
+    }
+
+    fun issuePasskeyReset(id: Long) {
+        if (_state.value.passkeyResetBusy) return
+        _state.update { it.copy(passkeyResetBusy = true, passkeyResetError = null) }
+        viewModelScope.launch {
+            container.admin.issuePasskeyReset(id)
+                .onSuccess { res ->
+                    _state.update {
+                        it.copy(
+                            passkeyResetBusy = false,
+                            passkeyResetUrl = res.url,
+                            passkeyResetAwaitingSecond = res.awaitingSecond,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(passkeyResetBusy = false, passkeyResetError = err.message) }
+                }
+        }
+    }
+
+    fun dismissPasskeyReset() {
+        if (_state.value.passkeyResetBusy) return
+        _state.update { it.copy(passkeyResetUrl = null, passkeyResetAwaitingSecond = false, passkeyResetError = null) }
     }
 
     // ---- Recovery ----

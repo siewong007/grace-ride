@@ -554,6 +554,14 @@
     <string name="notif_pref_saved">通知偏好已保存</string>
     <string name="login_email">电邮地址</string>
     <string name="login_email_required">请先输入您的电邮地址。</string>
+    <string name="login_redirect_continue">若是页面重定向到这里，请继续。</string>
+    <string name="login_use_passkey">改用通行密钥</string>
+    <string name="login_password_label">密码</string>
+    <string name="login_password_required">请输入密码。</string>
+    <string name="login_submit">登录</string>
+    <string name="login_totp_label">双重验证码或备用码</string>
+    <string name="login_totp_hint">请输入验证器上的 6 位数字，或 8 位备用码。</string>
+    <string name="login_totp_required">请输入验证码或备用码。</string>
     <string name="login_server_url">API 服务器（调试）</string>
     <string name="login_apply_server">应用服务器</string>
     <string name="login_invalid_server">请输入有效的 http:// 或 https:// 服务器地址。</string>
@@ -2140,4 +2148,8 @@
     <plurals name="traffic_live_trips_plural">
         <item quantity="other">%d 位接送中</item>
     </plurals>
+    <string name="members_passkey_reset">生成通行密钥重设链接</string>
+    <string name="members_passkey_reset_verify">请先核实此成员的身份。</string>
+    <string name="members_passkey_reset_second">请由另一位有权限的负责人打开此成员资料并确认重设。</string>
+    <string name="members_passkey_reset_copy">复制重设链接</string>
 </resources>

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,8 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -216,14 +219,48 @@ fun LoginScreen(
                         null
                     },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { vm.signInWithPasskey(context) }),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = if (state.passwordMode) ImeAction.Next else ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (state.passwordMode) vm.signInWithPassword() else vm.signInWithPasskey(context)
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (state.passwordMode) {
+                    OutlinedTextField(
+                        value = state.password,
+                        onValueChange = vm::setPassword,
+                        label = { Text(stringResource(R.string.login_password_label)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = if (state.needsTotp) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { vm.signInWithPassword() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (state.needsTotp) {
+                        OutlinedTextField(
+                            value = state.totpCode,
+                            onValueChange = vm::setTotpCode,
+                            label = { Text(stringResource(R.string.login_totp_label)) },
+                            supportingText = { Text(stringResource(R.string.login_totp_hint)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { vm.signInWithPassword() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
                 Button(
                     onClick = {
                         UiHaptics.confirm(view)
-                        vm.signInWithPasskey(context)
+                        if (state.passwordMode) vm.signInWithPassword() else vm.signInWithPasskey(context)
                     },
                     enabled = !state.signingIn,
                     colors = graceRidePrimaryButtonColors(),
@@ -231,13 +268,15 @@ fun LoginScreen(
                 ) {
                     if (state.signingIn) {
                         InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                    } else if (state.passwordMode) {
+                        Text(stringResource(R.string.login_submit))
                     } else {
                         Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(Spacing.xs))
                         Text(stringResource(R.string.login_passkey))
                     }
                 }
-                if (state.noPasskeyHint) {
+                if (state.noPasskeyHint && !state.passwordMode) {
                     Text(
                         stringResource(R.string.login_no_passkey),
                         style = MaterialTheme.typography.bodyMedium,
@@ -299,6 +338,22 @@ fun LoginScreen(
             }
         }
 
+        TextButton(
+            onClick = { if (state.passwordMode) vm.showPasskeyForm() else vm.showPasswordForm() },
+            enabled = !state.signingIn,
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        ) {
+            Text(
+                stringResource(
+                    if (state.passwordMode) R.string.login_use_passkey else R.string.login_redirect_continue,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.height(Spacing.md))
         Row(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -430,6 +485,7 @@ fun LoginScreen(
                 when (state.turnstileAction) {
                     "biometric_login" -> vm.signInWithBiometrics(context, token)
                     "recovery_request" -> vm.submitRecovery(token)
+                    "password_login" -> vm.signInWithPassword(token)
                     else -> vm.signInWithPasskey(context, token)
                 }
             },

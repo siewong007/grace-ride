@@ -23,7 +23,7 @@ import './styles.css';
 function scrubSentryUrl(raw: string): string {
   return raw
     .replace(/(\/(?:visit|care|invite)\/)[^/?#]+/g, '$1[REDACTED]')
-    .replace(/\?.*$/, '');
+    .replace(/[?#].*$/, '');
 }
 
 if (import.meta.env.VITE_SENTRY_DSN) {

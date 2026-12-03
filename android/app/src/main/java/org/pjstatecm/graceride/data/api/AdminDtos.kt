@@ -30,6 +30,7 @@ data class AdminUserDto(
     val status: String = "active",
     @SerialName("created_at") val createdAt: String = "",
     val passkeys: Long = 0,
+    @SerialName("can_reset_passkey") val canResetPasskey: Boolean = false,
     val groups: String = "",
     @SerialName("photo_file_id") val photoFileId: Long? = null,
     @SerialName("avatar_color") val avatarColor: String? = null,

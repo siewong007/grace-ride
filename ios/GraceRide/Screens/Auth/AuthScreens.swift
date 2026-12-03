@@ -66,7 +66,7 @@ public struct LoginScreen: View {
                             }
                         }
 
-                        if vm.noPasskeyHint {
+                        if vm.noPasskeyHint && !vm.passwordMode {
                             CalloutBanner(
                                 tone: .warning,
                                 icon: "person.badge.key.fill",
@@ -74,16 +74,65 @@ public struct LoginScreen: View {
                             )
                         }
 
+                        if vm.passwordMode {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(L10n.tr("login_password_label", lang: lang))
+                                    .font(GrTypography.label)
+                                    .foregroundStyle(GrColors.text)
+                                SecureField(L10n.tr("login_password_label", lang: lang), text: Binding(
+                                    get: { vm.password },
+                                    set: { vm.setPassword($0) }
+                                ))
+                                .textContentType(.password)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(12)
+                                .background(GrColors.surface2)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(GrColors.border, lineWidth: 1)
+                                )
+                            }
+                            if vm.needsTotp {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(L10n.tr("login_totp_label", lang: lang))
+                                        .font(GrTypography.label)
+                                        .foregroundStyle(GrColors.text)
+                                    TextField(L10n.tr("login_totp_hint", lang: lang), text: Binding(
+                                        get: { vm.totpCode },
+                                        set: { vm.setTotpCode($0) }
+                                    ))
+                                    .textContentType(.oneTimeCode)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .padding(12)
+                                    .background(GrColors.surface2)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(GrColors.border, lineWidth: 1)
+                                    )
+                                }
+                            }
+                        }
+
                         Button {
-                            Task { await triggerPasskeyLogin(turnstileToken: nil) }
+                            Task {
+                                if vm.passwordMode {
+                                    await vm.signInWithPassword()
+                                } else {
+                                    await triggerPasskeyLogin(turnstileToken: nil)
+                                }
+                            }
                         } label: {
                             HStack(spacing: 8) {
                                 if vm.signingIn {
                                     ProgressView().tint(.white)
-                                } else {
+                                } else if !vm.passwordMode {
                                     Image(systemName: "person.badge.key.fill")
                                 }
-                                Text(L10n.tr("login_passkey", lang: lang))
+                                Text(L10n.tr(vm.passwordMode ? "login_submit" : "login_passkey", lang: lang))
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -91,6 +140,21 @@ public struct LoginScreen: View {
                         .disabled(vm.signingIn)
                     }
                     .grCard()
+
+                    Button {
+                        if vm.passwordMode {
+                            vm.showPasskeyForm()
+                        } else {
+                            vm.showPasswordForm()
+                        }
+                    } label: {
+                        Text(L10n.tr(vm.passwordMode ? "login_use_passkey" : "login_redirect_continue", lang: lang))
+                            .font(GrTypography.caption)
+                            .foregroundStyle(GrColors.muted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.signingIn)
 
                     if vm.devAvailable {
                         VStack(alignment: .leading, spacing: 12) {
@@ -170,7 +234,13 @@ public struct LoginScreen: View {
                         siteKey: siteKey,
                         lang: lang,
                         onToken: { token in
-                            Task { await triggerPasskeyLogin(turnstileToken: token) }
+                            Task {
+                                if vm.turnstileAction == "password_login" {
+                                    await vm.signInWithPassword(turnstileToken: token)
+                                } else {
+                                    await triggerPasskeyLogin(turnstileToken: token)
+                                }
+                            }
                         },
                         onCancel: {
                             vm.dismissTurnstile()

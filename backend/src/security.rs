@@ -269,6 +269,8 @@ pub async fn rate_limit(State(st): State<AppState>, req: Request, next: Next) ->
         || path.starts_with("/api/auth/biometric/reauth/")
     {
         Some(("reauth", 20, 300))
+    } else if path.starts_with("/api/auth/passkey/reset/") {
+        Some(("passkey_reset", 20, 300))
     } else if path.starts_with("/api/auth/passkey/register/")
         || path.starts_with("/api/auth/biometric/register/")
         || path == "/api/auth/totp/setup"
@@ -437,6 +439,8 @@ fn lock_bypass_path(path: &str) -> bool {
         || path == "/auth/dev-users"
         || path == "/auth/dev-login"
         || path == "/auth/recovery-request"
+        || path == "/auth/passkey/reset/start"
+        || path == "/auth/passkey/reset/finish"
         || path == "/auth/passkey/reauth/start"
         || path == "/auth/passkey/reauth/finish"
         || path.starts_with("/auth/passkey/login")

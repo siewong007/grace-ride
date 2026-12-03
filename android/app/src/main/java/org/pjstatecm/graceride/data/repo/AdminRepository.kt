@@ -76,6 +76,9 @@ class AdminRepository(
     suspend fun revokeInvite(id: Long): Result<Unit> =
         runSuspendCatching { apiCall(bus) { api.revokeAdminInvite(id) }; Unit }
 
+    suspend fun issuePasskeyReset(id: Long): Result<ApproveRecoveryResDto> =
+        runSuspendCatching { apiCall(bus) { api.issuePasskeyReset(id) } }
+
     suspend fun recoveryRequests(): Result<List<RecoveryRequestDto>> =
         runSuspendCatching { apiCall(bus) { api.adminRecovery() } }
 

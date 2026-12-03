@@ -38,6 +38,8 @@ import org.pjstatecm.graceride.ui.screens.events.EventActionNotice
 import org.pjstatecm.graceride.ui.screens.events.EventDetailViewModel
 import org.pjstatecm.graceride.ui.screens.events.EventsViewModel
 import org.pjstatecm.graceride.ui.screens.home.HomeViewModel
+import org.pjstatecm.graceride.R
+import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.ui.screens.login.LoginViewModel
 import org.pjstatecm.graceride.ui.screens.profile.DriverSettingsViewModel
 import org.pjstatecm.graceride.ui.screens.profile.ProfileViewModel
@@ -184,6 +186,39 @@ class ViewModelTest {
         vm.devLogin("nobody@example.org")
         val state = vm.state.awaitUntil { !it.signingIn && it.error != null }
         assertEquals("No such demo account", state.error)
+    }
+
+    @Test fun passwordLoginStaysHiddenUntilRedirectAndThenAcceptsTotp() = runBlocking {
+        val vm = LoginViewModel(container, devAvailable = false)
+        assertFalse(vm.state.value.passwordMode)
+        vm.showPasswordForm()
+        vm.setEmail("member@example.org")
+        vm.signInWithPassword()
+        val missing = vm.state.awaitUntil { it.errorRes != null }
+        assertEquals(R.string.login_password_required, missing.errorRes)
+        assertEquals(0, server.requestCount)
+
+        vm.setPassword("GraceRide2026!")
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Enter the code","code":"TOTP_REQUIRED"}"""))
+        vm.signInWithPassword()
+        val needsCode = vm.state.awaitUntil { it.needsTotp && !it.signingIn }
+        assertEquals("Enter the code", needsCode.error)
+        val first = server.takeRequest()
+        assertEquals("/api/auth/login", first.path)
+        val firstBody = first.body.readUtf8()
+        assertTrue(firstBody.contains("member@example.org"))
+        assertFalse(firstBody.contains("123456"))
+
+        vm.setTotpCode("123456")
+        server.enqueue(json("""{"ok":true}"""))
+        server.enqueue(json(Fixtures.ME_MEMBER))
+        vm.signInWithPassword()
+        vm.state.awaitUntil { !it.signingIn }
+        assertTrue(container.auth.state.value is AuthState.SignedIn)
+        val second = server.takeRequest()
+        assertEquals("/api/auth/login", second.path)
+        assertTrue(second.body.readUtf8().contains("123456"))
+        assertEquals("/api/auth/me", server.takeRequest().path)
     }
 
     @Test fun homeSplitsTodayAndUpcomingDrives() = runBlocking {

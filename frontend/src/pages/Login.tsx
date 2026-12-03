@@ -498,14 +498,6 @@ export default function Login() {
                     {t('useSavedPasskey', { email: devicePasskey.email })}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="link-btn"
-                  disabled={anyBusy}
-                  onClick={() => switchMode('password')}
-                >
-                  {t('loginWithPassword')}
-                </button>
                 {passkeySupported() && (
                   <button type="button" className="link-btn" disabled={anyBusy} onClick={openRecoveryModal}>
                     {t('emailRecovery')}
@@ -522,6 +514,14 @@ export default function Login() {
 
               <div className="auth-footnote">
                 <p className="muted small no-margin">{t('passkeyHelp')}</p>
+                <button
+                  type="button"
+                  className="auth-redirect-word"
+                  disabled={anyBusy}
+                  onClick={() => switchMode('password')}
+                >
+                  {t('redirectContinue')}
+                </button>
                 <Link to="/terms" className="small">{t('title', { ns: 'terms' })}</Link>
               </div>
             </form>
