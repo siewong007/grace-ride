@@ -429,6 +429,13 @@ ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
 | Chrome → Cloudflare | 14:47:26 | 22:47:26 | Chrome reported `X25519MLKEM768` on the HTTP 200 `/api/health` request with Ray ID `a6435dd41ca913e3-KUL`. |
 | Cloudflare → Caddy | 14:48:12 | 22:48:12 | The VPS capture matched a Cloudflare source IPv6 address and the Grace Ride hostname to Caddy’s ServerHello on the same TCP connection. Caddy selected group `4588` (`0x11ec`, `X25519MLKEM768`). |
 
+**Post-deployment verification, December 4, 2026.** After commit `fc2fbd2` deployed, both hops for `graceride.saliminn.my` negotiated `X25519MLKEM768` on separate connections.
+
+| Hop | Time (UTC) | Time (Malaysia, UTC+8) | Evidence |
+| --- | --- | --- | --- |
+| Chrome → Cloudflare | 03:13:44 | 11:13:44 | Chrome reported `X25519MLKEM768` over HTTP/3 on a fresh `/api/health` request. It returned HTTP 200 with Ray ID `a647a30c6efa9a8c-KUL`. |
+| Cloudflare → Caddy | 03:13:44 | 11:13:44 | The VPS capture matched a Cloudflare source IPv6 address and the Grace Ride hostname to Caddy’s TLS 1.3 ServerHello. Caddy selected group `4588` (`0x11ec`, `X25519MLKEM768`). |
+
 **Test real clients.** Use a test account. Record the OS, browser or app version, time, and pass/fail for each client. Confirm a fresh authenticated request reaches the origin using the request logs or Caddy access log. A cached screen can appear healthy while the API is unreachable.
 
 | Client | Connectivity check |
