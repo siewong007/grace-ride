@@ -53,6 +53,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -148,10 +153,13 @@ fun SavedAddressesScreen(container: AppContainer, nav: NavHostController) {
         showSheet = true
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.saved_addresses_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(
@@ -546,6 +554,7 @@ private fun SavedAddressSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -803,6 +812,7 @@ private fun SavedAddressSheet(
     if (confirmDelete && editing != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.saved_addresses_remove)) },
             text = { Text(stringResource(R.string.saved_addresses_remove_confirm)) },
             confirmButton = {

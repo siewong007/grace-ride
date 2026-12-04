@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -27,6 +28,7 @@ import org.pjstatecm.graceride.data.api.LiveDriversDto
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.RideChangeDraftDto
 import org.pjstatecm.graceride.data.api.TrafficEventPlanItemDto
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.notifications.RealtimeEvent
@@ -72,6 +74,7 @@ data class TrafficHubUiState(
     val liveData: LiveDriversDto? = null,
     val liveLoading: Boolean = false,
     val liveError: String? = null,
+    val liveFocusDriverId: Long? = null,
     val liveFocusPoint: Pair<Double, Double>? = null,
     val liveUpdatedAtMs: Long? = null,
 
@@ -113,6 +116,8 @@ class TrafficHubViewModel(
     val state: StateFlow<TrafficHubUiState> = _state.asStateFlow()
     private var tabJob: Job? = null
     private var searchJob: Job? = null
+    private var liveJob: Job? = null
+    private var areaPhotosJob: Job? = null
 
     init {
         loadAllInitial()
@@ -133,8 +138,12 @@ class TrafficHubViewModel(
     fun syncMe(me: Me?) {
         val currentTab = resolvePermittedTab(_state.value.tab, me)
         val currentAreaTab = resolvePermittedAreaTab(_state.value.areaSubTab, me)
-        if (_state.value.me != me || currentTab != _state.value.tab || currentAreaTab != _state.value.areaSubTab) {
+        val tabChanged = currentTab != _state.value.tab
+        if (_state.value.me != me || tabChanged || currentAreaTab != _state.value.areaSubTab) {
             _state.value = _state.value.copy(me = me, tab = currentTab, areaSubTab = currentAreaTab)
+            if (tabChanged) {
+                refreshActive(silent = true)
+            }
         }
     }
 
@@ -157,9 +166,12 @@ class TrafficHubViewModel(
         tabJob?.cancel()
         tabJob = viewModelScope.launch {
             if (!silent) _state.value = _state.value.copy(refreshing = true)
-            refreshStats(passive = silent)
-            loadForTab(_state.value.tab, silent = silent)
-            if (!silent) _state.value = _state.value.copy(refreshing = false)
+            try {
+                refreshStats(passive = silent)
+                loadForTab(_state.value.tab, silent = silent)
+            } finally {
+                _state.value = _state.value.copy(refreshing = false)
+            }
         }
     }
 
@@ -176,7 +188,7 @@ class TrafficHubViewModel(
         when (tab) {
             "plans" -> loadPlans(silent)
             "rides" -> if (_state.value.ridesView == "drafts") loadRideDrafts(silent) else loadAdminRides(page = _state.value.ridesPage.page, silent = silent)
-            "live" -> loadLive(silent)
+            "live" -> loadLiveInternal(silent)
             "areas" -> loadAreasData(silent)
         }
     }
@@ -303,6 +315,7 @@ class TrafficHubViewModel(
     }
 
     fun goToRidesPage(page: Int) {
+        searchJob?.cancel()
         tabJob?.cancel()
         tabJob = viewModelScope.launch {
             loadAdminRides(page = page.coerceAtLeast(1), silent = false)
@@ -474,27 +487,45 @@ class TrafficHubViewModel(
     // ---- Live ----
 
     fun loadLive(silent: Boolean = false) {
-        viewModelScope.launch {
-            if (!silent && _state.value.liveData == null) {
-                _state.value = _state.value.copy(liveLoading = true, liveError = null)
-            }
-            container.traffic.adminLive()
-                .onSuccess { dto ->
-                    _state.value = _state.value.copy(
-                        liveData = dto,
-                        liveLoading = false,
-                        liveError = null,
-                        liveUpdatedAtMs = System.currentTimeMillis(),
-                    )
-                }
-                .onFailure { err ->
-                    _state.value = _state.value.copy(liveLoading = false, liveError = err.message)
-                }
+        liveJob?.cancel()
+        liveJob = viewModelScope.launch {
+            loadLiveInternal(silent)
         }
     }
 
-    fun focusLiveDriver(point: Pair<Double, Double>?) {
-        _state.value = _state.value.copy(liveFocusPoint = point)
+    private suspend fun loadLiveInternal(silent: Boolean) {
+        if (!silent && _state.value.liveData == null) {
+            _state.value = _state.value.copy(liveLoading = true, liveError = null)
+        }
+        container.traffic.adminLive()
+            .onSuccess { dto ->
+                val focusId = _state.value.liveFocusDriverId
+                val updatedFocus = focusId?.let { id ->
+                    dto.drivers.firstOrNull { it.driverId == id }?.let { d ->
+                        val lat = d.lat
+                        val lng = d.lng
+                        if (lat != null && lng != null && lat.isFinite() && lng.isFinite() && !(lat == 0.0 && lng == 0.0)) {
+                            lat to lng
+                        } else {
+                            null
+                        }
+                    }
+                }
+                _state.value = _state.value.copy(
+                    liveData = dto,
+                    liveLoading = false,
+                    liveError = null,
+                    liveFocusPoint = updatedFocus ?: if (focusId == null) null else _state.value.liveFocusPoint,
+                    liveUpdatedAtMs = System.currentTimeMillis(),
+                )
+            }
+            .onFailure { err ->
+                _state.value = _state.value.copy(liveLoading = false, liveError = err.message)
+            }
+    }
+
+    fun focusLiveDriver(driverId: Long?, point: Pair<Double, Double>?) {
+        _state.value = _state.value.copy(liveFocusDriverId = driverId, liveFocusPoint = point)
     }
 
     // ---- Areas, Photos & Fares ----
@@ -516,7 +547,8 @@ class TrafficHubViewModel(
         if (_state.value.selectedAreaId != areaId) {
             _state.value = _state.value.copy(selectedAreaId = areaId, areaPhotos = null, areaPhotosError = null)
         }
-        viewModelScope.launch {
+        areaPhotosJob?.cancel()
+        areaPhotosJob = viewModelScope.launch {
             loadPhotosForArea(areaId)
         }
     }
@@ -527,7 +559,7 @@ class TrafficHubViewModel(
         }
         val me = _state.value.me ?: container.auth.me
         coroutineScope {
-            val areasDef = async { runCatching { container.rides.areas(forceRefresh = true) } }
+            val areasDef = async { runSuspendCatching { container.rides.areas(forceRefresh = true) } }
             val faresDef = async {
                 if (me?.can("admin_fares") == true) container.traffic.areaFares() else null
             }
@@ -562,18 +594,22 @@ class TrafficHubViewModel(
         )
         container.traffic.areaPhotos(areaId)
             .onSuccess { dto ->
-                _state.value = _state.value.copy(
-                    areaPhotos = dto,
-                    areaPhotosLoading = false,
-                    areaPhotosError = null,
-                )
+                if (_state.value.selectedAreaId == null || _state.value.selectedAreaId == areaId) {
+                    _state.value = _state.value.copy(
+                        areaPhotos = dto,
+                        areaPhotosLoading = false,
+                        areaPhotosError = null,
+                    )
+                }
             }
             .onFailure { err ->
-                _state.value = _state.value.copy(
-                    areaPhotosLoading = false,
-                    areaPhotosError = if (_state.value.areaPhotos?.area?.id != areaId) err.message else null,
-                    message = if (_state.value.areaPhotos?.area?.id == areaId) err.message else _state.value.message,
-                )
+                if (_state.value.selectedAreaId == null || _state.value.selectedAreaId == areaId) {
+                    _state.value = _state.value.copy(
+                        areaPhotosLoading = false,
+                        areaPhotosError = if (_state.value.areaPhotos?.area?.id != areaId) err.message else null,
+                        message = if (_state.value.areaPhotos?.area?.id == areaId) err.message else _state.value.message,
+                    )
+                }
             }
     }
 
@@ -584,7 +620,11 @@ class TrafficHubViewModel(
             val uploaded = container.traffic.uploadPhotoFile(bytes, fileName, mimeType)
             uploaded.onSuccess { fileRef ->
                 container.traffic.addAreaPhoto(areaId, fileRef.id, caption)
-                    .onSuccess { loadPhotosForArea(areaId) }
+                    .onSuccess {
+                        runSuspendCatching { container.rides.areas(forceRefresh = true) }
+                            .onSuccess { list -> _state.value = _state.value.copy(areas = list) }
+                        loadPhotosForArea(areaId)
+                    }
                     .onFailure { err -> _state.value = _state.value.copy(message = err.message) }
             }.onFailure { err ->
                 _state.value = _state.value.copy(message = err.message)
@@ -627,7 +667,11 @@ class TrafficHubViewModel(
         _state.value = _state.value.copy(areasBusy = true)
         viewModelScope.launch {
             container.traffic.deleteAreaPhoto(areaId, photoId)
-                .onSuccess { loadPhotosForArea(areaId) }
+                .onSuccess {
+                    runSuspendCatching { container.rides.areas(forceRefresh = true) }
+                        .onSuccess { list -> _state.value = _state.value.copy(areas = list) }
+                    loadPhotosForArea(areaId)
+                }
                 .onFailure { err -> _state.value = _state.value.copy(message = err.message) }
             _state.value = _state.value.copy(areasBusy = false)
         }

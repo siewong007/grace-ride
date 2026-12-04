@@ -1,5 +1,7 @@
 package org.pjstatecm.graceride.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,11 +24,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.Me
@@ -52,28 +59,30 @@ private data class OnboardingStepItem(
 @Composable
 fun PendingChecklistCard(me: Me, modifier: Modifier = Modifier) {
     val c = LocalStatusColors.current
-    val steps = listOf(
-        OnboardingStepItem(
-            titleRes = R.string.onboarding_joined,
-            hintRes = null,
-            state = OnboardingStepState.DONE,
-        ),
-        OnboardingStepItem(
-            titleRes = R.string.onboarding_passkey,
-            hintRes = R.string.onboarding_passkey_hint,
-            state = if (me.passkeyCount > 0 || me.biometricCount > 0) OnboardingStepState.DONE else OnboardingStepState.TODO,
-        ),
-        OnboardingStepItem(
-            titleRes = R.string.onboarding_photo,
-            hintRes = R.string.onboarding_photo_hint,
-            state = if (me.photoFileId != null) OnboardingStepState.DONE else OnboardingStepState.TODO,
-        ),
-        OnboardingStepItem(
-            titleRes = R.string.onboarding_review,
-            hintRes = R.string.onboarding_review_hint,
-            state = OnboardingStepState.WAITING,
-        ),
-    )
+    val steps = remember(me.passkeyCount, me.biometricCount, me.photoFileId) {
+        listOf(
+            OnboardingStepItem(
+                titleRes = R.string.onboarding_joined,
+                hintRes = null,
+                state = OnboardingStepState.DONE,
+            ),
+            OnboardingStepItem(
+                titleRes = R.string.onboarding_passkey,
+                hintRes = R.string.onboarding_passkey_hint,
+                state = if (me.passkeyCount > 0 || me.biometricCount > 0) OnboardingStepState.DONE else OnboardingStepState.TODO,
+            ),
+            OnboardingStepItem(
+                titleRes = R.string.onboarding_photo,
+                hintRes = R.string.onboarding_photo_hint,
+                state = if (me.photoFileId != null) OnboardingStepState.DONE else OnboardingStepState.TODO,
+            ),
+            OnboardingStepItem(
+                titleRes = R.string.onboarding_review,
+                hintRes = R.string.onboarding_review_hint,
+                state = OnboardingStepState.WAITING,
+            ),
+        )
+    }
 
     OutlinedCard(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -183,52 +192,59 @@ fun OnboardingChecklistCard(
     val canJoinEvents = me.can("events")
     val isDriver = me.can("drive")
 
-    val steps = buildList {
-        if (canBookRide) {
-            add(
-                OnboardingStepItem(
-                    titleRes = R.string.onboarding_place,
-                    hintRes = R.string.onboarding_place_hint,
-                    state = if (hasSavedPlace) OnboardingStepState.DONE else OnboardingStepState.TODO,
-                    route = AppRoute.SavedAddresses,
-                ),
-            )
-        }
-        if (canJoinEvents) {
-            add(
-                OnboardingStepItem(
-                    titleRes = R.string.onboarding_event,
-                    hintRes = R.string.onboarding_event_hint,
-                    state = if (hasEvent) OnboardingStepState.DONE else OnboardingStepState.TODO,
-                    route = AppRoute.Events,
-                ),
-            )
-        }
-        if (canBookRide) {
-            add(
-                OnboardingStepItem(
-                    titleRes = R.string.onboarding_ride,
-                    hintRes = R.string.onboarding_ride_hint,
-                    state = if (hasRide) OnboardingStepState.DONE else OnboardingStepState.TODO,
-                    route = AppRoute.RideNew(),
-                ),
-            )
-        }
-        if (isDriver) {
-            add(
-                OnboardingStepItem(
-                    titleRes = R.string.onboarding_car,
-                    hintRes = R.string.onboarding_car_hint,
-                    state = if (hasVehicle) OnboardingStepState.DONE else OnboardingStepState.TODO,
-                    route = AppRoute.DriverSettings,
-                ),
-            )
+    val steps = remember(canBookRide, canJoinEvents, isDriver, hasSavedPlace, hasEvent, hasRide, hasVehicle) {
+        buildList {
+            if (canBookRide) {
+                add(
+                    OnboardingStepItem(
+                        titleRes = R.string.onboarding_place,
+                        hintRes = R.string.onboarding_place_hint,
+                        state = if (hasSavedPlace) OnboardingStepState.DONE else OnboardingStepState.TODO,
+                        route = AppRoute.SavedAddresses,
+                    ),
+                )
+            }
+            if (canJoinEvents) {
+                add(
+                    OnboardingStepItem(
+                        titleRes = R.string.onboarding_event,
+                        hintRes = R.string.onboarding_event_hint,
+                        state = if (hasEvent) OnboardingStepState.DONE else OnboardingStepState.TODO,
+                        route = AppRoute.Events,
+                    ),
+                )
+            }
+            if (canBookRide) {
+                add(
+                    OnboardingStepItem(
+                        titleRes = R.string.onboarding_ride,
+                        hintRes = R.string.onboarding_ride_hint,
+                        state = if (hasRide) OnboardingStepState.DONE else OnboardingStepState.TODO,
+                        route = AppRoute.RideNew(),
+                    ),
+                )
+            }
+            if (isDriver) {
+                add(
+                    OnboardingStepItem(
+                        titleRes = R.string.onboarding_car,
+                        hintRes = R.string.onboarding_car_hint,
+                        state = if (hasVehicle) OnboardingStepState.DONE else OnboardingStepState.TODO,
+                        route = AppRoute.DriverSettings,
+                    ),
+                )
+            }
         }
     }
     if (steps.isEmpty()) return
 
     val doneCount = steps.count { it.state == OnboardingStepState.DONE }
-    val progress = (doneCount.toFloat() / steps.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val targetProgress = (doneCount.toFloat() / steps.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(260),
+        label = "onboarding_progress",
+    )
 
     OutlinedCard(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -252,7 +268,10 @@ fun OnboardingChecklistCard(
                     )
                 }
                 TextButton(
-                    onClick = onHide,
+                    onClick = {
+                        UiHaptics.tick(view)
+                        onHide()
+                    },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(R.string.onboarding_hide))
@@ -260,7 +279,7 @@ fun OnboardingChecklistCard(
             }
 
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { animatedProgress },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -270,8 +289,11 @@ fun OnboardingChecklistCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            val doneA11y = stringResource(R.string.onboarding_step_done_a11y)
+            val todoA11y = stringResource(R.string.onboarding_step_todo_a11y)
             steps.forEachIndexed { idx, step ->
                 if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val isDone = step.state == OnboardingStepState.DONE
                 Surface(
                     onClick = {
                         step.route?.let {
@@ -280,6 +302,9 @@ fun OnboardingChecklistCard(
                         }
                     },
                     color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.semantics {
+                        stateDescription = if (isDone) doneA11y else todoA11y
+                    },
                 ) {
                     Row(
                         Modifier
@@ -289,12 +314,12 @@ fun OnboardingChecklistCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
-                        val icon = if (step.state == OnboardingStepState.DONE) {
+                        val icon = if (isDone) {
                             Icons.Outlined.CheckCircle
                         } else {
                             Icons.Outlined.RadioButtonUnchecked
                         }
-                        val tint = if (step.state == OnboardingStepState.DONE) {
+                        val tint = if (isDone) {
                             c.success
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -305,6 +330,8 @@ fun OnboardingChecklistCard(
                                 stringResource(step.titleRes),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
+                                color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
                             )
                             step.hintRes?.let { h ->
                                 Text(

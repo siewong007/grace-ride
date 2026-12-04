@@ -1,5 +1,6 @@
 package org.pjstatecm.graceride.ui.screens.help
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,9 +72,11 @@ import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
+import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.LoadingView
 import org.pjstatecm.graceride.ui.components.SectionHeader
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
@@ -92,13 +96,24 @@ fun HelpGuideEditorScreen(
     val context = LocalContext.current
     val view = LocalView.current
     var editorLang by remember { mutableStateOf(if (Locale.getDefault().language == "zh") "zh" else "en") }
-    var pickingStepKey by remember { mutableStateOf<Long?>(null) }
+    var pickingStepKey by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var dirty by rememberSaveable(key) { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+
+    val handleBack: () -> Unit = {
+        if (dirty && !state.saving) confirmDiscard = true else nav.popBackStack()
+        Unit
+    }
+    BackHandler(enabled = dirty && !state.saving) { confirmDiscard = true }
 
     val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val stepKey = pickingStepKey
         pickingStepKey = null
-        if (uri != null && stepKey != null) vm.uploadStepImage(context, stepKey, uri)
+        if (uri != null && stepKey != null) {
+            dirty = true
+            vm.uploadStepImage(context, stepKey, uri)
+        }
     }
 
     LaunchedEffect(state.deleted) {
@@ -112,6 +127,7 @@ fun HelpGuideEditorScreen(
     }
 
     val missingMsg = stringResource(R.string.help_guide_required)
+    val slugInvalidMsg = stringResource(R.string.help_guide_slug_invalid)
 
     Scaffold(
         topBar = {
@@ -124,7 +140,7 @@ fun HelpGuideEditorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = { nav.popBackStack() }) {
+                    IconButton(onClick = handleBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
                     }
                 },
@@ -161,11 +177,11 @@ fun HelpGuideEditorScreen(
                             Button(
                                 onClick = {
                                     UiHaptics.confirm(view)
-                                    vm.save(missingMsg)
+                                    vm.save(missingMsg, slugInvalidMsg)
                                 },
                                 enabled = !state.saving,
                                 colors = graceRidePrimaryButtonColors(),
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp),
                             ) {
                                 if (state.saving) InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
                                 else Text(stringResource(R.string.common_save))
@@ -180,11 +196,20 @@ fun HelpGuideEditorScreen(
             LoadingView(Modifier.padding(padding))
             return@Scaffold
         }
+        if (state.error != null && state.guideId == null && state.slug.isBlank() && key != null) {
+            ErrorView(
+                message = state.error ?: "",
+                onRetry = { vm.load(key) },
+                modifier = Modifier.padding(padding),
+            )
+            return@Scaffold
+        }
         val c = LocalStatusColors.current
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(Spacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -210,7 +235,10 @@ fun HelpGuideEditorScreen(
 
             OutlinedTextField(
                 value = state.slug,
-                onValueChange = { v -> vm.update { it.copy(slug = v) } },
+                onValueChange = { v ->
+                    dirty = true
+                    vm.update { it.copy(slug = v) }
+                },
                 label = { Text(stringResource(R.string.help_guide_slug)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -223,6 +251,7 @@ fun HelpGuideEditorScreen(
                         selected = state.audience == k,
                         onClick = {
                             UiHaptics.tick(view)
+                            dirty = true
                             vm.update { it.copy(audience = k) }
                         },
                         shape = SegmentedButtonDefaults.itemShape(idx, opts.size),
@@ -241,6 +270,7 @@ fun HelpGuideEditorScreen(
                         role = Role.Switch,
                         onValueChange = { p ->
                             UiHaptics.tick(view)
+                            dirty = true
                             vm.update { it.copy(published = p) }
                         },
                     ),
@@ -284,28 +314,40 @@ fun HelpGuideEditorScreen(
             if (editorLang == "en") {
                 OutlinedTextField(
                     value = state.titleEn,
-                    onValueChange = { v -> vm.update { it.copy(titleEn = v) } },
+                    onValueChange = { v ->
+                        dirty = true
+                        vm.update { it.copy(titleEn = v) }
+                    },
                     label = { Text(stringResource(R.string.help_guide_title_en)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = state.summaryEn,
-                    onValueChange = { v -> vm.update { it.copy(summaryEn = v) } },
+                    onValueChange = { v ->
+                        dirty = true
+                        vm.update { it.copy(summaryEn = v) }
+                    },
                     label = { Text(stringResource(R.string.help_guide_summary_en)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 OutlinedTextField(
                     value = state.titleZh,
-                    onValueChange = { v -> vm.update { it.copy(titleZh = v) } },
+                    onValueChange = { v ->
+                        dirty = true
+                        vm.update { it.copy(titleZh = v) }
+                    },
                     label = { Text(stringResource(R.string.help_guide_title_zh)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = state.summaryZh,
-                    onValueChange = { v -> vm.update { it.copy(summaryZh = v) } },
+                    onValueChange = { v ->
+                        dirty = true
+                        vm.update { it.copy(summaryZh = v) }
+                    },
                     label = { Text(stringResource(R.string.help_guide_summary_zh)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -351,14 +393,20 @@ fun HelpGuideEditorScreen(
                         if (editorLang == "en") {
                             OutlinedTextField(
                                 value = step.titleEn,
-                                onValueChange = { v -> vm.updateStep(step.localKey) { it.copy(titleEn = v) } },
+                                onValueChange = { v ->
+                                    dirty = true
+                                    vm.updateStep(step.localKey) { it.copy(titleEn = v) }
+                                },
                                 label = { Text(stringResource(R.string.help_guide_step_title_en)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedTextField(
                                 value = step.bodyEn,
-                                onValueChange = { v -> vm.updateStep(step.localKey) { it.copy(bodyEn = v) } },
+                                onValueChange = { v ->
+                                    dirty = true
+                                    vm.updateStep(step.localKey) { it.copy(bodyEn = v) }
+                                },
                                 label = { Text(stringResource(R.string.help_guide_step_body_en)) },
                                 minLines = 2,
                                 modifier = Modifier.fillMaxWidth(),
@@ -366,22 +414,64 @@ fun HelpGuideEditorScreen(
                         } else {
                             OutlinedTextField(
                                 value = step.titleZh,
-                                onValueChange = { v -> vm.updateStep(step.localKey) { it.copy(titleZh = v) } },
+                                onValueChange = { v ->
+                                    dirty = true
+                                    vm.updateStep(step.localKey) { it.copy(titleZh = v) }
+                                },
                                 label = { Text(stringResource(R.string.help_guide_step_title_zh)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedTextField(
                                 value = step.bodyZh,
-                                onValueChange = { v -> vm.updateStep(step.localKey) { it.copy(bodyZh = v) } },
+                                onValueChange = { v ->
+                                    dirty = true
+                                    vm.updateStep(step.localKey) { it.copy(bodyZh = v) }
+                                },
                                 label = { Text(stringResource(R.string.help_guide_step_body_zh)) },
                                 minLines = 2,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            val noteKinds = listOf(
+                                "tip" to R.string.help_guide_note_tip,
+                                "warning" to R.string.help_guide_note_warning,
+                                "important" to R.string.help_guide_note_important,
+                            )
+                            noteKinds.forEachIndexed { kindIdx, (nk, nkRes) ->
+                                SegmentedButton(
+                                    selected = step.noteKind == nk,
+                                    onClick = {
+                                        UiHaptics.tick(view)
+                                        dirty = true
+                                        vm.updateStep(step.localKey) { it.copy(noteKind = nk) }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(kindIdx, noteKinds.size),
+                                    icon = {},
+                                ) {
+                                    Text(stringResource(nkRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = if (editorLang == "en") step.noteEn else step.noteZh,
+                            onValueChange = { v ->
+                                dirty = true
+                                vm.updateStep(step.localKey) {
+                                    if (editorLang == "en") it.copy(noteEn = v) else it.copy(noteZh = v)
+                                }
+                            },
+                            label = { Text(stringResource(R.string.help_guide_step_note_label)) },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         OutlinedTextField(
                             value = step.link,
-                            onValueChange = { v -> vm.updateStep(step.localKey) { it.copy(link = v) } },
+                            onValueChange = { v ->
+                                dirty = true
+                                vm.updateStep(step.localKey) { it.copy(link = v) }
+                            },
                             label = { Text(stringResource(R.string.help_guide_step_link)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -419,6 +509,7 @@ fun HelpGuideEditorScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.common_delete)) },
             text = { Text(stringResource(R.string.help_guide_delete_confirm)) },
             confirmButton = {
@@ -434,6 +525,30 @@ fun HelpGuideEditorScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.common_discard_changes)) },
+            text = { Text(stringResource(R.string.common_discard_changes_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        nav.popBackStack()
+                    },
+                ) {
+                    Text(stringResource(R.string.common_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) {
+                    Text(stringResource(R.string.common_keep_editing))
+                }
             },
         )
     }

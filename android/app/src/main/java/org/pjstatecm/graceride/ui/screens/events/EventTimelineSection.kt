@@ -36,10 +36,11 @@ internal fun buildEventWorkflowNodes(
 ): List<TimelineNode> {
     val nowKl = KlTime.nowStamp()
     val startDt = KlTime.parse(event.startsAt)
+    val isPast = event.startsAt.take(16).replace('T', ' ') < nowKl
     val endedByTime = startDt != null && KlTime.now().isAfter(startDt.plusHours(12))
     val isLiveOrFuture = event.status == "published" && !endedByTime
-    val deadlinePassed = !event.signupDeadline.isNullOrBlank() &&
-        event.signupDeadline.take(16).replace('T', ' ') < nowKl
+    val deadlinePassed = isPast || (!event.signupDeadline.isNullOrBlank() &&
+        event.signupDeadline.take(16).replace('T', ' ') < nowKl)
     val going = signup?.status == "going"
     val hasTransport = event.myRide != null ||
         event.myReturnRide != null ||
@@ -177,19 +178,21 @@ internal fun buildEventWorkflowNodes(
         drivingForEvent = drivingForEvent,
         doneAll = false,
         onOpenRide = onOpenRide,
+        checkinNode = if (event.attendanceEnabled) {
+            val attended = signup.attended == true
+            TimelineNode(
+                id = "wf-checkin",
+                timeLabel = stringResource(R.string.event_workflow_at_venue),
+                title = stringResource(R.string.event_workflow_checkin_title),
+                subtitle = if (attended) null else stringResource(R.string.event_workflow_checkin_hint),
+                kind = TimelineKind.CHECKIN,
+                state = if (attended) TimelineState.DONE else TimelineState.UPCOMING,
+                badge = if (attended) TimelineBadge(stringResource(R.string.event_status_attended), RideStatusKind.ACTIVE) else null,
+            )
+        } else {
+            null
+        },
     )
-    if (event.attendanceEnabled) {
-        val attended = signup.attended == true
-        nodes += TimelineNode(
-            id = "wf-checkin",
-            timeLabel = stringResource(R.string.event_workflow_at_venue),
-            title = stringResource(R.string.event_workflow_checkin_title),
-            subtitle = if (attended) null else stringResource(R.string.event_workflow_checkin_hint),
-            kind = TimelineKind.CHECKIN,
-            state = if (attended) TimelineState.DONE else TimelineState.UPCOMING,
-            badge = if (attended) TimelineBadge(stringResource(R.string.event_status_attended), RideStatusKind.ACTIVE) else null,
-        )
-    }
     return nodes
 }
 
@@ -201,6 +204,7 @@ internal fun buildTransportTimelineNodes(
     drivingForEvent: List<Ride>,
     doneAll: Boolean,
     onOpenRide: (Long) -> Unit,
+    checkinNode: TimelineNode? = null,
 ): List<TimelineNode> {
     val nodes = mutableListOf<TimelineNode>()
     val eventKey = KlTime.sortKey(event.startsAt)
@@ -273,6 +277,10 @@ internal fun buildTransportTimelineNodes(
         eventIcon = event.icon,
         eventKind = event.kind,
     )
+
+    if (checkinNode != null) {
+        nodes += checkinNode
+    }
 
     postDrives.forEach { ride ->
         val riderName = if (ride.isProxy && !ride.proxy?.riderName.isNullOrBlank()) ride.proxy!!.riderName else ride.passenger.name

@@ -24,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import org.pjstatecm.graceride.data.api.Area
 import org.pjstatecm.graceride.data.api.DriverVehicleReq
 import org.pjstatecm.graceride.data.api.ProxyRiderReq
@@ -65,7 +66,7 @@ class ViewModelTest {
     }
 
     @After fun teardown() {
-        server.shutdown()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 
@@ -298,24 +299,35 @@ class ViewModelTest {
             "area":{"id":2,"name":"PJ"},"destination":"Church","event":{"id":21,"title":"Prayer Meeting"},
             "passenger":{"id":4,"name":"C"}}"""
 
-        server.enqueue(json("[$ev1,$ev2]"))
-        server.enqueue(json("[$r1,$r2,$r3]"))
+        val paths = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val rawPath = request.path ?: ""
+                paths += rawPath
+                return when {
+                    rawPath.startsWith("/api/events?scope=past") -> json("[]")
+                    rawPath.startsWith("/api/events?scope=upcoming") -> json("[$ev1,$ev2]")
+                    rawPath.startsWith("/api/driver/requests") -> json("[$r1,$r2,$r3]")
+                    rawPath.startsWith("/api/rides") -> json("[$r1]")
+                    rawPath.startsWith("/api/driver/schedule") -> json("[$r3]")
+                    else -> json("[]")
+                }
+            }
+        }
 
         val vm = EventsViewModel(container)
         val state = vm.state.awaitUntil { !it.loading }
-        assertEquals("/api/events?scope=upcoming", server.takeRequest().path)
-        assertEquals("/api/driver/requests?mine_areas=true", server.takeRequest().path)
+        assertTrue(paths.contains("/api/events?scope=upcoming"))
+        assertTrue(paths.contains("/api/driver/requests?mine_areas=true"))
         assertEquals(mapOf(20L to 2, 21L to 1), state.requestsByEvent)
 
         // My schedule: upcoming events + my rides + my driving schedule
-        server.enqueue(json("[$ev1,$ev2]"))
-        server.enqueue(json("[$r1]"))
-        server.enqueue(json("[$r3]"))
+        paths.clear()
         vm.setTab(1)
         val scheduleState = vm.state.awaitUntil { !it.loading && it.tab == 1 }
-        assertEquals("/api/events?scope=upcoming", server.takeRequest().path)
-        assertTrue(server.takeRequest().path!!.startsWith("/api/rides"))
-        assertTrue(server.takeRequest().path!!.startsWith("/api/driver/schedule"))
+        assertTrue(paths.contains("/api/events?scope=upcoming"))
+        assertTrue(paths.any { it.startsWith("/api/rides") })
+        assertTrue(paths.any { it.startsWith("/api/driver/schedule") })
         assertEquals(2, scheduleState.events.size)
         assertEquals(1, scheduleState.myRides.size)
         assertEquals(1, scheduleState.myDrives.size)
@@ -323,10 +335,10 @@ class ViewModelTest {
         vm.selectDay("2026-11-29")
         assertEquals("2026-11-29", vm.state.value.selectedDay)
 
-        server.enqueue(json("[]"))
+        paths.clear()
         vm.setTab(2)
         val pastState = vm.state.awaitUntil { !it.loading && it.tab == 2 }
-        assertEquals("/api/events?scope=past", server.takeRequest().path)
+        assertTrue(paths.contains("/api/events?scope=past"))
         assertTrue(pastState.requestsByEvent.isEmpty())
         assertTrue(pastState.myRides.isEmpty())
         assertEquals("all", pastState.selectedDay)

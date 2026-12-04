@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -37,6 +38,7 @@ data class DriveHubUiState(
     val error: String? = null,
     val actionError: String? = null,
     val claimedNotice: Boolean = false,
+    val claimConflictNotice: Boolean = false,
     val queuedOffline: List<QueuedRideAction> = emptyList(),
     val offlineSyncing: Boolean = false,
 )
@@ -145,26 +147,50 @@ class DriveHubViewModel(private val container: AppContainer) : ViewModel() {
                     offline = e.status == 0,
                     error = if (e.status == 0) null else e.message,
                 )
+            } catch (e: CancellationException) {
+                throw e
             }
+        }
+    }
+
+    fun refreshRouteCockpit() {
+        if (container.auth.me?.can("drive", "view") != true) return
+        viewModelScope.launch {
+            runSuspendCatching { container.rides.driverRoute().route }
+                .onSuccess { fetched ->
+                    if (!LiveTripLocationService.isJourneyLive(fetched) && LiveTripLocationService.isSharing.value) {
+                        container.appContext?.let { LiveTripLocationService.stop(it, notifyServer = false) }
+                    }
+                    _state.value = _state.value.copy(route = fetched)
+                }
         }
     }
 
     fun claim(rideId: Long) {
         if (_state.value.busyRideId != null) return
-        _state.value = _state.value.copy(busyRideId = rideId, actionError = null, claimedNotice = false)
+        _state.value = _state.value.copy(busyRideId = rideId, actionError = null, claimedNotice = false, claimConflictNotice = false)
         viewModelScope.launch {
             try {
                 container.rides.claimRide(rideId)
                 _state.value = _state.value.copy(busyRideId = null, claimedNotice = true)
                 load(first = false)
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(busyRideId = null, actionError = e.message)
+                val conflict = e.status == 409 || e.code == "RIDE_STATUS_CHANGED"
+                _state.value = _state.value.copy(
+                    busyRideId = null,
+                    claimConflictNotice = conflict,
+                    actionError = e.message,
+                )
+                if (conflict) load(first = false)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(busyRideId = null)
+                throw e
             }
         }
     }
 
     fun clearClaimedNotice() {
-        _state.value = _state.value.copy(claimedNotice = false)
+        _state.value = _state.value.copy(claimedNotice = false, claimConflictNotice = false)
     }
 
     fun clearError() {

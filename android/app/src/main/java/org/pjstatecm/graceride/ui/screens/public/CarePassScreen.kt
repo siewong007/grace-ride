@@ -24,7 +24,7 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,12 +49,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
@@ -63,6 +69,7 @@ import org.pjstatecm.graceride.ui.components.AdaptiveTwoColumnRow
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.GraceRideLiveMap
+import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.LiveMapPoint
 import org.pjstatecm.graceride.ui.components.LoadingView
 import org.pjstatecm.graceride.ui.components.MapMarkerKind
@@ -90,6 +97,19 @@ fun CarePassScreen(
     val view = LocalView.current
     val snackbar = remember { SnackbarHostState() }
     val statusColors = LocalStatusColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isOnline by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
+    val fontScale = LocalDensity.current.fontScale
+
+    LaunchedEffect(lifecycleOwner, isOnline, state.closedError) {
+        if (state.closedError || !isOnline) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(15_000L)
+                vm.refresh(initial = false)
+            }
+        }
+    }
 
     val toastText = state.toastRes?.let { stringResource(it) }
     LaunchedEffect(toastText) {
@@ -117,8 +137,11 @@ fun CarePassScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { UiHaptics.tick(view); vm.refresh(initial = true) }) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_retry))
+                    IconButton(onClick = {
+                        UiHaptics.tick(view)
+                        vm.refresh(initial = state.status == null, userInitiated = true)
+                    }) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_refresh))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -153,46 +176,80 @@ fun CarePassScreen(
                                 colors = graceRidePrimaryButtonColors(),
                                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                             ) {
-                                Text(
-                                    stringResource(R.string.care_rider_ready, activeCare.riderName.ifBlank { activeCare.label }),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                if (state.updating) {
+                                    InlineButtonSpinner()
+                                } else {
+                                    Text(
+                                        stringResource(R.string.care_rider_ready, activeCare.riderName.ifBlank { activeCare.label }),
+                                        maxLines = if (fontScale >= 1.2f) 2 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                            ) {
-                                activeCare.driver?.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                            val driverPhone = activeCare.driver?.phone?.takeIf { it.isNotBlank() }
+                            if (fontScale >= 1.25f && driverPhone != null) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                ) {
                                     FilledTonalButton(
                                         onClick = {
                                             UiHaptics.tick(view)
-                                            dialPhone(context, phone)
+                                            dialPhone(context, driverPhone)
                                         },
-                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                     ) {
                                         Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(Spacing.xxs))
+                                        Text(stringResource(R.string.visit_call_driver), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            UiHaptics.tick(view)
+                                            vm.sendReadiness("delayed_5m")
+                                        },
+                                        enabled = !state.updating,
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                    ) {
+                                        Text(stringResource(R.string.visit_late), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                ) {
+                                    if (driverPhone != null) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                UiHaptics.tick(view)
+                                                dialPhone(context, driverPhone)
+                                            },
+                                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(Spacing.xxs))
+                                            Text(
+                                                stringResource(R.string.visit_call_driver),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            UiHaptics.tick(view)
+                                            vm.sendReadiness("delayed_5m")
+                                        },
+                                        enabled = !state.updating,
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                                    ) {
                                         Text(
-                                            stringResource(R.string.visit_call_driver),
+                                            stringResource(R.string.visit_late),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        UiHaptics.tick(view)
-                                        vm.sendReadiness("delayed_5m")
-                                    },
-                                    enabled = !state.updating,
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.visit_late),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                 }
                             }
                         }
@@ -226,14 +283,29 @@ fun CarePassScreen(
                     compactHorizontalPadding = 0.dp,
                     modifier = Modifier.fillMaxSize().padding(padding),
                 ) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = Spacing.sm),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        contentPadding = PaddingValues(top = Spacing.sm, bottom = Spacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    PullToRefreshBox(
+                        isRefreshing = state.isRefreshing,
+                        onRefresh = { vm.refresh(initial = false, userInitiated = true) },
+                        modifier = Modifier.fillMaxSize(),
                     ) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = Spacing.sm),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            contentPadding = PaddingValues(top = Spacing.sm, bottom = Spacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        ) {
+                            if (state.staleWarning || !isOnline) {
+                                item(key = "stale_banner") {
+                                    CalloutBanner(
+                                        icon = Icons.Outlined.WarningAmber,
+                                        text = stringResource(R.string.error_network),
+                                        containerColor = statusColors.warningSoft,
+                                        contentColor = statusColors.warning,
+                                    )
+                                }
+                            }
                         val headerCard: @Composable () -> Unit = {
                             OutlinedCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -258,10 +330,17 @@ fun CarePassScreen(
                                         RideStatusPill(care.status)
                                     }
                                     if (care.leg == "return") {
-                                        AssistChip(
-                                            onClick = {},
-                                            label = { Text(stringResource(R.string.care_return_leg)) },
-                                        )
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = MaterialTheme.shapes.small,
+                                        ) {
+                                            Text(
+                                                stringResource(R.string.care_return_leg),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
+                                            )
+                                        }
                                     }
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -420,6 +499,7 @@ fun CarePassScreen(
                             item { headerCard() }
                             item { routeDriverCard() }
                         }
+                    }
                     }
                 }
             }

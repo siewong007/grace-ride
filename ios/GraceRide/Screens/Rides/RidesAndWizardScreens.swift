@@ -72,7 +72,7 @@ public struct RidesScreen: View {
             }
             .padding()
         }
-        .background(GrColors.bg.ignoresSafeArea())
+        .seasonalCanvasBackground(season: container.effectiveSeasonalTheme, burstDate: container.seasonalBurstDate)
         .navigationTitle(L10n.tr(initialTab == 1 ? "history_title" : "rides_title", lang: lang))
         .toolbar {
             if container.auth.me?.can("rides", act: "create") == true {

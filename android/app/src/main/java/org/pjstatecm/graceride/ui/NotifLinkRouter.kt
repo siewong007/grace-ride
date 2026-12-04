@@ -40,6 +40,7 @@ object NotifLinkRouter {
     fun extractPathFromIntentUri(uriString: String?, extraTrustedHosts: Set<String> = emptySet()): String? {
         val raw = uriString?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+        if (!uri.rawUserInfo.isNullOrEmpty()) return null
         val scheme = uri.scheme?.lowercase() ?: return null
         val host = uri.host?.lowercase() ?: return null
         val rawPath = uri.rawPath.orEmpty().ifEmpty { "/" }
@@ -56,7 +57,8 @@ object NotifLinkRouter {
     fun resolve(link: String?): NotifDestination {
         val raw = link?.trim() ?: return NotifDestination.None
         val clean = Routes.sanitizeCleanPath(raw) ?: return NotifDestination.None
-        val query = raw.substringAfter('?', "").substringBefore('#')
+        val beforeHash = raw.substringBefore('#')
+        val query = beforeHash.substringAfter('?', "")
         val params = if (query.isBlank()) {
             emptyMap()
         } else {
@@ -92,13 +94,13 @@ object NotifLinkRouter {
             return NotifDestination.Native(Routes.eventDetail(id))
         }
         inviteTokenRe.find(clean)?.let {
-            return NotifDestination.Native(Routes.invite(it.groupValues[1]))
+            return NotifDestination.Native(Routes.invite(decodeQueryValue(it.groupValues[1], plusAsSpace = false)))
         }
         visitTokenRe.find(clean)?.let {
-            return NotifDestination.Native(Routes.visit(it.groupValues[1]))
+            return NotifDestination.Native(Routes.visit(decodeQueryValue(it.groupValues[1], plusAsSpace = false)))
         }
         careTokenRe.find(clean)?.let {
-            return NotifDestination.Native(Routes.carePass(it.groupValues[1]))
+            return NotifDestination.Native(Routes.carePass(decodeQueryValue(it.groupValues[1], plusAsSpace = false)))
         }
         settlementEditRe.find(clean)?.let {
             val id = it.groupValues[1].toLongOrNull() ?: return NotifDestination.None
@@ -157,6 +159,7 @@ object NotifLinkRouter {
                     tab = params["tab"]?.takeIf { it in setOf("plans", "rides", "live", "areas") } ?: "plans",
                     view = params["view"]?.takeIf { it in setOf("rides", "drafts") } ?: "rides",
                     areaTab = params["areaTab"]?.takeIf { it in setOf("photos", "fares", "areas") } ?: "photos",
+                    planFilter = params["planFilter"]?.takeIf { it.isNotBlank() },
                 ),
             )
             clean == "/admin/live" -> NotifDestination.Native(Routes.traffic(tab = "live"))
@@ -232,9 +235,15 @@ object NotifLinkRouter {
     fun resolvePublic(link: String?): AppRoute? {
         val raw = link?.trim() ?: return null
         val clean = Routes.sanitizeCleanPath(raw) ?: return null
-        inviteTokenRe.find(clean)?.let { return AppRoute.Invite(it.groupValues[1]) }
-        visitTokenRe.find(clean)?.let { return AppRoute.Visit(it.groupValues[1]) }
-        careTokenRe.find(clean)?.let { return AppRoute.CarePass(it.groupValues[1]) }
+        inviteTokenRe.find(clean)?.let {
+            return AppRoute.Invite(decodeQueryValue(it.groupValues[1], plusAsSpace = false))
+        }
+        visitTokenRe.find(clean)?.let {
+            return AppRoute.Visit(decodeQueryValue(it.groupValues[1], plusAsSpace = false))
+        }
+        careTokenRe.find(clean)?.let {
+            return AppRoute.CarePass(decodeQueryValue(it.groupValues[1], plusAsSpace = false))
+        }
         return when (clean) {
             "/terms" -> AppRoute.TermsPublic
             "/licences", "/licenses" -> AppRoute.Licenses
@@ -272,15 +281,16 @@ object NotifLinkRouter {
             NotifDestination.None -> NotifDestination.None
         }
 
-    private fun decodeQueryValue(raw: String): String {
-        if ('%' !in raw) return raw
-        val out = ArrayList<Byte>(raw.length)
+    private fun decodeQueryValue(raw: String, plusAsSpace: Boolean = true): String {
+        val source = if (plusAsSpace && '+' in raw) raw.replace('+', ' ') else raw
+        if ('%' !in source) return source
+        val out = ArrayList<Byte>(source.length)
         var i = 0
-        while (i < raw.length) {
-            val ch = raw[i]
-            if (ch == '%' && i + 2 < raw.length) {
-                val hi = raw[i + 1].digitToIntOrNull(16)
-                val lo = raw[i + 2].digitToIntOrNull(16)
+        while (i < source.length) {
+            val ch = source[i]
+            if (ch == '%' && i + 2 < source.length) {
+                val hi = source[i + 1].digitToIntOrNull(16)
+                val lo = source[i + 2].digitToIntOrNull(16)
                 if (hi != null && lo != null) {
                     out.add(((hi shl 4) or lo).toByte())
                     i += 3

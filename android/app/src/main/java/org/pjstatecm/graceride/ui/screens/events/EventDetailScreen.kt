@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,8 +106,10 @@ import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.Money
+import org.pjstatecm.graceride.domain.RideStatus
 import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.CalloutBanner
@@ -118,6 +123,7 @@ import org.pjstatecm.graceride.ui.components.StatusPill
 import org.pjstatecm.graceride.ui.components.animatorsEnabled
 import org.pjstatecm.graceride.ui.copyToClipboard
 import org.pjstatecm.graceride.ui.openInMaps
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.shareText
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
@@ -163,12 +169,14 @@ fun EventDetailScreen(
     var walkInOpen by remember { mutableStateOf(false) }
     var walkInQuery by remember { mutableStateOf("") }
     var showDriveRequests by remember { mutableStateOf(false) }
+    var continuousScan by rememberSaveable { mutableStateOf(false) }
+    var lastScannedSuccess by remember { mutableStateOf<String?>(null) }
     val finishDoneMsg = stringResource(R.string.event_finished_done)
     val cancelDoneMsg = stringResource(R.string.event_cancelled_done)
     val qrResetDoneMsg = stringResource(R.string.event_venue_qr_reset_done)
     val driveClaimedMsg = stringResource(R.string.drive_claimed_msg)
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -212,19 +220,42 @@ fun EventDetailScreen(
                 if (res.alreadyAttended) R.string.event_scan_member_already else R.string.event_scan_member_success,
                 name,
             )
-            snackbar.showSnackbar(msg)
-            checkinOrganiserMode = null
+            if (continuousScan) {
+                lastScannedSuccess = msg
+                checkinOrganiserMode = true
+            } else {
+                snackbar.showSnackbar(msg)
+                checkinOrganiserMode = null
+                lastScannedSuccess = null
+            }
             prefillCheckinCode = ""
             vm.clearCheckinResults()
         }
     }
+    LaunchedEffect(state.event?.id, state.event?.status, state.event?.mySignup?.status, me?.id) {
+        val ev = state.event ?: return@LaunchedEffect
+        val startDt = KlTime.parse(ev.startsAt)
+        val isEndedByTime = startDt != null && KlTime.now().isAfter(startDt.plusHours(12))
+        if (ev.status == "published" && !isEndedByTime &&
+            (ev.canManage || ev.mySignup?.status == "going") &&
+            me?.can("rides", "create") == true
+        ) {
+            vm.loadVisitorsAndAreas()
+        }
+    }
+
     LaunchedEffect(state.event?.id, checkinCode, openCheckin) {
         val ev = state.event ?: return@LaunchedEffect
         val startDt = KlTime.parse(ev.startsAt)
-        val endedByTime = startDt != null && KlTime.now().isAfter(startDt.plusHours(12))
+        val now = KlTime.now()
+        val inWindow = if (startDt != null) {
+            !now.isBefore(startDt.minusHours(2)) && !now.isAfter(startDt.plusHours(12))
+        } else {
+            true
+        }
         if (!deepCheckinHandled && (checkinCode != null || openCheckin)) {
             deepCheckinHandled = true
-            if (ev.attendanceEnabled && ev.status == "published" && ev.mySignup?.attended != true && !endedByTime) {
+            if (ev.attendanceEnabled && ev.status == "published" && ev.mySignup?.attended != true && inWindow) {
                 prefillCheckinCode = checkinCode?.trim().orEmpty()
                 checkinOrganiserMode = false
             }
@@ -287,6 +318,88 @@ fun EventDetailScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            val ev = state.event
+            if (!state.loading && ev != null) {
+                val su = ev.mySignup?.takeIf { it.status == "going" || it.status == "waitlist" }
+                val nowKlBar = KlTime.nowStamp()
+                val startDtBar = KlTime.parse(ev.startsAt)
+                val nowBar = KlTime.now()
+                val isPastBar = ev.startsAt.take(16).replace('T', ' ') < nowKlBar
+                val isEndedBar = startDtBar != null && nowBar.isAfter(startDtBar.plusHours(12))
+                val inWindowBar = if (startDtBar != null) {
+                    !nowBar.isBefore(startDtBar.minusHours(2)) && !nowBar.isAfter(startDtBar.plusHours(12))
+                } else {
+                    !isEndedBar
+                }
+                val deadlinePassedBar = !ev.signupDeadline.isNullOrBlank() &&
+                    ev.signupDeadline.take(16).replace('T', ' ') < nowKlBar
+                val isPublishedBar = ev.status == "published"
+                val openBar = isPublishedBar && !isEndedBar
+                val canSignUpBar = isPublishedBar && !isPastBar && !deadlinePassedBar
+                val isGoingBar = su?.status == "going"
+                val hasOutLeg = ev.myRide != null || state.drivingForEvent.isNotEmpty() || su?.selfTransport == true
+                val hasRetLeg = ev.myReturnRide != null || state.drivingForEvent.isNotEmpty() || su?.selfTransport == true
+                val canCreateRideBar = me?.can("rides", "create") == true
+                val showSignupCta = canSignUpBar && su == null
+                val showCheckinCta = ev.attendanceEnabled && isPublishedBar &&
+                    ev.mySignup?.attended != true && me?.status == "active" && inWindowBar
+                val showRideCta = openBar && isGoingBar && canCreateRideBar && (!hasOutLeg || !hasRetLeg)
+                if (showSignupCta || showCheckinCta || showRideCta) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp,
+                        shadowElevation = 4.dp,
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                        ) {
+                            when {
+                                showSignupCta -> Button(
+                                    onClick = { showSignup = true },
+                                    enabled = !state.busy,
+                                    colors = graceRidePrimaryButtonColors(),
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                ) {
+                                    if (state.busy) {
+                                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                    } else {
+                                        Text(stringResource(R.string.event_signup))
+                                    }
+                                }
+                                showCheckinCta -> Button(
+                                    onClick = {
+                                        UiHaptics.tick(view)
+                                        vm.clearCheckinError()
+                                        lastScannedSuccess = null
+                                        checkinOrganiserMode = false
+                                    },
+                                    enabled = !state.busy,
+                                    colors = graceRidePrimaryButtonColors(),
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                ) {
+                                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+                                    Text(stringResource(R.string.event_checkin_btn))
+                                }
+                                showRideCta -> Button(
+                                    onClick = { nav.navigate(AppRoute.RideNew(ev.id)) },
+                                    enabled = !state.busy,
+                                    colors = graceRidePrimaryButtonColors(),
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                ) {
+                                    Icon(Icons.Outlined.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(Spacing.xs))
+                                    Text(stringResource(R.string.ride_request))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
     ) { padding ->
         var lastEvent by remember { mutableStateOf(state.event) }
         if (state.event != null) lastEvent = state.event
@@ -311,8 +424,14 @@ fun EventDetailScreen(
                     val signup = event.mySignup?.takeIf { it.status == "going" || it.status == "waitlist" }
                     val nowKl = KlTime.nowStamp()
                     val startDt = KlTime.parse(event.startsAt)
+                    val nowDt = KlTime.now()
                     val isPast = event.startsAt.take(16).replace('T', ' ') < nowKl
-                    val isEndedByTime = startDt != null && KlTime.now().isAfter(startDt.plusHours(12))
+                    val isEndedByTime = startDt != null && nowDt.isAfter(startDt.plusHours(12))
+                    val inCheckinWindow = if (startDt != null) {
+                        !nowDt.isBefore(startDt.minusHours(2)) && !nowDt.isAfter(startDt.plusHours(12))
+                    } else {
+                        !isEndedByTime
+                    }
                     val deadlinePassed = !event.signupDeadline.isNullOrBlank() &&
                         event.signupDeadline.take(16).replace('T', ' ') < nowKl
                     val isPublished = event.status == "published"
@@ -320,11 +439,16 @@ fun EventDetailScreen(
                     val canSignUp = isPublished && !isPast && !deadlinePassed
                     val myRide = event.myRide
                     val isGoing = signup?.status == "going"
-                    val hasTransport = myRide != null ||
-                        event.myReturnRide != null ||
+                    val hasOutboundLeg = myRide != null ||
                         state.drivingForEvent.isNotEmpty() ||
                         signup?.selfTransport == true
+                    val hasReturnLeg = event.myReturnRide != null ||
+                        state.drivingForEvent.isNotEmpty() ||
+                        signup?.selfTransport == true
+                    val hasTransport = hasOutboundLeg || hasReturnLeg
                     val canCreateRide = me?.can("rides", "create") == true
+                    val checkinShownInBottomBar = event.attendanceEnabled && isPublished &&
+                        event.mySignup?.attended != true && me?.status == "active" && inCheckinWindow
                     val timelineNodes = buildEventWorkflowNodes(
                         event = event,
                         signup = signup,
@@ -343,22 +467,27 @@ fun EventDetailScreen(
                             modifier = Modifier.fillMaxSize(),
                             maxWidth = 840.dp,
                         ) {
-                            Column(
-                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.sm),
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(Spacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
                             ) {
                             event.photoFileId?.let { fid ->
-                                AsyncImage(
-                                    model = container.fileUrl(fid),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(180.dp)
-                                        .clip(MaterialTheme.shapes.medium),
-                                )
+                                item(key = "hero-photo-$fid") {
+                                    AsyncImage(
+                                        model = container.fileUrl(fid),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(180.dp)
+                                            .clip(MaterialTheme.shapes.medium),
+                                    )
+                                }
                             }
 
+                            item(key = "hero-header") {
+                                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             // Hero Header
                             Row(
                                 verticalAlignment = Alignment.Top,
@@ -503,31 +632,18 @@ fun EventDetailScreen(
                                 }
                             }
 
-                            if (canSignUp && signup == null) {
-                                Button(
-                                    onClick = { showSignup = true },
-                                    enabled = !state.busy,
-                                    colors = graceRidePrimaryButtonColors(),
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                ) {
-                                    if (state.busy) {
-                                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
-                                    } else {
-                                        Text(stringResource(R.string.event_signup))
-                                    }
-                                }
-                            } else if (isPublished && (isPast || deadlinePassed) && signup == null && !isEndedByTime) {
+                            if (isPublished && (isPast || deadlinePassed) && signup == null && !isEndedByTime) {
                                 Text(
                                     stringResource(R.string.event_signup_closed),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            } else if (open && signup != null) {
+                            } else if (open && signup != null && signup.attended != true) {
                                 OutlinedButton(
                                     onClick = { confirmWithdraw = true },
                                     enabled = !state.busy,
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Text(stringResource(R.string.event_withdraw))
                                 }
@@ -544,7 +660,7 @@ fun EventDetailScreen(
                                     OutlinedButton(
                                         onClick = { UiHaptics.tick(view); vm.setTransport(false) },
                                         enabled = !state.busy,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                     ) {
                                         Text(stringResource(R.string.event_change_transport))
                                     }
@@ -554,35 +670,39 @@ fun EventDetailScreen(
                                 OutlinedButton(
                                     onClick = { UiHaptics.tick(view); vm.setTransport(true) },
                                     enabled = !state.busy,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Text(stringResource(R.string.event_going_own_way))
                                 }
                             }
                             if (open && isGoing && canCreateRide) {
-                                if (!hasTransport) {
-                                    Button(
+                                if ((!hasOutboundLeg || !hasReturnLeg) && (canSignUp || checkinShownInBottomBar)) {
+                                    OutlinedButton(
                                         onClick = { nav.navigate(AppRoute.RideNew(event.id)) },
                                         enabled = !state.busy,
-                                        colors = graceRidePrimaryButtonColors(),
-                                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                     ) {
                                         Icon(Icons.Outlined.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(Spacing.xs))
                                         Text(stringResource(R.string.ride_request))
                                     }
-                                } else {
+                                }
+                                if (hasTransport) {
                                     OutlinedButton(
                                         onClick = { nav.navigate(AppRoute.RideNew(event.id, proxy = true)) },
                                         enabled = !state.busy,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                     ) {
                                         Icon(Icons.Outlined.People, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
                                         Text(stringResource(R.string.event_book_for_family))
                                     }
                                 }
                             }
+                            }
+                            }
 
+                            item(key = "event-details-card") {
+                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             OutlinedCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                     if (event.location.isNotBlank()) {
@@ -684,29 +804,32 @@ fun EventDetailScreen(
                                             color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
-                                } else if (isPublished && me?.status == "active" && !isEndedByTime) {
-                                    Button(
+                                } else if (isPublished && me?.status == "active" && !isEndedByTime && !inCheckinWindow) {
+                                    OutlinedButton(
                                         onClick = {
                                             UiHaptics.tick(view)
                                             vm.clearCheckinError()
                                             checkinOrganiserMode = false
                                         },
                                         enabled = !state.busy,
-                                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                     ) {
                                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
                                         Text(stringResource(R.string.event_checkin_btn))
                                     }
+                                } else if (isPublished && me?.status == "active" && inCheckinWindow) {
+                                    // Self check-in button is docked in Scaffold.bottomBar when in window
                                 }
                                 if (isPublished && event.canManage) {
                                     OutlinedButton(
                                         onClick = {
                                             UiHaptics.tick(view)
                                             vm.clearCheckinError()
+                                            lastScannedSuccess = null
                                             checkinOrganiserMode = true
                                         },
                                         enabled = !state.busy,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                     ) {
                                         Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
                                         Text(stringResource(R.string.event_scan_member_btn))
@@ -720,15 +843,18 @@ fun EventDetailScreen(
                                         UiHaptics.tick(view)
                                         nav.navigate(AppRoute.PlanTransport(event.id))
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Icon(Icons.AutoMirrored.Outlined.AltRoute, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
                                     Text(stringResource(R.string.event_plan_transport))
                                 }
                             }
+                            }
+                            }
 
                             // Inline Drive Requests for Volunteer Drivers
                             if (open && isGoing && me?.can("drive", "create") == true) {
+                                item(key = "drive-requests") {
                                 OutlinedCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -804,31 +930,33 @@ fun EventDetailScreen(
                                         }
                                     }
                                 }
+                                }
                             }
 
                             // Visitor Passes Section
                             if (open && (isGoing || event.canManage) && canCreateRide) {
-                                LaunchedEffect(event.id, event.status) {
-                                    vm.loadVisitorsAndAreas()
-                                }
+                                item(key = "visitor-invites") {
                                 VisitorInvitesSection(
                                     eventTitle = event.title,
                                     eventStartsAt = event.startsAt,
                                     visitors = state.visitors,
                                     areas = state.areas,
                                     busy = state.busy,
+                                    error = state.visitorError,
                                     lastSharePair = state.visitorSharePair,
-                                    onCreateVisitor = vm::createVisitor,
+                                    onCreateVisitor = { req, onOk -> vm.createVisitor(req, onOk) },
                                     onReissueVisitor = vm::reissueVisitor,
                                     onRevokeVisitor = vm::revokeVisitor,
                                     onOpenRide = { rid -> nav.navigate(AppRoute.RideDetail(rid)) },
                                     onDismissSharePair = vm::dismissVisitorShare,
                                     onCopiedToast = { scope.launch { snackbar.showSnackbar(copiedNotice) } },
                                 )
+                                }
                             }
 
-                            // Organiser Management Panel
-                            if (event.canManage) {
+                            // Organiser Management & Signups Panel (Bug #14: read-only roster also visible when canSeeSignups)
+                            if (event.canManage || (event.canSeeSignups && event.status != "draft")) {
+                                item(key = "signups-manage") {
                                 val activeSignups = remember(state.signups) {
                                     state.signups.filter { it.status != "cancelled" }
                                 }
@@ -849,7 +977,9 @@ fun EventDetailScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                stringResource(R.string.event_manage_title),
+                                                stringResource(
+                                                    if (event.canManage) R.string.event_manage_title else R.string.event_signups_title,
+                                                ),
                                                 style = MaterialTheme.typography.titleMedium,
                                             )
                                             if (event.status != "draft" && event.attendanceEnabled) {
@@ -865,6 +995,7 @@ fun EventDetailScreen(
                                             }
                                         }
 
+                                        if (event.canManage) {
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -906,9 +1037,10 @@ fun EventDetailScreen(
                                                 }
                                             }
                                         }
+                                        }
 
                                         if (event.status != "draft") {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            if (event.canManage) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             SectionHeader(
                                                 title = stringResource(R.string.event_signups_title),
                                                 count = activeSignups.size,
@@ -940,10 +1072,19 @@ fun EventDetailScreen(
                                                                 )
                                                             }
                                                         }
+                                                        val rideStatusLabel = row.rideStatus
+                                                            ?.takeIf { it.isNotBlank() }
+                                                            ?.let { rs ->
+                                                                stringResource(
+                                                                    R.string.event_signup_ride_status,
+                                                                    stringResource(RideStatus.labelRes(rs)),
+                                                                )
+                                                            }
                                                         val roleSummary = listOfNotNull(
                                                             if (row.needRide) stringResource(R.string.event_need_ride) else null,
                                                             if (row.offerDrive) stringResource(R.string.event_signup_offers_seats, row.offerSeats.toInt()) else null,
                                                             if (!row.needRide && !row.offerDrive && row.selfTransport) stringResource(R.string.event_going_own_way) else null,
+                                                            rideStatusLabel,
                                                         ).joinToString(" · ")
                                                         if (roleSummary.isNotBlank()) {
                                                             Text(
@@ -952,7 +1093,7 @@ fun EventDetailScreen(
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                             )
                                                         }
-                                                        if (event.attendanceEnabled) {
+                                                        if (event.canManage && event.attendanceEnabled) {
                                                             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                                                 FilterChip(
                                                                     selected = row.attended == 1L,
@@ -977,7 +1118,7 @@ fun EventDetailScreen(
                                             }
                                         }
 
-                                        if (event.status == "published" || event.status == "finished") {
+                                        if (event.canManage && (event.status == "published" || event.status == "finished")) {
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             Text(
                                                 stringResource(R.string.event_after_title),
@@ -1017,7 +1158,7 @@ fun EventDetailScreen(
                                             }
                                         }
 
-                                        if (isPublished || event.status == "draft") {
+                                        if (event.canManage && (isPublished || event.status == "draft")) {
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             FlowRow(
                                                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -1046,6 +1187,7 @@ fun EventDetailScreen(
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                         }
@@ -1073,11 +1215,15 @@ fun EventDetailScreen(
             error = state.checkinError,
             scannerModeForOrganiser = organiserScanMode,
             initialCode = if (organiserScanMode) "" else prefillCheckinCode,
+            lastSuccessText = if (organiserScanMode) lastScannedSuccess else null,
+            continuousScan = continuousScan,
+            onContinuousScanChange = { continuousScan = it },
             onSelfCheckin = vm::selfCheckin,
             onScanMemberPass = vm::scanMemberPass,
             onClearError = vm::clearCheckinError,
             onDismiss = {
                 vm.clearCheckinError()
+                lastScannedSuccess = null
                 checkinOrganiserMode = null
                 prefillCheckinCode = ""
             },
@@ -1097,6 +1243,7 @@ fun EventDetailScreen(
             onDismissRequest = { showSignup = false },
             sheetState = sheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -1277,6 +1424,7 @@ fun EventDetailScreen(
     if (confirmWithdraw) {
         AlertDialog(
             onDismissRequest = { confirmWithdraw = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.event_withdraw)) },
             text = { Text(stringResource(R.string.event_withdraw_confirm)) },
             confirmButton = {
@@ -1292,6 +1440,7 @@ fun EventDetailScreen(
     if (confirmPublish) {
         AlertDialog(
             onDismissRequest = { confirmPublish = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.event_publish)) },
             text = { Text(stringResource(R.string.event_publish_confirm)) },
             confirmButton = {
@@ -1304,6 +1453,7 @@ fun EventDetailScreen(
     if (confirmUnpublish) {
         AlertDialog(
             onDismissRequest = { confirmUnpublish = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.event_unpublish)) },
             text = { Text(stringResource(R.string.event_unpublish_confirm)) },
             confirmButton = {
@@ -1316,6 +1466,7 @@ fun EventDetailScreen(
     if (confirmFinish) {
         AlertDialog(
             onDismissRequest = { confirmFinish = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.event_finish_btn)) },
             text = { Text(stringResource(R.string.event_finish_confirm)) },
             confirmButton = {
@@ -1334,6 +1485,7 @@ fun EventDetailScreen(
     if (confirmCancel) {
         AlertDialog(
             onDismissRequest = { confirmCancel = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.event_cancel_btn)) },
             text = { Text(stringResource(R.string.event_cancel_confirm)) },
             confirmButton = {
@@ -1389,6 +1541,7 @@ fun EventDetailScreen(
         PostEventReimbSheet(
             data = postEventResp,
             busy = state.busy,
+            error = state.postEventError,
             onSubmit = { req ->
                 vm.submitPostEventReimb(req) { count, cents ->
                     context.getString(R.string.event_post_reimb_done, count, Money.rm(cents))

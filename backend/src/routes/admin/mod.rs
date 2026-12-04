@@ -23,6 +23,7 @@ mod reports;
 mod settings;
 
 pub(crate) use reports::has_global_report_scope;
+pub(crate) use settings::get_public_theme;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -80,6 +81,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/admin/settings/system",
             get(settings::get_system_settings).put(settings::update_system_settings),
+        )
+        .route(
+            "/admin/settings/theme",
+            put(settings::update_seasonal_theme),
         )
         .route("/admin/reports/capabilities", get(reports::capabilities))
         .route("/admin/reports/overview", get(reports::overview_report))

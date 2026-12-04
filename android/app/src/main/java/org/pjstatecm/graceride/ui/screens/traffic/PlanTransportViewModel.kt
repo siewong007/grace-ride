@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.filter
 import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.Area
 import org.pjstatecm.graceride.data.api.ArrangeRespDto
@@ -32,8 +33,10 @@ import org.pjstatecm.graceride.data.api.SavePlanDraftReq
 import org.pjstatecm.graceride.data.api.SavePlanReq
 import org.pjstatecm.graceride.data.api.UpdatePlanDraftReq
 import org.pjstatecm.graceride.data.api.VisitorReq
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.PlanLogic
+import org.pjstatecm.graceride.notifications.RealtimeEvent
 import java.util.UUID
 
 enum class PlanNotice {
@@ -66,7 +69,9 @@ data class PlanTransportUiState(
     val postEventData: PostEventDriversDto? = null,
     val postEventLoading: Boolean = false,
     val postEventBusy: Boolean = false,
+    val postEventError: String? = null,
     val showPostEventSheet: Boolean = false,
+    val canApproveLead: Boolean = false,
 ) {
     val activeDraft: PlanDraftDto?
         get() = plan?.drafts?.firstOrNull { it.id == activeDraftId }
@@ -79,9 +84,13 @@ data class PlanTransportUiState(
 
     val isEditable: Boolean
         get() {
-            val d = activeDraft ?: return true
+            val d = activeDraft
+            if (d == null) {
+                val evStatus = plan?.event?.status.orEmpty()
+                return (plan?.canApprove == true || canApproveLead) && evStatus in setOf("published", "finished", "")
+            }
             if (lockedByOther) return false
-            return d.status in setOf("draft", "returned")
+            return if (d.status == "pending_approval") canApproveLead else d.status in setOf("draft", "returned")
         }
 
     val hasUnsavedChanges: Boolean
@@ -100,6 +109,15 @@ class PlanTransportViewModel(
 
     init {
         load(first = true, preferredDraftId = initialDraftId)
+        viewModelScope.launch {
+            container.realtimeStream.events
+                .filter { it != RealtimeEvent.Chat }
+                .collect {
+                    if (!_state.value.hasUnsavedChanges && !_state.value.busy) {
+                        load(first = false, preferredDraftId = _state.value.activeDraftId, keepCurrentEdits = true)
+                    }
+                }
+        }
     }
 
     fun refresh() {
@@ -116,7 +134,7 @@ class PlanTransportViewModel(
             }
             val (planRes, areasList) = coroutineScope {
                 val pDef = async { container.traffic.eventPlan(eventId) }
-                val aDef = async { runCatching { container.rides.areas() }.getOrDefault(emptyList()) }
+                val aDef = async { runSuspendCatching { container.rides.areas() }.getOrDefault(emptyList()) }
                 pDef.await() to aDef.await()
             }
             planRes.onSuccess { dto ->
@@ -149,6 +167,7 @@ class PlanTransportViewModel(
                     refreshing = false,
                     error = null,
                     plan = cleanDto,
+                    canApproveLead = cleanDto.canApprove || (container.auth.me?.canApprovePlan() == true),
                     areas = areasList.ifEmpty { _state.value.areas },
                     activeDraftId = targetDraftId,
                     assign = nextAssign,
@@ -183,15 +202,21 @@ class PlanTransportViewModel(
 
     fun selectVersion(draftId: Long?) {
         val prevDraft = _state.value.activeDraft
+        var plan = _state.value.plan ?: return
         if (prevDraft != null && prevDraft.id != draftId && prevDraft.lockIsMine) {
+            val cleared = prevDraft.copy(lockIsMine = false, lockedBy = null, lockExpiresAt = null)
+            plan = plan.copy(
+                draft = if (plan.draft?.id == cleared.id) cleared else plan.draft,
+                drafts = plan.drafts.map { if (it.id == cleared.id) cleared else it },
+            )
             viewModelScope.launch {
                 container.traffic.releasePlanDraftLock(eventId, prevDraft.id)
             }
         }
-        val plan = _state.value.plan ?: return
         val draft = if (draftId == null) null else plan.drafts.firstOrNull { it.id == draftId }
         val base = baselineAssign(plan, draft)
         _state.value = _state.value.copy(
+            plan = plan,
             activeDraftId = draft?.id,
             assign = base,
             savedBaselineAssign = base,
@@ -209,7 +234,8 @@ class PlanTransportViewModel(
     /** Acquires or verifies our lease lock before mutating an editable draft. */
     private suspend fun ensureLock(): Boolean {
         val draft = _state.value.activeDraft ?: return true
-        if (draft.status !in setOf("draft", "returned")) return false
+        val canEditPending = _state.value.canApproveLead && draft.status == "pending_approval"
+        if (draft.status !in setOf("draft", "returned") && !canEditPending) return false
         if (draft.lockedBy != null && !draft.lockIsMine) {
             load(first = false, preferredDraftId = draft.id, keepCurrentEdits = true)
             return false
@@ -242,7 +268,8 @@ class PlanTransportViewModel(
 
     fun renewLock() {
         val draft = _state.value.activeDraft ?: return
-        if (!draft.lockIsMine || draft.status !in setOf("draft", "returned")) return
+        val canEditPending = _state.value.canApproveLead && draft.status == "pending_approval"
+        if (!draft.lockIsMine || (draft.status !in setOf("draft", "returned") && !canEditPending)) return
         viewModelScope.launch {
             container.traffic.acquirePlanDraftLock(eventId, draft.id, force = false)
                 .onSuccess { mut -> mut.draft?.let { patchDraftInPlan(it) } }
@@ -270,7 +297,7 @@ class PlanTransportViewModel(
         }
     }
 
-    fun assignRide(rideId: Long, driverId: Long?) {
+    fun assignRide(rideId: Long, driverId: Long?, onApplied: () -> Unit = {}) {
         if (!_state.value.isEditable) return
         viewModelScope.launch {
             if (!ensureLock()) return@launch
@@ -281,6 +308,7 @@ class PlanTransportViewModel(
                     assign = next,
                     undoStack = (cur.undoStack + cur.assign).takeLast(30),
                 )
+                onApplied()
             }
         }
     }
@@ -291,7 +319,8 @@ class PlanTransportViewModel(
         viewModelScope.launch {
             if (!ensureLock()) return@launch
             val driversById = plan.drivers.associateBy { it.id }
-            val (next, placed) = PlanLogic.applyLastTime(plan.rides, _state.value.assign, driversById)
+            val effectiveVisitors = PlanLogic.mergeEffectiveVisitors(plan.visitors, _state.value.draftVisitors, driversById)
+            val (next, placed) = PlanLogic.applyLastTime(plan.rides, _state.value.assign, driversById, effectiveVisitors)
             if (placed > 0) {
                 _state.value = _state.value.copy(
                     assign = next,
@@ -307,7 +336,8 @@ class PlanTransportViewModel(
         viewModelScope.launch {
             if (!ensureLock()) return@launch
             val driversById = plan.drivers.associateBy { it.id }
-            val (next, matched) = PlanLogic.applyMatchReturnDrivers(plan.rides, _state.value.assign, driversById)
+            val effectiveVisitors = PlanLogic.mergeEffectiveVisitors(plan.visitors, _state.value.draftVisitors, driversById)
+            val (next, matched) = PlanLogic.applyMatchReturnDrivers(plan.rides, _state.value.assign, driversById, effectiveVisitors)
             if (matched > 0) {
                 _state.value = _state.value.copy(
                     assign = next,
@@ -334,7 +364,7 @@ class PlanTransportViewModel(
                     resp.placed.forEach { p -> next[p.rideId] = p.driverId }
                     _state.value = _state.value.copy(
                         assign = next,
-                        undoStack = (_state.value.undoStack + curAssign).takeLast(30),
+                        undoStack = if (resp.placed.isNotEmpty()) (_state.value.undoStack + curAssign).takeLast(30) else _state.value.undoStack,
                         arrangeDiag = resp,
                     )
                 }
@@ -489,7 +519,11 @@ class PlanTransportViewModel(
                 )
             }
             res.onSuccess { mut ->
-                _state.value = _state.value.copy(visitorsDirty = false, notice = PlanNotice.SAVED)
+                _state.value = _state.value.copy(
+                    savedBaselineAssign = _state.value.assign,
+                    visitorsDirty = false,
+                    notice = PlanNotice.SAVED,
+                )
                 load(first = false, preferredDraftId = mut.draft?.id ?: activeId)
             }.onFailure { err ->
                 _state.value = _state.value.copy(message = err.message)
@@ -518,7 +552,11 @@ class PlanTransportViewModel(
             )
             container.traffic.requestPlanApproval(eventId, req)
                 .onSuccess { mut ->
-                    _state.value = _state.value.copy(visitorsDirty = false, notice = PlanNotice.SAVED)
+                    _state.value = _state.value.copy(
+                        savedBaselineAssign = _state.value.assign,
+                        visitorsDirty = false,
+                        notice = PlanNotice.SAVED,
+                    )
                     load(first = false, preferredDraftId = mut.draftId ?: mut.draft?.id ?: activeId)
                 }
                 .onFailure { err ->
@@ -766,6 +804,12 @@ class PlanTransportViewModel(
         }
     }
 
+    fun restoreStagedVisitorDelete(liveVisitorId: Long) {
+        if (!_state.value.isEditable) return
+        val curList = _state.value.draftVisitors.filterNot { it.liveVisitorId == liveVisitorId && it.op == "delete" }
+        _state.value = _state.value.copy(draftVisitors = curList, visitorsDirty = true)
+    }
+
     fun submitSpecialReimbursement(visitorId: Long, existingReimbId: Long?, amountCents: Long, reason: String) {
         if (_state.value.busy) return
         _state.value = _state.value.copy(busy = true)
@@ -788,21 +832,21 @@ class PlanTransportViewModel(
     // ---- Post-Event Driver Reimbursements ----
 
     fun openPostEventSheet() {
-        _state.value = _state.value.copy(showPostEventSheet = true, postEventLoading = true)
+        _state.value = _state.value.copy(showPostEventSheet = true, postEventLoading = true, postEventError = null)
         viewModelScope.launch {
             container.traffic.postEventDrivers(eventId)
-                .onSuccess { dto -> _state.value = _state.value.copy(postEventData = dto, postEventLoading = false) }
+                .onSuccess { dto -> _state.value = _state.value.copy(postEventData = dto, postEventLoading = false, postEventError = null) }
                 .onFailure { err -> _state.value = _state.value.copy(postEventLoading = false, showPostEventSheet = false, message = err.message) }
         }
     }
 
     fun closePostEventSheet() {
-        _state.value = _state.value.copy(showPostEventSheet = false)
+        _state.value = _state.value.copy(showPostEventSheet = false, postEventError = null)
     }
 
     fun submitPostEventClaims(supperNote: String?, claims: List<PostEventClaimReq>) {
         if (claims.isEmpty() || _state.value.postEventBusy) return
-        _state.value = _state.value.copy(postEventBusy = true)
+        _state.value = _state.value.copy(postEventBusy = true, postEventError = null)
         viewModelScope.launch {
             container.traffic.createPostEventReimbursements(
                 eventId,
@@ -813,11 +857,12 @@ class PlanTransportViewModel(
             ).onSuccess {
                 _state.value = _state.value.copy(
                     postEventBusy = false,
+                    postEventError = null,
                     showPostEventSheet = false,
                     notice = PlanNotice.POST_EVENT_SUBMITTED,
                 )
             }.onFailure { err ->
-                _state.value = _state.value.copy(postEventBusy = false, message = err.message)
+                _state.value = _state.value.copy(postEventBusy = false, postEventError = err.message)
             }
         }
     }

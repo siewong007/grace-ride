@@ -1,27 +1,21 @@
 package org.pjstatecm.graceride.ui.components
 
 
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Matrix as AndroidMatrix
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Path as AndroidPath
-import android.graphics.RadialGradient as AndroidRadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -37,43 +31,32 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.pjstatecm.graceride.R
+import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.theme.Spacing
-import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.hypot
-import kotlin.math.pow
-import kotlin.math.sign
-import kotlin.math.sin
-import kotlin.math.tan
-import kotlin.random.Random
 
 @Composable
 fun grokShapeLabelRes(shape: String): Int = when (shape) {
@@ -152,12 +135,16 @@ fun GrokBotControlsPanel(
     tilePreviewSize: Dp = 44.dp,
     cols: Int = 4,
 ) {
-    var tab by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val view = LocalView.current
+    val swatchSizePx = with(LocalDensity.current) { 38.dp.toPx() }
     val shapeRows = remember(cols) { GrokBotSpec.SHAPES.chunked(cols) }
     val faceRows = remember(cols) { GrokBotSpec.FACES.chunked(cols) }
     val colorRows = remember { GrokBotSpec.COLORS.chunked(6) }
     val moveRows = remember(cols) { GrokBotSpec.MOVES.chunked(cols) }
-    val colorSwatchBrushes = remember {
+    val colorSwatchBrushes = remember(swatchSizePx) {
+        val center = Offset(swatchSizePx * 0.36f, swatchSizePx * 0.30f)
+        val radius = swatchSizePx * 0.92f
         GrokBotSpec.COLORS.associateWith { co ->
             val pal = GrokBotGeometry.COLOR_PALETTES.getValue(co)
             Brush.radialGradient(
@@ -165,8 +152,8 @@ fun GrokBotControlsPanel(
                 0.35f to Color(pal.stopColors[1]),
                 0.75f to Color(pal.stopColors[2]),
                 1f to Color(pal.stopColors[3]),
-                center = Offset(24f, 20f),
-                radius = 64f,
+                center = center,
+                radius = radius,
             )
         }
     }
@@ -175,17 +162,31 @@ fun GrokBotControlsPanel(
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = tab == 0,
-                onClick = { tab = 0 },
+                onClick = {
+                    if (tab != 0) UiHaptics.tick(view)
+                    tab = 0
+                },
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
             ) {
-                Text(stringResource(R.string.studio_look_tab))
+                Text(
+                    stringResource(R.string.studio_look_tab),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             SegmentedButton(
                 selected = tab == 1,
-                onClick = { tab = 1 },
+                onClick = {
+                    if (tab != 1) UiHaptics.tick(view)
+                    tab = 1
+                },
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
             ) {
-                Text(stringResource(R.string.studio_move_tab))
+                Text(
+                    stringResource(R.string.studio_move_tab),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -205,7 +206,10 @@ fun GrokBotControlsPanel(
                         GrokOptionTile(
                             selected = selected,
                             label = stringResource(grokShapeLabelRes(sh)),
-                            onClick = { onSpecChange(spec.copy(shape = sh)) },
+                            onClick = {
+                                UiHaptics.tick(view)
+                                onSpecChange(spec.copy(shape = sh))
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
                             GrokBotCanvas(
@@ -234,7 +238,10 @@ fun GrokBotControlsPanel(
                         GrokOptionTile(
                             selected = selected,
                             label = stringResource(grokFaceLabelRes(fa)),
-                            onClick = { onSpecChange(spec.copy(face = fa)) },
+                            onClick = {
+                                UiHaptics.tick(view)
+                                onSpecChange(spec.copy(face = fa))
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
                             GrokBotCanvas(
@@ -262,27 +269,52 @@ fun GrokBotControlsPanel(
                         val selected = spec.color == co
                         val lightInk = co == "cream" || co == "amber" || co == "grey"
                         val swatchBrush = colorSwatchBrushes.getValue(co)
+                        val colorLabel = stringResource(grokColorLabelRes(co))
+                        val scale by animateFloatAsState(
+                            targetValue = if (selected) 1.08f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "swatchScale",
+                        )
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(swatchBrush)
-                                .clickable(role = Role.RadioButton) { onSpecChange(spec.copy(color = co)) },
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        UiHaptics.tick(view)
+                                        onSpecChange(spec.copy(color = co))
+                                    },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selected) {
-                                Surface(
-                                    color = Color.Transparent,
-                                    shape = CircleShape,
-                                    border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {}
-                                Icon(
-                                    Icons.Outlined.Check,
-                                    contentDescription = stringResource(grokColorLabelRes(co)),
-                                    tint = if (lightInk) Color(0xFF1A1A1A) else Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
+                                    .clip(CircleShape)
+                                    .background(swatchBrush)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Surface(
+                                        color = Color.Transparent,
+                                        shape = CircleShape,
+                                        border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier.fillMaxSize(),
+                                    ) {}
+                                    Icon(
+                                        Icons.Outlined.Check,
+                                        contentDescription = colorLabel,
+                                        tint = if (lightInk) Color(0xFF1A1A1A) else Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -304,7 +336,10 @@ fun GrokBotControlsPanel(
                         GrokOptionTile(
                             selected = selected,
                             label = stringResource(grokMoveLabelRes(mv)),
-                            onClick = { onMoveChange(mv) },
+                            onClick = {
+                                UiHaptics.tick(view)
+                                onMoveChange(mv)
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
                             GrokBotCanvas(
@@ -351,7 +386,7 @@ private fun GrokOptionTile(
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         },
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minHeight = 48.dp).semantics { this.selected = selected },
     ) {
         Column(
             Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp),

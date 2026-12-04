@@ -70,6 +70,7 @@ import coil.compose.AsyncImage
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
+import org.pjstatecm.graceride.domain.Money
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
@@ -157,7 +158,7 @@ fun ReimbursementFormScreen(
                                 },
                                 enabled = !state.submitting && !state.uploadingReceipt,
                                 colors = graceRidePrimaryButtonColors(),
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp),
                             ) {
                                 if (state.submitting) {
                                     InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
@@ -175,10 +176,34 @@ fun ReimbursementFormScreen(
             LoadingView(Modifier.padding(padding))
             return@Scaffold
         }
+        if (state.error != null && state.events.isEmpty() && state.rides.isEmpty() && state.payeeName.isBlank()) {
+            org.pjstatecm.graceride.ui.components.ErrorView(
+                message = state.error ?: "",
+                onRetry = vm::load,
+                modifier = Modifier.padding(padding),
+            )
+            return@Scaffold
+        }
+        val me = (container.auth.state.collectAsStateWithLifecycle().value as? org.pjstatecm.graceride.data.repo.AuthState.SignedIn)?.me
+            ?: container.auth.me
+        val filteredRides = remember(state.rides, state.kind, state.selectedEventId, state.selectedRideId, me?.id) {
+            state.rides.filter { ride ->
+                val matchesKind = if (state.kind == "mileage") {
+                    me == null || ride.driver?.id == me.id || ride.id == state.selectedRideId
+                } else {
+                    true
+                }
+                val matchesEvent = state.selectedEventId == null ||
+                    ride.event?.id == state.selectedEventId ||
+                    ride.id == state.selectedRideId
+                matchesKind && matchesEvent
+            }
+        }
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(Spacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -288,11 +313,20 @@ fun ReimbursementFormScreen(
                             UiHaptics.tick(view)
                             vm.update { it.copy(kind = key) }
                         },
+                        enabled = state.editId == null,
                         shape = SegmentedButtonDefaults.itemShape(idx, kinds.size),
                     ) {
                         Text(stringResource(res))
                     }
                 }
+            }
+
+            if (!state.loading && state.events.isEmpty() && state.kind != "mileage") {
+                Text(
+                    stringResource(R.string.reimb_no_registered_events),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             if (state.events.isNotEmpty()) {
@@ -310,7 +344,13 @@ fun ReimbursementFormScreen(
                             DropdownMenuItem(
                                 text = { Text(ev.title) },
                                 onClick = {
-                                    vm.update { it.copy(selectedEventId = ev.id) }
+                                    vm.update { current ->
+                                        val rideEventId = current.rides.firstOrNull { it.id == current.selectedRideId }?.event?.id
+                                        current.copy(
+                                            selectedEventId = ev.id,
+                                            selectedRideId = if (rideEventId != null && rideEventId != ev.id) null else current.selectedRideId,
+                                        )
+                                    }
                                     eventExpanded = false
                                 },
                             )
@@ -319,9 +359,9 @@ fun ReimbursementFormScreen(
                 }
             }
 
-            if (state.rides.isNotEmpty()) {
+            if (filteredRides.isNotEmpty()) {
                 ExposedDropdownMenuBox(expanded = rideExpanded, onExpandedChange = { rideExpanded = it }) {
-                    val chosen = state.rides.firstOrNull { it.id == state.selectedRideId }
+                    val chosen = filteredRides.firstOrNull { it.id == state.selectedRideId }
                     OutlinedTextField(
                         value = chosen?.let { "#${it.id} · ${KlTime.display(it.pickupAt)}" } ?: "—",
                         onValueChange = {},
@@ -338,7 +378,7 @@ fun ReimbursementFormScreen(
                                 rideExpanded = false
                             },
                         )
-                        state.rides.forEach { ride ->
+                        filteredRides.forEach { ride ->
                             DropdownMenuItem(
                                 text = { Text("#${ride.id} · ${ride.area.name} · ${KlTime.display(ride.pickupAt)}") },
                                 onClick = {
@@ -356,10 +396,17 @@ fun ReimbursementFormScreen(
                 }
             }
 
+            val parsedAmountCents = remember(state.amountText) {
+                if (state.amountText.isBlank()) null else Money.parseCentsStrict(state.amountText)
+            }
+            val amountInvalid = state.amountText.isNotBlank() &&
+                (parsedAmountCents == null || parsedAmountCents <= 0L || parsedAmountCents > 50_000L)
             OutlinedTextField(
                 value = state.amountText,
                 onValueChange = { v -> vm.update { it.copy(amountText = v) } },
                 label = { Text(stringResource(R.string.reimb_amount_myr)) },
+                isError = amountInvalid,
+                supportingText = { Text(stringResource(R.string.reimb_amount_hint)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),

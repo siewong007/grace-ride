@@ -15,6 +15,37 @@ export default {
   system: 'System',
   light: 'Light',
   dark: 'Dark',
+  seasonalEffects: 'Seasonal themes & effects',
+  seasonalEffectsHint: 'Show church-wide festive colours and gentle animations on this device.',
+  seasonalEffectsActive: 'Active season: {season}',
+  seasonalOn: 'On',
+  seasonalOff: 'Off',
+  seasons: {
+    normal: 'Normal',
+    christmas: 'Christmas',
+    hari_raya: 'Hari Raya',
+    chinese_new_year: 'Chinese New Year',
+    deepavali: 'Deepavali',
+  },
+  seasonCelebrate: 'Celebrate',
+  seasonBanner: {
+    christmas: {
+      title: 'Blessed Christmas!',
+      subtitle: 'Peace, joy, and safe journeys with the Grace Ride family.',
+    },
+    hari_raya: {
+      title: 'Selamat Hari Raya Aidilfitri!',
+      subtitle: 'Wishing our neighbours warm fellowship and safe travels.',
+    },
+    chinese_new_year: {
+      title: 'Blessed Lunar New Year!',
+      subtitle: 'Grace, peace, and safe journeys in the year ahead.',
+    },
+    deepavali: {
+      title: 'Happy Deepavali!',
+      subtitle: 'May light, hope, and fellowship brighten every ride.',
+    },
+  },
   language: 'Language',
   zh: '中文',
   en: 'English',

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,6 +97,8 @@ class RidesViewModel(private val container: AppContainer) : ViewModel() {
                         offline = e.status == 0,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             }
         }
     }

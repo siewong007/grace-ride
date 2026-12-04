@@ -20,6 +20,43 @@ final class NotifLinkRouterTests: XCTestCase {
         XCTAssertNil(NotifLinkRouter.extractPathFromIntentUri("http://graceride.saliminn.my/rides/42"))
     }
 
+    func testInviteTokenFromEmailLinks() {
+        let token = "Abcd1234EFGH5678ijkl9012MNOP3456"
+        XCTAssertEqual(
+            NotifLinkRouter.inviteToken(from: "https://graceride.saliminn.my/invite/\(token)"),
+            token
+        )
+        XCTAssertEqual(
+            NotifLinkRouter.inviteToken(from: "graceride://open/invite/\(token)"),
+            token
+        )
+        XCTAssertEqual(NotifLinkRouter.inviteToken(from: "/invite/\(token)?web=1"), token)
+        XCTAssertNil(NotifLinkRouter.inviteToken(from: "https://evil.example.org/invite/\(token)"))
+        XCTAssertNil(NotifLinkRouter.inviteToken(from: "https://graceride.saliminn.my/invite/short"))
+        XCTAssertNil(NotifLinkRouter.inviteToken(from: "https://graceride.saliminn.my/invite/abc;package=evil"))
+        XCTAssertNil(NotifLinkRouter.inviteToken(from: "/rides/12"))
+    }
+
+    func testInviteAcceptOmitsUnusedFields() throws {
+        let data = try JSONEncoder().encode(InviteAcceptReq(terms: true))
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(obj?["terms"] as? Bool, true)
+        XCTAssertNil(obj?["name"])
+        XCTAssertNil(obj?["email"])
+        XCTAssertNil(obj?["phone"])
+        XCTAssertNil(obj?["turnstile_token"])
+
+        let member = try JSONEncoder().encode(InviteAcceptReq(
+            name: "新人",
+            email: "first-login@example.org",
+            phone: "012-345 6789",
+            terms: true
+        ))
+        let body = try JSONSerialization.jsonObject(with: member) as? [String: Any]
+        XCTAssertEqual(body?["email"] as? String, "first-login@example.org")
+        XCTAssertEqual(body?["terms"] as? Bool, true)
+    }
+
     func testResolveAndResolveForEnforceRolePermissions() {
         let member = Me(
             id: 1,

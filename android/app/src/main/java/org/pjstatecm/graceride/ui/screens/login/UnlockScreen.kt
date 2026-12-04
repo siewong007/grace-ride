@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +66,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,7 +82,15 @@ import org.pjstatecm.graceride.platform.BiometricSignResult
 import org.pjstatecm.graceride.platform.findFragmentActivity
 import org.pjstatecm.graceride.ui.theme.Spacing
 
-data class UnlockUiState(val busy: Boolean = false, val error: String? = null, val useBackup: Boolean = false)
+enum class UnlockMethod { BIOMETRIC, PASSKEY, CODE, DEV }
+
+data class UnlockUiState(
+    val busyMethod: UnlockMethod? = null,
+    val error: String? = null,
+    val useBackup: Boolean = false,
+) {
+    val busy: Boolean get() = busyMethod != null
+}
 
 class UnlockViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(UnlockUiState())
@@ -99,7 +110,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
 
     fun unlockWithBiometric(context: Context) {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, error = null)
+        _state.value = _state.value.copy(busyMethod = UnlockMethod.BIOMETRIC, error = null)
         viewModelScope.launch {
             try {
                 when (
@@ -121,35 +132,41 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 }
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(error = e.message)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message ?: context.getString(R.string.biometric_failed))
             } finally {
-                _state.value = _state.value.copy(busy = false)
+                _state.value = _state.value.copy(busyMethod = null)
             }
         }
+    }
+
+    fun clearError() {
+        if (_state.value.error != null) _state.value = _state.value.copy(error = null)
     }
 
     fun toggleBackup() { _state.value = _state.value.copy(useBackup = !_state.value.useBackup, error = null) }
 
     fun unlock(code: String) {
         if (_state.value.busy || code.isBlank()) return
-        _state.value = _state.value.copy(busy = true, error = null)
+        _state.value = _state.value.copy(busyMethod = UnlockMethod.CODE, error = null)
         viewModelScope.launch {
             try {
                 container.auth.unlock(code.trim(), _state.value.useBackup)
-            } catch (e: ApiException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message)
             } finally {
-                _state.value = _state.value.copy(busy = false)
+                _state.value = _state.value.copy(busyMethod = null)
             }
         }
     }
 
     fun unlockWithPasskey(context: Context) {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, error = null)
+        _state.value = _state.value.copy(busyMethod = UnlockMethod.PASSKEY, error = null)
         viewModelScope.launch {
             try {
                 val start = container.auth.passkeyReauthStart()
@@ -173,31 +190,43 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 _state.value = _state.value.copy(error = e.message ?: context.getString(R.string.reauth_failed))
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(error = e.message)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message ?: context.getString(R.string.reauth_failed))
             } finally {
-                _state.value = _state.value.copy(busy = false)
+                _state.value = _state.value.copy(busyMethod = null)
             }
         }
     }
 
     fun devUnlock() {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, error = null)
+        _state.value = _state.value.copy(busyMethod = UnlockMethod.DEV, error = null)
         viewModelScope.launch {
             try {
                 container.auth.devUnlock()
-            } catch (e: ApiException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message)
             } finally {
-                _state.value = _state.value.copy(busy = false)
+                _state.value = _state.value.copy(busyMethod = null)
             }
         }
     }
 
-    fun signOut() { viewModelScope.launch { container.auth.logout() } }
+    fun signOut() {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busyMethod = UnlockMethod.CODE, error = null)
+        viewModelScope.launch {
+            try {
+                container.auth.logout()
+            } finally {
+                _state.value = _state.value.copy(busyMethod = null)
+            }
+        }
+    }
 
     companion object {
         fun factory(container: AppContainer) = viewModelFactory { initializer { UnlockViewModel(container) } }
@@ -222,7 +251,7 @@ fun UnlockScreen(container: AppContainer) {
     val biometricEnrollment by vm.biometricEnrollment.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = LocalView.current
-    var code by androidx.compose.runtime.saveable.rememberSaveable(me?.id) { mutableStateOf("") }
+    var code by remember(me?.id) { mutableStateOf("") }
     val meId = me?.id
     val showBiometricUnlock = biometricEnrollment != null && (meId == null || biometricEnrollment?.userId == meId)
     val showPasskeyUnlock = me == null || me.passkeyCount > 0
@@ -233,21 +262,26 @@ fun UnlockScreen(container: AppContainer) {
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.md, vertical = Spacing.md),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.md, vertical = Spacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
+            Column(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
             shape = CircleShape,
@@ -290,8 +324,8 @@ fun UnlockScreen(container: AppContainer) {
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
-                        if (state.busy) {
-                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                        if (state.busyMethod == UnlockMethod.BIOMETRIC) {
+                            InlineButtonSpinner()
                         } else {
                             Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(Spacing.xs))
@@ -309,8 +343,8 @@ fun UnlockScreen(container: AppContainer) {
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
-                        if (state.busy) {
-                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                        if (state.busyMethod == UnlockMethod.PASSKEY) {
+                            InlineButtonSpinner()
                         } else {
                             Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(Spacing.xs))
@@ -321,7 +355,7 @@ fun UnlockScreen(container: AppContainer) {
                 }
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it },
+                    onValueChange = { code = it; vm.clearError() },
                     label = { Text(stringResource(if (state.useBackup) R.string.unlock_backup else R.string.unlock_code)) },
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
@@ -343,28 +377,44 @@ fun UnlockScreen(container: AppContainer) {
                     enabled = !state.busy && code.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                 ) {
-                    if (state.busy) {
-                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                    if (state.busyMethod == UnlockMethod.CODE) {
+                        InlineButtonSpinner()
                     } else {
                         Text(stringResource(R.string.unlock_submit))
                     }
                 }
-                TextButton(onClick = { code = ""; vm.toggleBackup() }) {
+                TextButton(
+                    onClick = { code = ""; vm.toggleBackup() },
+                    enabled = !state.busy,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
                     Text(stringResource(if (state.useBackup) R.string.unlock_code else R.string.unlock_backup))
                 }
                 if (BuildConfig.DEBUG && me?.devMode == true) {
                     OutlinedButton(
                         onClick = { vm.devUnlock() },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.unlock_dev_btn))
+                        if (state.busyMethod == UnlockMethod.DEV) {
+                            InlineButtonSpinner()
+                        } else {
+                            Text(stringResource(R.string.unlock_dev_btn))
+                        }
                     }
                 }
             }
         }
-        TextButton(onClick = { vm.signOut() }, modifier = Modifier.padding(top = Spacing.sm)) {
+        TextButton(
+            onClick = {
+                UiHaptics.tick(view)
+                vm.signOut()
+            },
+            enabled = !state.busy,
+            modifier = Modifier.padding(top = Spacing.sm).defaultMinSize(minHeight = 48.dp),
+        ) {
             Text(stringResource(R.string.profile_logout))
+        }
         }
         }
     }

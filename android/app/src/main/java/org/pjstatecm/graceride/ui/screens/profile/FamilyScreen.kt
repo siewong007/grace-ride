@@ -50,7 +50,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -111,8 +113,10 @@ fun FamilyScreen(container: AppContainer, nav: NavHostController) {
     }
 
     val linkCopiedMsg = stringResource(R.string.common_copy)
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.family_title)) },
@@ -121,6 +125,7 @@ fun FamilyScreen(container: AppContainer, nav: NavHostController) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
+                scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -492,6 +497,7 @@ fun FamilyScreen(container: AppContainer, nav: NavHostController) {
     if (confirmDeleteFamily) {
         AlertDialog(
             onDismissRequest = { confirmDeleteFamily = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.family_delete_btn)) },
             text = { Text(stringResource(R.string.family_delete_confirm)) },
             confirmButton = {
@@ -515,6 +521,7 @@ fun FamilyScreen(container: AppContainer, nav: NavHostController) {
     if (confirmLeaveFamily) {
         AlertDialog(
             onDismissRequest = { confirmLeaveFamily = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.family_leave_btn)) },
             text = { Text(stringResource(R.string.family_leave_confirm)) },
             confirmButton = {
@@ -538,6 +545,7 @@ fun FamilyScreen(container: AppContainer, nav: NavHostController) {
     pendingRemoveMember?.let { member ->
         AlertDialog(
             onDismissRequest = { pendingRemoveMember = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.family_remove_member)) },
             text = { Text(stringResource(R.string.family_remove_member_confirm, member.name)) },
             confirmButton = {

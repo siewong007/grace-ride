@@ -70,7 +70,7 @@ public struct ProfileScreen: View {
             }
             .padding()
         }
-        .background(GrColors.bg.ignoresSafeArea())
+        .seasonalCanvasBackground(season: container.effectiveSeasonalTheme, burstDate: container.seasonalBurstDate)
         .navigationTitle(L10n.tr("profile_title", lang: lang))
         .refreshable {
             await loadAll()
@@ -321,6 +321,23 @@ public struct ProfileScreen: View {
                     Text(L10n.tr("profile_theme_dark", lang: lang)).tag(ThemeMode.dark)
                 }
                 .pickerStyle(.menu)
+            }
+
+            Toggle(isOn: $container.seasonalEffectsEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.tr("profile_seasonal_effects", lang: lang))
+                    if container.serverSeasonalTheme != .normal {
+                        Text(
+                            L10n.tr(
+                                "profile_seasonal_active",
+                                lang: lang,
+                                L10n.tr("season_\(container.serverSeasonalTheme.rawValue)", lang: lang)
+                            )
+                        )
+                        .font(GrTypography.caption)
+                        .foregroundStyle(GrColors.muted)
+                    }
+                }
             }
 
             HStack {

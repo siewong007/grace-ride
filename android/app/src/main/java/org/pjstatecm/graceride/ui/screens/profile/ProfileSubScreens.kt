@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -69,9 +72,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +99,7 @@ import org.pjstatecm.graceride.data.api.UpdateNotificationPrefsReq
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
+import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.notifications.NotificationHelper
 import org.pjstatecm.graceride.platform.BiometricAvailability
 import org.pjstatecm.graceride.platform.QrCodeCanvas
@@ -102,7 +108,9 @@ import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AdaptiveTwoColumnRow
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.SectionHeader
+import org.pjstatecm.graceride.ui.components.StatusPill
 import org.pjstatecm.graceride.ui.copyToClipboard
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.openInWebApp
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
@@ -118,7 +126,9 @@ private fun SettingsSubScreenScaffold(
     snackbar: SnackbarHostState,
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
@@ -135,6 +145,7 @@ private fun SettingsSubScreenScaffold(
                         )
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -257,6 +268,8 @@ fun AppearanceSettingsScreen(container: AppContainer, nav: NavHostController) {
     val vm: ProfileViewModel = viewModel(factory = ProfileViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val themeModeKey by container.themeMode.collectAsStateWithLifecycle()
+    val serverSeasonKey by container.serverSeasonalTheme.collectAsStateWithLifecycle()
+    val seasonalEffects by container.seasonalEffects.collectAsStateWithLifecycle()
     val textScaleMode by container.textScale.collectAsStateWithLifecycle()
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val me = (authState as? AuthState.SignedIn)?.me ?: state.me
@@ -338,6 +351,41 @@ fun AppearanceSettingsScreen(container: AppContainer, nav: NavHostController) {
                                         )
                                     }
                                 }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            val activeSeasonLabel = when (org.pjstatecm.graceride.ui.theme.SeasonalTheme.fromKey(serverSeasonKey)) {
+                                org.pjstatecm.graceride.ui.theme.SeasonalTheme.CHRISTMAS -> stringResource(R.string.season_christmas)
+                                org.pjstatecm.graceride.ui.theme.SeasonalTheme.HARI_RAYA -> stringResource(R.string.season_hari_raya)
+                                org.pjstatecm.graceride.ui.theme.SeasonalTheme.CHINESE_NEW_YEAR -> stringResource(R.string.season_chinese_new_year)
+                                org.pjstatecm.graceride.ui.theme.SeasonalTheme.DEEPAVALI -> stringResource(R.string.season_deepavali)
+                                org.pjstatecm.graceride.ui.theme.SeasonalTheme.NORMAL -> stringResource(R.string.season_normal)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.profile_seasonal_effects), style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        if (serverSeasonKey != "normal") {
+                                            stringResource(R.string.profile_seasonal_effects_active, activeSeasonLabel)
+                                        } else {
+                                            stringResource(R.string.profile_seasonal_effects_hint)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = seasonalEffects,
+                                    onCheckedChange = { enabled ->
+                                        UiHaptics.tick(view)
+                                        container.setSeasonalEffects(enabled)
+                                    },
+                                )
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1218,6 +1266,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
     }
 
     val bioEnabledHere = me != null && biometricEnrollment?.userId == me.id
+    val hasStrongSecurity = bioEnabledHere || state.passkeys.isNotEmpty() || (me?.totpEnabled == true)
 
     SettingsSubScreenScaffold(
         title = stringResource(R.string.profile_security),
@@ -1234,6 +1283,25 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                 contentPadding = PaddingValues(vertical = Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
+                item {
+                    SettingsSurfaceCard {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.profile_security),
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                            )
+                            StatusPill(
+                                text = stringResource(if (hasStrongSecurity) R.string.profile_health_ok else R.string.profile_health_setup),
+                                kind = if (hasStrongSecurity) RideStatusKind.ACTIVE else RideStatusKind.PENDING,
+                            )
+                        }
+                    }
+                }
                 item {
                     AdaptiveTwoColumnRow(
                         twoColumnBreakpoint = 680.dp,
@@ -1472,7 +1540,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                     ) {
                                         Button(
-                                            onClick = { vm.enableTotp(totpCodeInput) },
+                                            onClick = { vm.enableTotp(totpCodeInput, context) },
                                             enabled = totpCodeInput.length >= 6 && !state.busy,
                                             colors = graceRidePrimaryButtonColors(),
                                             modifier = Modifier.weight(1f),
@@ -1547,6 +1615,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
         val bioLabel = bio.label.ifBlank { stringResource(R.string.profile_biometric_default, bio.id) }
         AlertDialog(
             onDismissRequest = { pendingDeleteBiometric = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.profile_biometric_delete_title)) },
             text = { Text(stringResource(R.string.profile_biometric_delete_confirm, bioLabel)) },
             confirmButton = {
@@ -1571,6 +1640,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
         val pkLabel = pk.label.ifBlank { stringResource(R.string.profile_passkey_default, pk.id) }
         AlertDialog(
             onDismissRequest = { pendingDeletePasskey = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.profile_passkey_delete_title)) },
             text = { Text(stringResource(R.string.profile_passkey_delete_confirm, pkLabel)) },
             confirmButton = {
@@ -1594,6 +1664,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
     if (confirmLogoutAll) {
         AlertDialog(
             onDismissRequest = { confirmLogoutAll = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.profile_logout_all)) },
             text = { Text(stringResource(R.string.profile_logout_all_confirm)) },
             confirmButton = {
@@ -1618,6 +1689,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
     if (confirmRegenBackupCodes) {
         AlertDialog(
             onDismissRequest = { confirmRegenBackupCodes = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.profile_regen_backup_codes)) },
             text = { Text(stringResource(R.string.profile_regen_backup_codes_confirm)) },
             confirmButton = {
@@ -1640,8 +1712,11 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
 
     if (state.backupCodes.isNotEmpty()) {
         val joined = state.backupCodes.joinToString("\n")
+        var ackSaved by remember(joined) { mutableStateOf(false) }
+        var copiedInline by remember(joined) { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = vm::dismissBackupCodes,
+            onDismissRequest = { if (ackSaved) vm.dismissBackupCodes() },
+            properties = secureDialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
             title = { Text(stringResource(R.string.profile_backup_codes_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -1654,21 +1729,47 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                         joined,
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                     )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .toggleable(
+                                value = ackSaved,
+                                role = Role.Checkbox,
+                                onValueChange = { ackSaved = it },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Checkbox(checked = ackSaved, onCheckedChange = null)
+                        Text(
+                            stringResource(R.string.profile_backup_codes_ack),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         if (copyToClipboard(context, "Backup codes", joined, sensitive = true)) {
+                            copiedInline = true
                             scope.launch { snackbar.showSnackbar(backupCopiedMsg) }
                         }
                     },
                 ) {
-                    Text(stringResource(R.string.profile_backup_codes_copy))
+                    Text(
+                        stringResource(
+                            if (copiedInline) R.string.profile_backup_codes_copied_inline else R.string.profile_backup_codes_copy,
+                        ),
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = vm::dismissBackupCodes) {
+                TextButton(
+                    onClick = vm::dismissBackupCodes,
+                    enabled = ackSaved,
+                ) {
                     Text(stringResource(R.string.common_close))
                 }
             },

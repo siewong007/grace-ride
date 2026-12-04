@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,17 +73,22 @@ import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.GroupTree
+import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.EventIcon
 import org.pjstatecm.graceride.ui.components.EventIcons
+import org.pjstatecm.graceride.ui.components.GraceRideDatePickerDialog
+import org.pjstatecm.graceride.ui.components.GraceRideTimePickerDialog
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.LoadingView
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
+import java.time.LocalDate
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -113,9 +120,9 @@ fun EventFormScreen(
     LaunchedEffect(state.savedEventId) {
         val id = state.savedEventId ?: return@LaunchedEffect
         nav.navigate(AppRoute.EventDetail(id)) {
-            if (eventId != null) {
-                popUpTo(AppRoute.EventDetail(eventId)) { inclusive = true }
-            }
+            popUpTo(
+                if (eventId != null) AppRoute.EventDetail(eventId) else AppRoute.EventNew(duplicateId),
+            ) { inclusive = true }
             launchSingleTop = true
         }
     }
@@ -142,6 +149,11 @@ fun EventFormScreen(
         GroupTree.treeOrder(ordinaryGroups.filter { it.id in reachIds && !it.isAll }).map { it.group }
     }
     val joinableIdSet = remember(joinableGroups) { joinableGroups.map { it.id }.toSet() }
+    var datePickerOpen by remember { mutableStateOf(false) }
+    var timePickerOpen by remember { mutableStateOf(false) }
+    var deadlineDatePickerOpen by remember { mutableStateOf(false) }
+    var deadlineTimePickerOpen by remember { mutableStateOf(false) }
+    var pendingDeadlineDate by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -154,6 +166,97 @@ fun EventFormScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
+        },
+        bottomBar = {
+            if (!state.loading && state.loadError == null) {
+                val errText = state.error ?: state.errorRes?.let { stringResource(it) }
+                val ctaEnabled = !state.saving && !state.uploadingPhoto
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 4.dp,
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        errText?.let {
+                            CalloutBanner(
+                                icon = Icons.Outlined.WarningAmber,
+                                text = it,
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        when {
+                            eventId == null -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                    OutlinedButton(
+                                        onClick = { vm.submit("draft", false, joinableIdSet) },
+                                        enabled = ctaEnabled,
+                                        modifier = Modifier.weight(1f).height(50.dp),
+                                    ) {
+                                        Text(stringResource(R.string.event_form_save_draft))
+                                    }
+                                    Button(
+                                        onClick = { vm.submit("published", false, joinableIdSet) },
+                                        enabled = ctaEnabled,
+                                        colors = graceRidePrimaryButtonColors(),
+                                        modifier = Modifier.weight(1f).height(50.dp),
+                                    ) {
+                                        if (state.saving) {
+                                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                        } else {
+                                            Text(stringResource(R.string.event_publish))
+                                        }
+                                    }
+                                }
+                            }
+                            state.isEditingDraft -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                    OutlinedButton(
+                                        onClick = { vm.submit(null, false, joinableIdSet) },
+                                        enabled = ctaEnabled,
+                                        modifier = Modifier.weight(1f).height(50.dp),
+                                    ) {
+                                        Text(stringResource(R.string.event_form_save_draft))
+                                    }
+                                    Button(
+                                        onClick = { vm.submit(null, true, joinableIdSet) },
+                                        enabled = ctaEnabled,
+                                        colors = graceRidePrimaryButtonColors(),
+                                        modifier = Modifier.weight(1f).height(50.dp),
+                                    ) {
+                                        if (state.saving) {
+                                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                        } else {
+                                            Text(stringResource(R.string.event_form_save_publish))
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                Button(
+                                    onClick = { vm.submit(null, false, joinableIdSet) },
+                                    enabled = ctaEnabled,
+                                    colors = graceRidePrimaryButtonColors(),
+                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                ) {
+                                    if (state.saving) {
+                                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                    } else {
+                                        Text(stringResource(R.string.event_form_save))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
@@ -292,22 +395,38 @@ fun EventFormScreen(
                                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                    OutlinedTextField(
-                                        value = state.date,
-                                        onValueChange = { txt -> vm.update { it.copy(date = txt) } },
-                                        label = { Text(stringResource(R.string.event_form_date)) },
-                                        placeholder = { Text("2026-12-05") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        value = state.time,
-                                        onValueChange = { txt -> vm.update { it.copy(time = txt) } },
-                                        label = { Text(stringResource(R.string.event_form_time)) },
-                                        placeholder = { Text("09:30") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Box(Modifier.weight(1f)) {
+                                        OutlinedTextField(
+                                            value = state.date,
+                                            onValueChange = { txt -> vm.update { it.copy(date = txt) } },
+                                            label = { Text(stringResource(R.string.event_form_date)) },
+                                            placeholder = { Text("2026-12-05") },
+                                            singleLine = true,
+                                            readOnly = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Box(
+                                            Modifier
+                                                .matchParentSize()
+                                                .clickable { datePickerOpen = true },
+                                        )
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        OutlinedTextField(
+                                            value = state.time,
+                                            onValueChange = { txt -> vm.update { it.copy(time = txt) } },
+                                            label = { Text(stringResource(R.string.event_form_time)) },
+                                            placeholder = { Text("09:30") },
+                                            singleLine = true,
+                                            readOnly = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Box(
+                                            Modifier
+                                                .matchParentSize()
+                                                .clickable { timePickerOpen = true },
+                                        )
+                                    }
                                 }
                                 OutlinedTextField(
                                     value = state.location,
@@ -371,13 +490,35 @@ fun EventFormScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
-                                OutlinedTextField(
-                                    value = state.deadline,
-                                    onValueChange = { txt -> vm.update { it.copy(deadline = txt) } },
-                                    label = { Text(stringResource(R.string.event_form_deadline)) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.weight(1f)) {
+                                        OutlinedTextField(
+                                            value = state.deadline,
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text(stringResource(R.string.event_form_deadline)) },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Box(
+                                            Modifier
+                                                .matchParentSize()
+                                                .clickable { deadlineDatePickerOpen = true },
+                                        )
+                                    }
+                                    if (state.deadline.isNotBlank()) {
+                                        TextButton(
+                                            onClick = { vm.update { it.copy(deadline = "") } },
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                        ) {
+                                            Text(stringResource(R.string.event_form_photo_clear))
+                                        }
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = state.description,
                                     onValueChange = { txt -> vm.update { it.copy(description = txt) } },
@@ -416,14 +557,21 @@ fun EventFormScreen(
                                         onClick = {
                                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                         },
-                                        enabled = !state.saving,
+                                        enabled = !state.saving && !state.uploadingPhoto,
                                     ) {
-                                        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(Spacing.xxs))
-                                        Text(stringResource(R.string.event_form_photo_pick))
+                                        if (state.uploadingPhoto) {
+                                            InlineButtonSpinner()
+                                        } else {
+                                            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(Spacing.xxs))
+                                            Text(stringResource(R.string.event_form_photo_pick))
+                                        }
                                     }
                                     if (state.photoFileId != null) {
-                                        TextButton(onClick = { vm.update { it.copy(photoFileId = null) } }) {
+                                        TextButton(
+                                            onClick = { vm.update { it.copy(photoFileId = null) } },
+                                            enabled = !state.saving && !state.uploadingPhoto,
+                                        ) {
                                             Text(stringResource(R.string.event_form_photo_clear))
                                         }
                                     }
@@ -562,84 +710,82 @@ fun EventFormScreen(
                         }
                     }
 
-                    // 5. Errors & Submit Actions
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                            errText?.let {
-                                CalloutBanner(
-                                    icon = Icons.Outlined.WarningAmber,
-                                    text = it,
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                            when {
-                                eventId == null -> {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                        OutlinedButton(
-                                            onClick = { vm.submit("draft", false, joinableIdSet) },
-                                            enabled = !state.saving,
-                                            modifier = Modifier.weight(1f).height(50.dp),
-                                        ) {
-                                            Text(stringResource(R.string.event_form_save_draft))
-                                        }
-                                        Button(
-                                            onClick = { vm.submit("published", false, joinableIdSet) },
-                                            enabled = !state.saving,
-                                            colors = graceRidePrimaryButtonColors(),
-                                            modifier = Modifier.weight(1f).height(50.dp),
-                                        ) {
-                                            if (state.saving) {
-                                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
-                                            } else {
-                                                Text(stringResource(R.string.event_publish))
-                                            }
-                                        }
-                                    }
-                                }
-                                state.isEditingDraft -> {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                        OutlinedButton(
-                                            onClick = { vm.submit(null, false, joinableIdSet) },
-                                            enabled = !state.saving,
-                                            modifier = Modifier.weight(1f).height(50.dp),
-                                        ) {
-                                            Text(stringResource(R.string.event_form_save_draft))
-                                        }
-                                        Button(
-                                            onClick = { vm.submit(null, true, joinableIdSet) },
-                                            enabled = !state.saving,
-                                            colors = graceRidePrimaryButtonColors(),
-                                            modifier = Modifier.weight(1f).height(50.dp),
-                                        ) {
-                                            if (state.saving) {
-                                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
-                                            } else {
-                                                Text(stringResource(R.string.event_form_save_publish))
-                                            }
-                                        }
-                                    }
-                                }
-                                else -> {
-                                    Button(
-                                        onClick = { vm.submit(null, false, joinableIdSet) },
-                                        enabled = !state.saving,
-                                        colors = graceRidePrimaryButtonColors(),
-                                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                                    ) {
-                                        if (state.saving) {
-                                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
-                                        } else {
-                                            Text(stringResource(R.string.event_form_save))
-                                        }
-                                    }
-                                }
-                            }
+                    // 5. Group Retry Banner if groups failed
+                    if (state.groupsLoadFailed) {
+                        item {
+                            CalloutBanner(
+                                icon = Icons.Outlined.WarningAmber,
+                                text = stringResource(R.string.common_error_title),
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                actionLabel = stringResource(R.string.common_retry),
+                                onAction = vm::retryGroups,
+                            )
                         }
                     }
                     }
                 }
             }
         }
+    }
+
+    if (datePickerOpen) {
+        val initial = runCatching { LocalDate.parse(state.date.trim()) }.getOrNull() ?: KlTime.todayDate()
+        GraceRideDatePickerDialog(
+            initialDate = initial,
+            minDate = if (eventId == null) KlTime.todayDate() else null,
+            onConfirm = { picked ->
+                vm.update { it.copy(date = picked.toString()) }
+                datePickerOpen = false
+            },
+            onDismiss = { datePickerOpen = false },
+        )
+    }
+    if (timePickerOpen) {
+        val parts = state.time.trim().split(":")
+        GraceRideTimePickerDialog(
+            title = stringResource(R.string.event_form_time),
+            initialHour = parts.getOrNull(0)?.toIntOrNull() ?: 9,
+            initialMinute = parts.getOrNull(1)?.toIntOrNull() ?: 30,
+            onConfirm = { h, m ->
+                vm.update { it.copy(time = String.format(Locale.US, "%02d:%02d", h, m)) }
+                timePickerOpen = false
+            },
+            onDismiss = { timePickerOpen = false },
+        )
+    }
+    if (deadlineDatePickerOpen) {
+        val existingDate = runCatching { LocalDate.parse(state.deadline.trim().take(10)) }.getOrNull()
+        val startDate = runCatching { LocalDate.parse(state.date.trim()) }.getOrNull()
+        GraceRideDatePickerDialog(
+            initialDate = existingDate ?: startDate ?: KlTime.todayDate(),
+            minDate = null,
+            onConfirm = { picked ->
+                pendingDeadlineDate = picked.toString()
+                deadlineDatePickerOpen = false
+                deadlineTimePickerOpen = true
+            },
+            onDismiss = { deadlineDatePickerOpen = false },
+        )
+    }
+    if (deadlineTimePickerOpen) {
+        val dlDate = pendingDeadlineDate ?: state.deadline.trim().take(10)
+        val existingTime = state.deadline.trim().drop(11).take(5)
+        val tParts = existingTime.split(":")
+        GraceRideTimePickerDialog(
+            title = stringResource(R.string.event_form_deadline),
+            initialHour = tParts.getOrNull(0)?.toIntOrNull() ?: 23,
+            initialMinute = tParts.getOrNull(1)?.toIntOrNull() ?: 59,
+            onConfirm = { h, m ->
+                val hhmm = String.format(Locale.US, "%02d:%02d", h, m)
+                vm.update { it.copy(deadline = "${dlDate}T$hhmm") }
+                deadlineTimePickerOpen = false
+                pendingDeadlineDate = null
+            },
+            onDismiss = {
+                deadlineTimePickerOpen = false
+                pendingDeadlineDate = null
+            },
+        )
     }
 }

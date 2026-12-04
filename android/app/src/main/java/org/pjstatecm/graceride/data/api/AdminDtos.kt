@@ -32,6 +32,7 @@ data class AdminUserDto(
     val passkeys: Long = 0,
     @SerialName("can_reset_passkey") val canResetPasskey: Boolean = false,
     val groups: String = "",
+    @SerialName("group_ids") val groupIds: List<Long>? = null,
     @SerialName("photo_file_id") val photoFileId: Long? = null,
     @SerialName("avatar_color") val avatarColor: String? = null,
     @SerialName("avatar_icon") val avatarIcon: String? = null,
@@ -206,6 +207,18 @@ data class SystemSettingsDto(
     @SerialName("max_live_drivers") val maxLiveDrivers: Int = 10,
     @SerialName("session_timeout_mins") val sessionTimeoutMins: Int = 15,
     @SerialName("auto_lock_mins") val autoLockMins: Int? = null,
+    @SerialName("seasonal_theme") val seasonalTheme: String = "normal",
+)
+
+@Serializable
+data class ThemeConfigDto(
+    @SerialName("seasonal_theme") val seasonalTheme: String = "normal",
+    val available: List<String> = emptyList(),
+)
+
+@Serializable
+data class UpdateSeasonalThemeReq(
+    @SerialName("seasonal_theme") val seasonalTheme: String,
 )
 
 @Serializable

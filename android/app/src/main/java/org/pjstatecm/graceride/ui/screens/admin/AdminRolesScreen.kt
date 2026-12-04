@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -79,6 +82,7 @@ import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.domain.RoleLabels
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.EmptyView
@@ -124,11 +128,14 @@ fun AdminRolesScreen(
         if (state.isNew) me?.can("admin_roles", "create") == true
         else me?.can("admin_roles", "update") == true
     )
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.roles_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -219,7 +226,7 @@ fun AdminRolesScreen(
                 val groupedCatalog = remember(state.catalog) {
                     state.catalog.groupBy { it.area.ifBlank { "other" } }
                 }
-                AdaptiveContentFrame(maxWidth = 840.dp, compactHorizontalPadding = 0.dp, modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+                AdaptiveContentFrame(maxWidth = 840.dp, compactHorizontalPadding = 0.dp, modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(Spacing.sm),
@@ -402,6 +409,7 @@ fun AdminRolesScreen(
     pendingPickKey?.let { nextKey ->
         AlertDialog(
             onDismissRequest = { pendingPickKey = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.roles_discard_title)) },
             text = { Text(stringResource(R.string.roles_discard_body)) },
             confirmButton = {
@@ -421,6 +429,7 @@ fun AdminRolesScreen(
     if (showDeleteConfirm && role != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.roles_delete)) },
             text = { Text(stringResource(R.string.roles_delete_confirm, roleDisplayLabel(role), role.members)) },
             confirmButton = {

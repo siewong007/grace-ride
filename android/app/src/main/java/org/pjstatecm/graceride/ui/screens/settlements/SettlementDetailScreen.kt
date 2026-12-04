@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Receipt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +57,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -65,16 +67,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -90,8 +95,10 @@ import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.Money
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.DetailSkeleton
 import org.pjstatecm.graceride.ui.components.ErrorView
@@ -131,10 +138,12 @@ fun SettlementDetailScreen(
     var verifyingShare by remember { mutableStateOf<SettlementShareDto?>(null) }
     var zoomedImageFileId by remember { mutableStateOf<Long?>(null) }
     var zoomedImageTitle by remember { mutableStateOf(defaultReceiptTitle) }
+    var zoomedImageIsQr by remember { mutableStateOf(false) }
     var shareFilter by remember { mutableStateOf("all") }
     var showRevisions by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     DisposableEffect(lifecycleOwner) {
         var first = true
@@ -159,9 +168,17 @@ fun SettlementDetailScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text(state.detail?.title ?: stringResource(R.string.settlements_detail_title)) },
+                title = {
+                    Text(
+                        state.detail?.title ?: stringResource(R.string.settlements_detail_title),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -233,15 +250,14 @@ fun SettlementDetailScreen(
                         AdaptiveContentFrame(
                             modifier = Modifier.fillMaxSize(),
                             maxWidth = 840.dp,
+                            compactHorizontalPadding = 0.dp,
                         ) {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .navigationBarsPadding()
-                                    .padding(Spacing.sm),
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(Spacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
                             ) {
+                            item(key = "summary") {
                             OutlinedCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                     Row(
@@ -276,7 +292,7 @@ fun SettlementDetailScreen(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     MoneyStatRow(stringResource(R.string.settlement_gross), d.grossCents)
                                     if (d.subsidyCents > 0) {
-                                        MoneyStatRow(stringResource(R.string.settlement_subsidy), d.subsidyCents)
+                                        MoneyStatRow(stringResource(R.string.settlement_subsidy), d.subsidyCents, negative = true)
                                     }
                                     MoneyStatRow(stringResource(R.string.settlement_net_total), d.totalCents, bold = true)
 
@@ -344,7 +360,9 @@ fun SettlementDetailScreen(
                                     }
                                 }
                             }
+                            }
 
+                            item(key = "payee") {
                             OutlinedCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                     Row(
@@ -375,19 +393,29 @@ fun SettlementDetailScreen(
                                         OutlinedCard(
                                             onClick = {
                                                 zoomedImageTitle = qrZoomTitle
+                                                zoomedImageIsQr = true
                                                 zoomedImageFileId = qrId
                                             },
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Column(Modifier.padding(Spacing.xs), horizontalAlignment = Alignment.CenterHorizontally) {
-                                                AsyncImage(
-                                                    model = container.fileUrl(qrId),
-                                                    contentDescription = qrZoomTitle,
-                                                    contentScale = ContentScale.Fit,
+                                                Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .height(160.dp),
-                                                )
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color.White)
+                                                        .padding(Spacing.xs),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    AsyncImage(
+                                                        model = container.fileUrl(qrId),
+                                                        contentDescription = qrZoomTitle,
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(160.dp),
+                                                    )
+                                                }
                                                 Text(
                                                     stringResource(R.string.settlement_tap_zoom_proof),
                                                     style = MaterialTheme.typography.labelSmall,
@@ -398,65 +426,75 @@ fun SettlementDetailScreen(
                                     }
                                 }
                             }
+                            }
 
-                            SectionHeader(stringResource(R.string.settlement_items_section))
-                            OutlinedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                    d.items.forEachIndexed { idx, item ->
-                                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(item.label, style = MaterialTheme.typography.bodyMedium)
-                                                item.receiptFileId?.let { rfid ->
-                                                    TextButton(
-                                                        onClick = {
-                                                            zoomedImageTitle = item.label.ifBlank { defaultReceiptTitle }
-                                                            zoomedImageFileId = rfid
-                                                        },
-                                                    ) {
-                                                        Icon(Icons.Outlined.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(Spacing.xxs))
-                                                        Text(stringResource(R.string.settlement_view_receipt))
+                            item(key = "items") {
+                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                SectionHeader(stringResource(R.string.settlement_items_section))
+                                OutlinedCard(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                        d.items.forEachIndexed { idx, item ->
+                                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(item.label, style = MaterialTheme.typography.bodyMedium)
+                                                    item.receiptFileId?.let { rfid ->
+                                                        TextButton(
+                                                            onClick = {
+                                                                zoomedImageTitle = item.label.ifBlank { defaultReceiptTitle }
+                                                                zoomedImageIsQr = false
+                                                                zoomedImageFileId = rfid
+                                                            },
+                                                        ) {
+                                                            Icon(Icons.Outlined.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(Spacing.xxs))
+                                                            Text(stringResource(R.string.settlement_view_receipt))
+                                                        }
                                                     }
                                                 }
+                                                Text(Money.rm(item.amountCents), style = MaterialTheme.typography.bodyMedium.tabular())
                                             }
-                                            Text(Money.rm(item.amountCents), style = MaterialTheme.typography.bodyMedium.tabular())
                                         }
                                     }
                                 }
                             }
+                            }
 
-                            SectionHeader(stringResource(R.string.settlement_shares_section))
-                            if (d.shares.isNotEmpty()) {
-                                val filterChips = listOf(
-                                    "all" to "${stringResource(R.string.settlement_filter_all)} (${d.shares.size})",
-                                    "needs_review" to "${stringResource(R.string.settlement_filter_needs_review)} ($needsReviewCount)",
-                                    "unpaid" to "${stringResource(R.string.settlement_filter_unpaid)} ($unpaidCount)",
-                                    "confirmed" to "${stringResource(R.string.settlement_filter_confirmed)} ($confirmedCount)",
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(vertical = Spacing.xxs),
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                                ) {
-                                    items(filterChips, key = { it.first }) { (key, label) ->
-                                        FilterChip(
-                                            selected = shareFilter == key,
-                                            onClick = {
-                                                UiHaptics.tick(view)
-                                                shareFilter = key
-                                            },
-                                            label = { Text(label, style = MaterialTheme.typography.labelMedium.tabular()) },
-                                        )
+                            item(key = "shares-header") {
+                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                SectionHeader(stringResource(R.string.settlement_shares_section))
+                                if (d.shares.isNotEmpty()) {
+                                    val filterChips = listOf(
+                                        "all" to "${stringResource(R.string.settlement_filter_all)} (${d.shares.size})",
+                                        "needs_review" to "${stringResource(R.string.settlement_filter_needs_review)} ($needsReviewCount)",
+                                        "unpaid" to "${stringResource(R.string.settlement_filter_unpaid)} ($unpaidCount)",
+                                        "confirmed" to "${stringResource(R.string.settlement_filter_confirmed)} ($confirmedCount)",
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(vertical = Spacing.xxs),
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                    ) {
+                                        items(filterChips, key = { it.first }) { (key, label) ->
+                                            FilterChip(
+                                                selected = shareFilter == key,
+                                                onClick = {
+                                                    UiHaptics.tick(view)
+                                                    shareFilter = key
+                                                },
+                                                label = { Text(label, style = MaterialTheme.typography.labelMedium.tabular()) },
+                                            )
+                                        }
                                     }
                                 }
                             }
+                            }
 
-                            visibleShares.forEach { sh ->
-                                OutlinedCard(Modifier.fillMaxWidth()) {
+                            items(visibleShares, key = { it.id }) { sh ->
+                                OutlinedCard(Modifier.fillMaxWidth().animateItem()) {
                                     Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                         Row(
                                             Modifier.fillMaxWidth(),
@@ -498,6 +536,7 @@ fun SettlementDetailScreen(
                                                 OutlinedButton(
                                                     onClick = {
                                                         zoomedImageTitle = "${sh.name} · $proofZoomTitle"
+                                                        zoomedImageIsQr = false
                                                         zoomedImageFileId = pfid
                                                     },
                                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
@@ -505,7 +544,7 @@ fun SettlementDetailScreen(
                                                     Text(proofZoomTitle)
                                                 }
                                             }
-                                            if (d.canManage && (sh.status == "pending" || sh.proofFileId != null || sh.status == "confirmed" || sh.status == "needs_info")) {
+                                            if (d.status == "published" && d.canManage && (sh.status == "pending" || sh.proofFileId != null || sh.status == "confirmed" || sh.status == "needs_info")) {
                                                 Button(
                                                     onClick = {
                                                         UiHaptics.tick(view)
@@ -524,52 +563,61 @@ fun SettlementDetailScreen(
                                 }
                             }
 
-                            if (d.canManage) {
-                                Spacer(Modifier.height(Spacing.xs))
-                                when (d.status) {
-                                    "draft" -> {
-                                        Button(
-                                            onClick = {
-                                                UiHaptics.confirm(view)
-                                                vm.publish()
-                                            },
-                                            enabled = !state.busy,
-                                            colors = graceRidePrimaryButtonColors(),
-                                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                                        ) {
-                                            if (state.busy) {
-                                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
-                                            } else {
-                                                Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(Spacing.xs))
-                                                Text(stringResource(R.string.settlement_publish))
+                            if (d.canManage || d.canDelete) {
+                                item(key = "manage-actions") {
+                                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                    when (d.status) {
+                                        "draft" -> {
+                                            if (d.canManage) {
+                                                Button(
+                                                    onClick = {
+                                                        UiHaptics.confirm(view)
+                                                        vm.publish()
+                                                    },
+                                                    enabled = !state.busy,
+                                                    colors = graceRidePrimaryButtonColors(),
+                                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                                ) {
+                                                    if (state.busy) {
+                                                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                                    } else {
+                                                        Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(Spacing.xs))
+                                                        Text(stringResource(R.string.settlement_publish))
+                                                    }
+                                                }
+                                            }
+                                            if (d.canDelete || d.canManage) {
+                                                OutlinedButton(
+                                                    onClick = { confirmDelete = true },
+                                                    enabled = !state.busy,
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                                ) {
+                                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(Spacing.xs))
+                                                    Text(stringResource(R.string.settlement_delete_draft))
+                                                }
                                             }
                                         }
-                                        OutlinedButton(
-                                            onClick = { confirmDelete = true },
-                                            enabled = !state.busy,
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                                        ) {
-                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(Spacing.xs))
-                                            Text(stringResource(R.string.settlement_delete_draft))
-                                        }
-                                    }
-                                    "published" -> {
-                                        OutlinedButton(
-                                            onClick = { confirmClose = true },
-                                            enabled = !state.busy,
-                                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                                        ) {
-                                            Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(Spacing.xs))
-                                            Text(stringResource(R.string.settlement_close))
+                                        "published" -> {
+                                            if (d.canManage) {
+                                                OutlinedButton(
+                                                    onClick = { confirmClose = true },
+                                                    enabled = !state.busy,
+                                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                                ) {
+                                                    Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(Spacing.xs))
+                                                    Text(stringResource(R.string.settlement_close))
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                                }
                             }
-                        }
+                            }
                         }
                     }
                 }
@@ -579,17 +627,24 @@ fun SettlementDetailScreen(
 
     verifyingShare?.let { sh ->
         var note by remember(sh.id) { mutableStateOf(sh.note) }
-        val verifySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var verifyNoteError by remember(sh.id) { mutableStateOf(false) }
+        var confirmReset by remember(sh.id) { mutableStateOf(false) }
+        val canDismissVerify by rememberUpdatedState(!state.busy)
+        val verifySheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { canDismissVerify },
+        )
         ModalBottomSheet(
-            onDismissRequest = { verifyingShare = null },
+            onDismissRequest = { if (!state.busy) verifyingShare = null },
             sheetState = verifySheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .imePadding()
                     .padding(horizontal = Spacing.sm)
                     .padding(bottom = Spacing.md),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -621,6 +676,7 @@ fun SettlementDetailScreen(
                     OutlinedCard(
                         onClick = {
                             zoomedImageTitle = "${sh.name} · $proofZoomTitle"
+                            zoomedImageIsQr = false
                             zoomedImageFileId = pfid
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -645,41 +701,56 @@ fun SettlementDetailScreen(
                 }
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it },
+                    onValueChange = {
+                        note = it
+                        verifyNoteError = false
+                    },
                     label = { Text(stringResource(R.string.settlement_verify_note)) },
+                    isError = verifyNoteError,
+                    supportingText = if (verifyNoteError) {
+                        { Text(stringResource(R.string.settlement_verify_note_required)) }
+                    } else {
+                        null
+                    },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
                     onClick = {
                         UiHaptics.confirm(view)
-                        vm.verifyShare(sh.id, "confirm", note)
-                        verifyingShare = null
+                        vm.verifyShare(sh.id, "confirm", note) { verifyingShare = null }
                     },
+                    enabled = !state.busy,
                     colors = graceRidePrimaryButtonColors(),
                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(Spacing.xs))
-                    Text(stringResource(R.string.settlement_verify_confirm))
+                    if (state.busy) {
+                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(Spacing.xs))
+                        Text(stringResource(R.string.settlement_verify_confirm))
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     OutlinedButton(
                         onClick = {
-                            UiHaptics.tick(view)
-                            vm.verifyShare(sh.id, "needs_info", note)
-                            verifyingShare = null
+                            if (note.isBlank()) {
+                                verifyNoteError = true
+                                UiHaptics.reject(view)
+                            } else {
+                                UiHaptics.tick(view)
+                                vm.verifyShare(sh.id, "needs_info", note) { verifyingShare = null }
+                            }
                         },
+                        enabled = !state.busy,
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(stringResource(R.string.settlement_verify_needs_info))
                     }
                     OutlinedButton(
-                        onClick = {
-                            UiHaptics.tick(view)
-                            vm.verifyShare(sh.id, "reset", note)
-                            verifyingShare = null
-                        },
+                        onClick = { confirmReset = true },
+                        enabled = !state.busy,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
@@ -688,6 +759,29 @@ fun SettlementDetailScreen(
                 }
             }
         }
+        if (confirmReset) {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                properties = secureDialogProperties(),
+                title = { Text(stringResource(R.string.settlement_reset_confirm_title)) },
+                text = { Text(stringResource(R.string.settlement_reset_confirm_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmReset = false
+                            UiHaptics.tick(view)
+                            vm.verifyShare(sh.id, "reset", note) { verifyingShare = null }
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(R.string.common_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.common_cancel)) }
+                },
+            )
+        }
     }
 
     zoomedImageFileId?.let { fid ->
@@ -695,12 +789,14 @@ fun SettlementDetailScreen(
             model = container.fileUrl(fid),
             title = zoomedImageTitle,
             onDismiss = { zoomedImageFileId = null },
+            imageBackgroundColor = if (zoomedImageIsQr) Color.White else Color.Transparent,
         )
     }
 
     if (showRevisions) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showRevisions = false }, sheetState = sheetState) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -710,19 +806,36 @@ fun SettlementDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
                 Text(stringResource(R.string.settlement_revisions), style = MaterialTheme.typography.titleMedium)
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                ) {
-                    items(state.revisions, key = { it.version }) { rev ->
-                        OutlinedCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("v${rev.version} · ${rev.by}", style = MaterialTheme.typography.titleSmall)
-                                    Text(KlTime.display(rev.createdAt), style = MaterialTheme.typography.labelSmall)
-                                }
-                                if (rev.reason.isNotBlank()) {
-                                    Text(rev.reason, style = MaterialTheme.typography.bodySmall)
+                when {
+                    state.revisionsLoading -> {
+                        Box(Modifier.fillMaxWidth().padding(vertical = Spacing.lg), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    state.revisions.isEmpty() -> {
+                        Text(
+                            stringResource(R.string.settlement_revisions_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = Spacing.sm),
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        ) {
+                            items(state.revisions, key = { it.version }) { rev ->
+                                OutlinedCard(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("v${rev.version} · ${rev.by}", style = MaterialTheme.typography.titleSmall)
+                                            Text(KlTime.display(rev.createdAt), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (rev.reason.isNotBlank()) {
+                                            Text(rev.reason, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -735,6 +848,7 @@ fun SettlementDetailScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.settlement_delete_draft)) },
             text = { Text(stringResource(R.string.settlement_delete_confirm)) },
             confirmButton = {
@@ -757,6 +871,7 @@ fun SettlementDetailScreen(
     if (confirmClose) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.settlement_close)) },
             text = { Text(stringResource(R.string.settlement_close_confirm)) },
             confirmButton = {
@@ -785,7 +900,7 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun MoneyStatRow(label: String, cents: Long, bold: Boolean = false) {
+private fun MoneyStatRow(label: String, cents: Long, bold: Boolean = false, negative: Boolean = false) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
             label,
@@ -793,7 +908,7 @@ private fun MoneyStatRow(label: String, cents: Long, bold: Boolean = false) {
             color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            Money.rm(cents),
+            if (negative) "-${Money.rm(cents)}" else Money.rm(cents),
             style = (if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall).tabular(),
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
         )

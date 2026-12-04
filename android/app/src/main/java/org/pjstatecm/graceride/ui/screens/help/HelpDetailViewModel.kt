@@ -6,7 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +18,7 @@ import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.TicketDetailDto
 import org.pjstatecm.graceride.data.media.prepareImageUpload
 import org.pjstatecm.graceride.di.AppContainer
+import org.pjstatecm.graceride.notifications.RealtimeEvent
 
 data class HelpDetailUiState(
     val loading: Boolean = true,
@@ -35,15 +38,22 @@ class HelpDetailViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(HelpDetailUiState())
     val state: StateFlow<HelpDetailUiState> = _state.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         load(first = true)
+        viewModelScope.launch {
+            container.realtimeStream.events.collect { ev ->
+                if (ev != RealtimeEvent.Resume) refresh()
+            }
+        }
     }
 
     fun refresh() = load(first = false)
 
     fun load(first: Boolean = true) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _state.value = _state.value.copy(
                 loading = first && _state.value.ticket == null,
                 refreshing = !first,
@@ -71,6 +81,9 @@ class HelpDetailViewModel(
                 }
                 val fileRef = container.help.uploadFile(prepared.bytes, prepared.filename, prepared.mime)
                 _state.value = _state.value.copy(uploading = false, attachmentFileId = fileRef.id)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(uploading = false)
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(uploading = false, message = e.message)
             }
@@ -95,6 +108,9 @@ class HelpDetailViewModel(
                     attachmentFileId = null,
                     ticket = updated,
                 )
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(busy = false)
+                throw e
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(busy = false, message = e.message)
             }
@@ -119,6 +135,9 @@ class HelpDetailViewModel(
                 block()
                 val updated = container.help.ticketDetail(id)
                 _state.value = _state.value.copy(busy = false, ticket = updated)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(busy = false)
+                throw e
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(busy = false, message = e.message)
             }

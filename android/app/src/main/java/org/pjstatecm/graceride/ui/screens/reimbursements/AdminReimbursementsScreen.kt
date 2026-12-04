@@ -31,7 +31,9 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,19 +54,24 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -73,6 +80,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -81,7 +91,9 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.PayoutBatchDto
 import org.pjstatecm.graceride.data.api.ReimbursementDto
@@ -93,15 +105,19 @@ import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.platform.CsvBuilder
 import org.pjstatecm.graceride.platform.ExportShare
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
+import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.ErrorView
+import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.SkeletonLoadingList
 import org.pjstatecm.graceride.ui.components.StatusPill
 import org.pjstatecm.graceride.ui.components.ZoomableImageDialog
 import org.pjstatecm.graceride.ui.copyToClipboard
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
 import org.pjstatecm.graceride.ui.theme.tabular
@@ -134,8 +150,12 @@ fun AdminReimbursementsScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val copiedMsg = stringResource(R.string.common_copied)
+    val exportFailedMsg = stringResource(R.string.reimb_export_failed)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var reviewingClaim by remember { mutableStateOf<ReimbursementDto?>(null) }
+    var confirmingCancelBatch by remember { mutableStateOf<PayoutBatchDto?>(null) }
     var paymentId by remember(vm, state.tab) { mutableStateOf<Long?>(null) }
     val payingClaim = paymentId?.let { id -> state.claims.find { it.id == id && state.canPay(it, me) } }
     val payingBatch = paymentId?.let { id -> state.batches.find { it.id == id && state.canPay(it, me) } }
@@ -149,6 +169,17 @@ fun AdminReimbursementsScreen(
         )
     }
 
+    DisposableEffect(lifecycleOwner) {
+        var first = true
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_RESUME) {
+                if (first) first = false else vm.refresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
@@ -158,8 +189,9 @@ fun AdminReimbursementsScreen(
 
     LaunchedEffect(state.exportedBatchCsv) {
         val (name, bytes) = state.exportedBatchCsv ?: return@LaunchedEffect
-        ExportShare.writeAndShareFile(context, name, "text/csv", bytes)
+        val shared = ExportShare.writeAndShareFile(context, name, "text/csv", bytes)
         vm.clearExportedBatchCsv()
+        if (!shared) vm.setMessage(exportFailedMsg)
     }
 
     val tabs = buildList {
@@ -171,39 +203,53 @@ fun AdminReimbursementsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.reimb_admin_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
                     }
                 },
                 actions = {
-                    if (state.tab != "batches" && state.claims.isNotEmpty()) {
+                    if (state.tab == "payout" && canPay) {
+                        IconButton(
+                            onClick = { vm.exportEligiblePayoutCsv(context, me) },
+                            enabled = !state.busy,
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = stringResource(R.string.reimb_export_eligible))
+                        }
+                    } else if (state.tab == "review" && state.claims.isNotEmpty()) {
                         IconButton(
                             onClick = {
                                 scope.launch {
-                                    val headers = listOf("ID", "Claimant", "Kind", "Amount", "Status", "Payee", "Phone", "Paid Ref", "Created")
-                                    val rows = state.claims.map { r ->
-                                        listOf(
-                                            r.id.toString(),
-                                            r.user.name,
-                                            r.kind,
-                                            Money.rm(r.amountCents),
-                                            r.status,
-                                            r.payeeName.orEmpty(),
-                                            r.payeePhone.orEmpty(),
-                                            r.paidRef.orEmpty(),
-                                            r.createdAt,
-                                        )
+                                    val claimsSnap = state.claims
+                                    val bytes = withContext(Dispatchers.Default) {
+                                        val headers = listOf("ID", "Claimant", "Kind", "Amount (MYR)", "Status", "Payee", "Phone", "Paid Ref", "Created")
+                                        val rows = claimsSnap.map { r ->
+                                            listOf(
+                                                r.id.toString(),
+                                                r.user.name,
+                                                r.kind,
+                                                Money.plainDecimal(r.amountCents),
+                                                r.status,
+                                                r.payeeName.orEmpty(),
+                                                r.payeePhone.orEmpty(),
+                                                r.paidRef.orEmpty(),
+                                                r.createdAt,
+                                            )
+                                        }
+                                        CsvBuilder.buildBytes(headers, rows)
                                     }
-                                    ExportShare.writeAndShareFile(
+                                    val ok = ExportShare.writeAndShareFile(
                                         context,
                                         "reimbursements-${state.tab}-${KlTime.today()}.csv",
                                         "text/csv",
-                                        CsvBuilder.buildBytes(headers, rows),
+                                        bytes,
                                     )
+                                    if (!ok) vm.setMessage(exportFailedMsg)
                                 }
                             },
                         ) {
@@ -382,7 +428,7 @@ fun AdminReimbursementsScreen(
                                         canPay = state.canPay(batch, me),
                                         busy = state.busy,
                                         onCsv = { vm.downloadBatchCsv(batch) },
-                                        onCancel = { vm.cancelBatch(batch.id) },
+                                        onCancel = { confirmingCancelBatch = batch },
                                         onPay = {
                                             UiHaptics.tick(view)
                                             paymentId = batch.id
@@ -391,6 +437,26 @@ fun AdminReimbursementsScreen(
                                 }
                             }
                         } else {
+                            if (state.tab == "payout" && canPay) {
+                                item(key = "export-eligible-duitnow") {
+                                    OutlinedButton(
+                                        onClick = {
+                                            UiHaptics.tick(view)
+                                            vm.exportEligiblePayoutCsv(context, me)
+                                        },
+                                        enabled = !state.busy,
+                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                                    ) {
+                                        if (state.busy) {
+                                            InlineButtonSpinner()
+                                        } else {
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(Spacing.xxs))
+                                            Text(stringResource(R.string.reimb_export_eligible))
+                                        }
+                                    }
+                                }
+                            }
                             if (state.claims.isEmpty()) {
                                 item {
                                     EmptyView(text = stringResource(R.string.reimb_empty), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
@@ -403,8 +469,7 @@ fun AdminReimbursementsScreen(
                                         onClick = {
                                             UiHaptics.tick(view)
                                             when {
-                                                claim.status != "paid" && state.tab == "review" && me?.can("admin_reimb_review", "update") == true ->
-                                                    reviewingClaim = claim
+                                                state.canReview(claim, me) -> reviewingClaim = claim
                                                 state.canPay(claim, me) -> paymentId = claim.id
                                                 else -> nav.navigate(AppRoute.ReimbursementDetail(claim.id))
                                             }
@@ -454,22 +519,28 @@ fun AdminReimbursementsScreen(
 
     reviewingClaim?.let { r ->
         var note by remember(r.id) { mutableStateOf("") }
-        val reviewSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val canDismissReview by rememberUpdatedState(!state.busy)
+        val reviewSheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { canDismissReview },
+        )
+        val allowReturn = r.kind != "mileage" && r.batchId == null
         val quickReasons = listOf(
             stringResource(R.string.reimb_quick_blurry),
             stringResource(R.string.reimb_quick_amount),
             stringResource(R.string.reimb_quick_missing_info),
         )
         ModalBottomSheet(
-            onDismissRequest = { reviewingClaim = null },
+            onDismissRequest = { if (!state.busy) reviewingClaim = null },
             sheetState = reviewSheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .imePadding()
                     .padding(horizontal = Spacing.sm)
                     .padding(bottom = Spacing.md),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -540,22 +611,25 @@ fun AdminReimbursementsScreen(
                 Button(
                     onClick = {
                         UiHaptics.confirm(view)
-                        vm.review(r.id, "approve", note)
-                        reviewingClaim = null
+                        vm.review(r.id, "approve", note) { reviewingClaim = null }
                     },
+                    enabled = !state.busy,
                     colors = graceRidePrimaryButtonColors(),
                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text(stringResource(R.string.reimb_approve))
+                    if (state.busy) {
+                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Text(stringResource(R.string.reimb_approve))
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     OutlinedButton(
                         onClick = {
                             UiHaptics.tick(view)
-                            vm.review(r.id, "return", note)
-                            reviewingClaim = null
+                            vm.review(r.id, "return", note) { reviewingClaim = null }
                         },
-                        enabled = note.trim().isNotEmpty(),
+                        enabled = !state.busy && allowReturn && note.trim().isNotEmpty(),
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(stringResource(R.string.reimb_return))
@@ -563,10 +637,9 @@ fun AdminReimbursementsScreen(
                     OutlinedButton(
                         onClick = {
                             UiHaptics.tick(view)
-                            vm.review(r.id, "reject", note)
-                            reviewingClaim = null
+                            vm.review(r.id, "reject", note) { reviewingClaim = null }
                         },
-                        enabled = note.trim().isNotEmpty(),
+                        enabled = !state.busy && note.trim().isNotEmpty(),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
@@ -582,11 +655,11 @@ fun AdminReimbursementsScreen(
             title = "${r.payeeName ?: r.user.name} · ${Money.rm(r.amountCents)}",
             subtitle = r.payeePhone,
             showCopyPhone = !r.payeePhone.isNullOrBlank(),
+            busy = state.busy,
             onCopied = { scope.launch { snackbar.showSnackbar(copiedMsg) } },
-            onDismiss = { paymentId = null },
+            onDismiss = { if (!state.busy) paymentId = null },
             onConfirm = { verified, paidRef ->
-                vm.pay(r.id, verified, paidRef)
-                paymentId = null
+                vm.pay(r.id, verified, paidRef) { paymentId = null }
             },
         )
     }
@@ -596,11 +669,37 @@ fun AdminReimbursementsScreen(
             title = "${b.title} · ${Money.rm(b.totalCents)}",
             subtitle = b.month,
             showCopyPhone = false,
+            busy = state.busy,
             onCopied = {},
-            onDismiss = { paymentId = null },
+            onDismiss = { if (!state.busy) paymentId = null },
             onConfirm = { verified, paidRef ->
-                vm.payBatch(b.id, verified, paidRef)
-                paymentId = null
+                vm.payBatch(b.id, verified, paidRef) { paymentId = null }
+            },
+        )
+    }
+
+    confirmingCancelBatch?.let { batch ->
+        AlertDialog(
+            onDismissRequest = { confirmingCancelBatch = null },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.reimb_batch_cancel_confirm_title)) },
+            text = { Text(stringResource(R.string.reimb_batch_cancel_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmingCancelBatch = null
+                        UiHaptics.reject(view)
+                        vm.cancelBatch(batch.id)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingCancelBatch = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
             },
         )
     }
@@ -645,14 +744,31 @@ private fun PayoutBatchCard(
             if (isPaid && batch.paidRef.isNotBlank()) {
                 Text("${stringResource(R.string.reimb_paid_ref)}: ${batch.paidRef}", style = MaterialTheme.typography.bodySmall)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            if (!isPaid && !canPay) {
+                CalloutBanner(
+                    icon = Icons.Outlined.Info,
+                    text = stringResource(R.string.reimb_batch_maker_checker),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
                 OutlinedButton(onClick = onCsv, enabled = !busy, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                     Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(Spacing.xxs))
                     Text(stringResource(R.string.common_export_csv))
                 }
                 if (canCancel) {
-                    OutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        enabled = !busy,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
                         Text(stringResource(R.string.common_cancel))
                     }
                 }
@@ -661,7 +777,7 @@ private fun PayoutBatchCard(
                         onClick = onPay,
                         enabled = !busy,
                         colors = graceRidePrimaryButtonColors(),
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(stringResource(R.string.reimb_mark_paid))
                     }
@@ -677,6 +793,7 @@ private fun PaySheet(
     title: String,
     subtitle: String?,
     showCopyPhone: Boolean,
+    busy: Boolean,
     onCopied: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (Boolean, String) -> Unit,
@@ -684,17 +801,22 @@ private fun PaySheet(
     SecureScreenEffect()
     val context = LocalContext.current
     val view = LocalView.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var verified by remember { mutableStateOf(false) }
-    var paidRef by remember { mutableStateOf("") }
+    val canDismiss by rememberUpdatedState(!busy)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { canDismiss },
+    )
+    var verified by remember(title, subtitle) { mutableStateOf(false) }
+    var paidRef by remember(title, subtitle) { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = Spacing.sm)
                 .padding(bottom = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -715,13 +837,13 @@ private fun PaySheet(
                     if (showCopyPhone) {
                         IconButton(
                             onClick = {
-                                copyToClipboard(context, title, sub)
+                                copyToClipboard(context, title, sub, sensitive = true)
                                 UiHaptics.confirm(view)
                                 onCopied()
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp),
                         ) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.common_copied))
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.common_copy))
                         }
                     }
                 }
@@ -732,6 +854,7 @@ private fun PaySheet(
                     .defaultMinSize(minHeight = 48.dp)
                     .toggleable(
                         value = verified,
+                        enabled = !busy,
                         role = Role.Checkbox,
                         onValueChange = {
                             UiHaptics.tick(view)
@@ -740,13 +863,14 @@ private fun PaySheet(
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Checkbox(checked = verified, onCheckedChange = null)
+                Checkbox(checked = verified, onCheckedChange = null, enabled = !busy)
                 Text(stringResource(R.string.reimb_payee_verified), modifier = Modifier.padding(start = Spacing.xs))
             }
             OutlinedTextField(
                 value = paidRef,
                 onValueChange = { paidRef = it },
                 label = { Text(stringResource(R.string.reimb_paid_ref)) },
+                enabled = !busy,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -755,14 +879,19 @@ private fun PaySheet(
                     UiHaptics.confirm(view)
                     onConfirm(verified, paidRef.trim())
                 },
-                enabled = verified && paidRef.trim().length >= 4,
+                enabled = !busy && verified && paidRef.trim().length >= 4,
                 colors = graceRidePrimaryButtonColors(),
                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.reimb_mark_paid))
+                if (busy) {
+                    InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Text(stringResource(R.string.reimb_mark_paid))
+                }
             }
             OutlinedButton(
                 onClick = onDismiss,
+                enabled = !busy,
                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(stringResource(R.string.common_cancel))

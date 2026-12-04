@@ -1,12 +1,13 @@
 // App-wide UX safety nets: error boundary, offline banner, skip link, display preferences.
 import { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
-import { Globe, Laptop, Moon, Radio, RefreshCw, Sun } from 'lucide-react';
+import { Globe, Laptop, Moon, Radio, RefreshCw, Sparkles, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { applyUpdate, useUpdateAvailable } from '../appUpdate';
 import i18n, { setLanguage, SupportedLanguage } from '../i18n';
 import { loadPrefs, Prefs, savePrefs, TextSize, Theme } from '../prefs';
 import { hideSplash } from '../splash';
 import { LogoMark } from './Brand';
+import { useSeasonalTheme } from './SeasonalTheme';
 
 export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -112,12 +113,16 @@ export function SkipLink() {
 export function DisplayPreferences() {
   const { t, i18n: i18nInstance } = useTranslation('chrome');
   const [p, setP] = useState<Prefs>(loadPrefs);
+  const { serverSeason, setSeasonalEffects } = useSeasonalTheme();
   const currentLang: SupportedLanguage = i18nInstance.language?.startsWith('zh') ? 'zh' : 'en';
 
   const update = (next: Partial<Prefs>) => {
     const merged = { ...p, ...next };
     setP(merged);
     savePrefs(merged);
+    if (typeof next.seasonalEffects === 'boolean') {
+      setSeasonalEffects(next.seasonalEffects);
+    }
   };
 
   const sizes: { value: TextSize; label: string }[] = [
@@ -185,6 +190,32 @@ export function DisplayPreferences() {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Seasonal themes opt-out toggle */}
+      <div className="season-optout-row">
+        <div className="stack-xs">
+          <div className="row nowrap gap-xs">
+            <Sparkles size={15} aria-hidden="true" />
+            <span className="bold small">{t('seasonalEffects')}</span>
+          </div>
+          <p className="muted tiny">
+            {t('seasonalEffectsHint')}
+            {serverSeason !== 'normal'
+              ? ` · ${t('seasonalEffectsActive', { season: t(`seasons.${serverSeason}`) })}`
+              : ''}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={p.seasonalEffects}
+          aria-label={t('seasonalEffects')}
+          className="season-toggle-btn"
+          onClick={() => update({ seasonalEffects: !p.seasonalEffects })}
+        >
+          {p.seasonalEffects ? t('seasonalOn') : t('seasonalOff')}
+        </button>
       </div>
 
       {/* Text size control */}

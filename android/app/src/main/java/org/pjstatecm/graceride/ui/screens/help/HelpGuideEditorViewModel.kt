@@ -85,7 +85,8 @@ class HelpGuideEditorViewModel(
         }
     }
 
-    private fun load(key: String) {
+    fun load(key: String) {
+        _state.value = _state.value.copy(loading = true, error = null)
         viewModelScope.launch {
             try {
                 val g = container.help.guideDetail(key)
@@ -162,21 +163,32 @@ class HelpGuideEditorViewModel(
                 }
                 val fileRef = container.help.uploadFile(prepared.bytes, prepared.filename, prepared.mime)
                 updateStep(localKey) { it.copy(imageFileId = fileRef.id) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message)
             }
         }
     }
 
-    fun save(fallbackErr: String) {
+    fun save(fallbackErr: String, slugErr: String = fallbackErr) {
         val s = _state.value
         if (s.saving) return
-        if (s.slug.trim().isEmpty() || (s.titleEn.isBlank() && s.titleZh.isBlank())) {
+        val normalizedSlug = s.slug.trim().lowercase()
+        val slugValid = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$").matches(normalizedSlug)
+        val hasStepContent = s.steps.any {
+            it.titleEn.isNotBlank() || it.titleZh.isNotBlank() || it.bodyEn.isNotBlank() || it.bodyZh.isNotBlank()
+        }
+        if (normalizedSlug.isEmpty() || !slugValid) {
+            _state.value = s.copy(error = if (normalizedSlug.isNotEmpty() && !slugValid) slugErr else fallbackErr)
+            return
+        }
+        if ((s.titleEn.isBlank() && s.titleZh.isBlank()) || !hasStepContent) {
             _state.value = s.copy(error = fallbackErr)
             return
         }
         val req = SaveGuideReq(
-            slug = s.slug.trim().lowercase(),
+            slug = normalizedSlug,
             title_en = s.titleEn.trim(),
             title_zh = s.titleZh.trim(),
             summary_en = s.summaryEn.trim(),
@@ -209,6 +221,9 @@ class HelpGuideEditorViewModel(
                     req.slug
                 }
                 _state.value = _state.value.copy(saving = false, savedKey = targetKey)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _state.value = _state.value.copy(saving = false)
+                throw e
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(saving = false, error = e.message)
             }
@@ -223,6 +238,9 @@ class HelpGuideEditorViewModel(
             try {
                 container.help.deleteGuide(target)
                 _state.value = _state.value.copy(saving = false, deleted = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _state.value = _state.value.copy(saving = false)
+                throw e
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(saving = false, error = e.message)
             }

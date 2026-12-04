@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -48,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,11 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -98,9 +102,11 @@ fun HelpDetailScreen(
     val me = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
     val isStaff = me?.can("admin_help") == true
     val canUpdate = me?.can("help", "update") == true || me?.can("admin_help", "update") == true
+    val canClaim = isStaff && me?.can("admin_help", "update") == true
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val view = LocalView.current
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var zoomedFileId by remember { mutableStateOf<Long?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -115,9 +121,17 @@ fun HelpDetailScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text(state.ticket?.subject ?: stringResource(R.string.help_thread)) },
+                title = {
+                    Text(
+                        state.ticket?.subject ?: stringResource(R.string.help_thread),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -168,8 +182,8 @@ fun HelpDetailScreen(
                                         Text("#$rid")
                                     }
                                 }
-                                if (isStaff && !isResolved) {
-                                    val claimedByMe = tk.assigneeId == me.id
+                                if (canClaim && !isResolved) {
+                                    val claimedByMe = tk.assigneeId == me?.id
                                     TextButton(
                                         onClick = {
                                             UiHaptics.tick(view)
@@ -204,6 +218,33 @@ fun HelpDetailScreen(
                                     }
                                 }
                             }
+                            if (isStaff) {
+                                tk.member?.takeIf {
+                                    it.name.isNotBlank() || it.phone.isNotBlank() || it.otherOpen.isNotEmpty()
+                                }?.let { mem ->
+                                    val firstReplyAt = tk.replies.firstOrNull()?.createdAt?.takeIf { it.isNotBlank() }
+                                    val openerMeta = buildString {
+                                        if (mem.name.isNotBlank()) append(mem.name)
+                                        if (mem.phone.isNotBlank()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(mem.phone)
+                                        }
+                                        if (firstReplyAt != null) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(KlTime.display(firstReplyAt))
+                                        }
+                                        if (mem.otherOpen.isNotEmpty()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(mem.otherOpen.joinToString(", ") { "#$it" })
+                                        }
+                                    }
+                                    Text(
+                                        openerMeta,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             tk.assigneeName?.takeIf { it.isNotBlank() }?.let { a ->
                                 Text(
                                     stringResource(R.string.help_assigned_to, a),
@@ -214,6 +255,13 @@ fun HelpDetailScreen(
                         }
                     }
 
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(tk.replies.size) {
+                        if (tk.replies.isNotEmpty()) {
+                            listState.animateScrollToItem(tk.replies.lastIndex)
+                        }
+                    }
+
                     PullToRefreshBox(
                         isRefreshing = state.refreshing,
                         onRefresh = vm::refresh,
@@ -221,6 +269,7 @@ fun HelpDetailScreen(
                     ) {
                         LazyColumn(
                             Modifier.fillMaxSize(),
+                            state = listState,
                             contentPadding = PaddingValues(Spacing.sm),
                             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                         ) {

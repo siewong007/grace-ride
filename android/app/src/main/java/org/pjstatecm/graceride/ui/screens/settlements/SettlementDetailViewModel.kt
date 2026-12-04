@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,7 @@ data class SettlementDetailUiState(
     val refreshing: Boolean = false,
     val detail: SettlementDetailDto? = null,
     val revisions: List<SettlementRevisionDto> = emptyList(),
+    val revisionsLoading: Boolean = false,
     val revisionsLoaded: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
@@ -58,12 +60,16 @@ class SettlementDetailViewModel(
     }
 
     fun loadRevisions() {
+        _state.value = _state.value.copy(revisionsLoading = true)
         viewModelScope.launch {
             try {
                 val list = container.finance.settlementRevisions(id)
-                _state.value = _state.value.copy(revisions = list, revisionsLoaded = true)
+                _state.value = _state.value.copy(revisions = list, revisionsLoading = false, revisionsLoaded = true)
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(message = e.message)
+                _state.value = _state.value.copy(revisionsLoading = false, message = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(revisionsLoading = false)
+                throw e
             }
         }
     }
@@ -81,12 +87,29 @@ class SettlementDetailViewModel(
                 _state.value = _state.value.copy(busy = false, deleted = true)
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(busy = false, message = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(busy = false)
+                throw e
             }
         }
     }
 
-    fun verifyShare(shareId: Long, action: String, note: String?) = act {
-        container.finance.verifyShare(shareId, action, note)
+    fun verifyShare(shareId: Long, action: String, note: String?, onSuccess: () -> Unit = {}) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, message = null)
+        viewModelScope.launch {
+            try {
+                container.finance.verifyShare(shareId, action, note)
+                val updated = container.finance.settlementDetail(id)
+                _state.value = _state.value.copy(busy = false, detail = updated)
+                onSuccess()
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(busy = false, message = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(busy = false)
+                throw e
+            }
+        }
     }
 
     fun clearMessage() {

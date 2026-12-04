@@ -4,12 +4,18 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -18,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -32,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +114,7 @@ fun ReimbursementsScreen(container: AppContainer, nav: NavHostController) {
     val canCreate = me?.can("reimbursements", "create") == true
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     DisposableEffect(lifecycleOwner) {
         var first = true
@@ -118,9 +128,11 @@ fun ReimbursementsScreen(container: AppContainer, nav: NavHostController) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.reimb_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -135,7 +147,7 @@ fun ReimbursementsScreen(container: AppContainer, nav: NavHostController) {
                         UiHaptics.tick(view)
                         nav.navigate(AppRoute.ReimbursementForm())
                     },
-                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    icon = { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.reimb_new)) },
                     text = { Text(stringResource(R.string.reimb_new)) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -159,7 +171,7 @@ fun ReimbursementsScreen(container: AppContainer, nav: NavHostController) {
                 "error" -> ErrorView(state.error ?: "", onRetry = vm::refresh)
                 else -> {
                     val statusColors = LocalStatusColors.current
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().imePadding()) {
                         AnimatedOfflineBanner(
                             visible = state.offline,
                             modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
@@ -263,11 +275,23 @@ fun ReimbursementsScreen(container: AppContainer, nav: NavHostController) {
                                     }
                                 } else {
                                     items(state.items, key = { it.id }) { item ->
+                                        val allowResubmit = item.status == "returned" &&
+                                            item.kind != "visitor_special" &&
+                                            me?.id == item.user.id &&
+                                            me.can("reimbursements", "update")
                                         ReimbursementCard(
                                             item = item,
                                             onClick = {
                                                 UiHaptics.tick(view)
                                                 nav.navigate(AppRoute.ReimbursementDetail(item.id))
+                                            },
+                                            onResubmit = if (allowResubmit) {
+                                                {
+                                                    UiHaptics.tick(view)
+                                                    nav.navigate(AppRoute.ReimbursementForm(editId = item.id))
+                                                }
+                                            } else {
+                                                null
                                             },
                                             modifier = Modifier.animateItem(),
                                         )
@@ -347,16 +371,19 @@ private fun SummaryTile(
                 fontWeight = FontWeight.Bold,
                 color = contentColor,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReimbursementCard(
     item: ReimbursementDto,
     onClick: () -> Unit,
     showClaimant: Boolean = false,
+    onResubmit: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     OutlinedCard(onClick = onClick, modifier = modifier.fillMaxWidth()) {
@@ -370,6 +397,7 @@ internal fun ReimbursementCard(
                     Money.rm(item.amountCents),
                     style = MaterialTheme.typography.titleMedium.tabular(),
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
                 )
                 StatusPill(
                     text = reimbStatusLabel(item.status),
@@ -380,6 +408,7 @@ internal fun ReimbursementCard(
                 buildString {
                     if (showClaimant) append("${item.user.name} · ")
                     append(reimbKindLabel(item.kind))
+                    item.visitor?.name?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
                     item.eventTitle?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
                 },
                 style = MaterialTheme.typography.labelMedium,
@@ -387,6 +416,32 @@ internal fun ReimbursementCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (item.highAmount || item.batchId != null || !item.paidRef.isNullOrBlank()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                ) {
+                    if (item.highAmount) {
+                        StatusPill(
+                            text = stringResource(R.string.reimb_high_amount),
+                            kind = RideStatusKind.PENDING,
+                        )
+                    }
+                    item.batchId?.let { bId ->
+                        StatusPill(
+                            text = stringResource(R.string.reimb_batch_label, bId),
+                            kind = RideStatusKind.ACTIVE,
+                        )
+                    }
+                    item.paidRef?.takeIf { it.isNotBlank() }?.let { ref ->
+                        Text(
+                            "${stringResource(R.string.reimb_paid_ref)}: $ref",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             if (item.description.isNotBlank()) {
                 Text(
                     item.description,
@@ -404,11 +459,28 @@ internal fun ReimbursementCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                KlTime.display(item.createdAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    KlTime.display(item.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onResubmit != null) {
+                    OutlinedButton(
+                        onClick = onResubmit,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(Spacing.xxs))
+                        Text(stringResource(R.string.reimb_resubmit))
+                    }
+                }
+            }
         }
     }
 }

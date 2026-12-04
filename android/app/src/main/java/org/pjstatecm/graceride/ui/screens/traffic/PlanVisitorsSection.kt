@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -21,7 +21,15 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
+import org.pjstatecm.graceride.data.api.PlanRideDto
+import org.pjstatecm.graceride.domain.PlanLogic
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
+import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
@@ -56,7 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.Area
-import org.pjstatecm.graceride.data.api.PlanDataDto
 import org.pjstatecm.graceride.data.api.PlanDriverDto
 import org.pjstatecm.graceride.data.api.PlanVisitorDto
 import org.pjstatecm.graceride.data.api.VisitorReq
@@ -69,7 +76,6 @@ import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
 import org.pjstatecm.graceride.ui.theme.tabular
-import java.math.BigDecimal
 
 private const val SPECIAL_HIGH_CENTS = 10_000L
 
@@ -107,10 +113,12 @@ internal fun EffectiveVisitorCard(
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onRestore: (() -> Unit)? = null,
     onSpecialReimb: () -> Unit,
 ) {
     val c = LocalStatusColors.current
     val legLabel = stringResource(if (visitor.leg == "return") R.string.plan_leg_return else R.string.plan_leg_outbound)
+    var confirmDelete by remember { mutableStateOf(false) }
     OutlinedCard(
         modifier.fillMaxWidth(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -125,7 +133,7 @@ internal fun EffectiveVisitorCard(
                     Text(visitor.name, style = MaterialTheme.typography.titleSmall)
                     val meta = buildList {
                         add(legLabel)
-                        add("${visitor.seats}")
+                        add("${visitor.seats} ${stringResource(R.string.plan_visitor_seats_label).lowercase()}")
                         visitor.areaName?.takeIf { it.isNotBlank() }?.let { add(it) }
                     }.joinToString(" · ")
                     Text(meta, style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -135,6 +143,9 @@ internal fun EffectiveVisitorCard(
                     "update" -> SmallBadgePill(stringResource(R.string.plan_visitor_staged_update), c.infoSoft, c.info)
                     "delete" -> SmallBadgePill(stringResource(R.string.plan_visitor_staged_delete), c.dangerSoft, c.danger)
                 }
+            }
+            if (visitor.phone.isNotBlank()) {
+                Text(visitor.phone, style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (visitor.pickupAddress.isNotBlank()) {
                 Text(visitor.pickupAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -162,30 +173,67 @@ internal fun EffectiveVisitorCard(
                         color = if (reimb.highAmount) c.warning else MaterialTheme.colorScheme.primary,
                     )
                 }
+                reimb.reviewNote?.takeIf { it.isNotBlank() }?.let { rn ->
+                    Text(
+                        stringResource(R.string.plan_special_reimb_review_note, rn),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.warning,
+                    )
+                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
                 if (canEdit && visitor.draftOp != "delete") {
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.plan_visitor_edit))
                     }
-                    IconButton(onClick = onDelete) {
+                    IconButton(onClick = {
+                        if (visitor.liveVisitorId != null && visitor.draftOp == null) confirmDelete = true
+                        else onDelete()
+                    }) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.common_delete))
                     }
+                } else if (canEdit && visitor.draftOp == "delete" && onRestore != null) {
+                    OutlinedButton(onClick = onRestore, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                        Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(Spacing.xxs))
+                        Text(stringResource(R.string.plan_visitor_restore))
+                    }
                 }
-                if (canRequestSpecial && visitor.liveSource != null && visitor.draftOp != "delete") {
-                    val existing = visitor.liveSource.specialReimbursement
-                    OutlinedButton(onClick = onSpecialReimb) {
+                val existingReimb = visitor.liveSource?.specialReimbursement
+                val specialAllowed = canRequestSpecial &&
+                    visitor.driverId != null &&
+                    visitor.draftOp != "delete" &&
+                    (existingReimb == null || existingReimb.status == "returned" || existingReimb.status == "rejected")
+                if (specialAllowed) {
+                    OutlinedButton(onClick = onSpecialReimb, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                         Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(Spacing.xxs))
                         Text(
                             stringResource(
-                                if (existing != null) R.string.plan_special_reimb_resubmit else R.string.plan_special_reimb_btn,
+                                if (existingReimb?.status == "returned") R.string.plan_special_reimb_resubmit else R.string.plan_special_reimb_btn,
                             ),
                         )
                     }
                 }
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.common_delete)) },
+            text = { Text(stringResource(R.string.plan_visitor_delete_confirm, visitor.name)) },
+            confirmButton = {
+                Button(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text(stringResource(R.string.common_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
     }
 }
 
@@ -195,28 +243,39 @@ internal fun VisitorEditorDialog(
     initial: EffectiveVisitor?,
     areas: List<Area>,
     drivers: List<PlanDriverDto>,
+    allRides: List<PlanRideDto> = emptyList(),
+    assign: Map<Long, Long?> = emptyMap(),
+    effectiveVisitors: List<EffectiveVisitor> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (name: String, phone: String, notes: String, area: Area?, address: String, seats: Long, leg: String, driver: PlanDriverDto?) -> Unit,
 ) {
-    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    var phone by remember(initial) { mutableStateOf(initial?.phone.orEmpty()) }
-    var notes by remember(initial) { mutableStateOf(initial?.notes.orEmpty()) }
-    var areaId by remember(initial) { mutableStateOf(initial?.areaId ?: areas.firstOrNull { it.active }?.id ?: areas.firstOrNull()?.id) }
-    var address by remember(initial) { mutableStateOf(initial?.pickupAddress.orEmpty()) }
-    var seats by remember(initial) { mutableIntStateOf((initial?.seats ?: 1L).toInt().coerceIn(1, 8)) }
-    var leg by remember(initial) { mutableStateOf(initial?.leg ?: "outbound") }
-    var driverId by remember(initial) { mutableStateOf(initial?.driverId) }
+    val key = initial?.key ?: "new"
+    var name by rememberSaveable(key) { mutableStateOf(initial?.name.orEmpty()) }
+    var phone by rememberSaveable(key) { mutableStateOf(initial?.phone.orEmpty()) }
+    var notes by rememberSaveable(key) { mutableStateOf(initial?.notes.orEmpty()) }
+    var areaId by rememberSaveable(key) {
+        mutableStateOf(
+            if (initial != null) initial.areaId
+            else areas.firstOrNull { it.active }?.id,
+        )
+    }
+    var address by rememberSaveable(key) { mutableStateOf(initial?.pickupAddress.orEmpty()) }
+    var seats by rememberSaveable(key) { mutableIntStateOf((initial?.seats ?: 1L).toInt().coerceIn(1, 8)) }
+    var leg by rememberSaveable(key) { mutableStateOf(initial?.leg ?: "outbound") }
+    var driverId by rememberSaveable(key) { mutableStateOf(initial?.driverId) }
     var driverExpanded by remember { mutableStateOf(false) }
 
+    val activeAreas = remember(areas) { areas.filter { it.active } }
     val selectedDriver = drivers.firstOrNull { it.id == driverId }
+    val driversById = remember(drivers) { drivers.associateBy { it.id } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .navigationBarsPadding()
                 .padding(horizontal = Spacing.md)
                 .padding(bottom = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -246,10 +305,10 @@ internal fun VisitorEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (areas.isNotEmpty()) {
+                if (activeAreas.isNotEmpty()) {
                     AreaDropdownField(
                         label = stringResource(R.string.traffic_area_name_hint),
-                        areas = areas,
+                        areas = activeAreas,
                         selectedId = areaId,
                         onSelect = { areaId = it },
                     )
@@ -279,9 +338,17 @@ internal fun VisitorEditorDialog(
                 ) {
                     Text(stringResource(R.string.plan_visitor_seats_label), style = MaterialTheme.typography.bodyMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { if (seats > 1) seats-- }, enabled = seats > 1) { Text("−") }
+                        TextButton(
+                            onClick = { if (seats > 1) seats-- },
+                            enabled = seats > 1,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) { Text("−") }
                         Text("$seats", style = MaterialTheme.typography.titleSmall.tabular())
-                        TextButton(onClick = { if (seats < 8) seats++ }, enabled = seats < 8) { Text("+") }
+                        TextButton(
+                            onClick = { if (seats < 8) seats++ },
+                            enabled = seats < 8,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) { Text("+") }
                     }
                 }
                 ExposedDropdownMenuBox(
@@ -306,8 +373,9 @@ internal fun VisitorEditorDialog(
                             },
                         )
                         drivers.forEach { d ->
+                            val load = PlanLogic.driverLoad(d.id, leg, allRides, assign, driversById, effectiveVisitors)
                             DropdownMenuItem(
-                                text = { Text(d.name) },
+                                text = { Text("${d.name} (${load.seats}/${d.cap})") },
                                 onClick = {
                                     driverId = d.id
                                     driverExpanded = false
@@ -324,7 +392,10 @@ internal fun VisitorEditorDialog(
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
                     Text(stringResource(R.string.common_cancel))
                 }
                 Button(
@@ -334,7 +405,7 @@ internal fun VisitorEditorDialog(
                     },
                     enabled = name.isNotBlank(),
                     colors = graceRidePrimaryButtonColors(),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                 ) { Text(stringResource(R.string.common_save)) }
             }
         }
@@ -364,26 +435,40 @@ internal fun SpecialReimbursementDialog(
     onSubmit: (amountCents: Long, reason: String) -> Unit,
 ) {
     val existing = visitor.specialReimbursement
-    var amountText by remember(visitor.id) {
-        mutableStateOf(
-            existing?.amountCents?.let {
-                BigDecimal(it).movePointLeft(2).stripTrailingZeros().toPlainString()
-            }.orEmpty(),
-        )
+    val view = LocalView.current
+    var amountText by rememberSaveable(visitor.id) {
+        mutableStateOf(existing?.amountCents?.let { Money.plainDecimal(it) }.orEmpty())
     }
-    var reason by remember(visitor.id) { mutableStateOf(existing?.reason.orEmpty()) }
-    val parsedCents = parseRmToCents(amountText)
+    var reason by rememberSaveable(visitor.id) { mutableStateOf(existing?.reason.orEmpty()) }
+    val parsedCents = Money.parseCentsStrict(amountText)
+    val validAmount = parsedCents != null && parsedCents > 0L && parsedCents <= 50_000L
+    val cleanReason = reason.trim()
+    val validReason = cleanReason.isNotEmpty() && cleanReason.length <= 300
     val c = LocalStatusColors.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = secureDialogProperties(),
         title = { Text("${stringResource(R.string.plan_special_reimb_title)} · ${visitor.name}") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Column(Modifier.imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                existing?.reviewNote?.takeIf { it.isNotBlank() }?.let { rn ->
+                    CalloutBanner(
+                        icon = Icons.Outlined.WarningAmber,
+                        text = stringResource(R.string.plan_special_reimb_review_note, rn),
+                        containerColor = c.warningSoft,
+                        contentColor = c.warning,
+                    )
+                }
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
                     label = { Text(stringResource(R.string.plan_special_reimb_amount)) },
+                    prefix = { Text("RM ") },
+                    isError = amountText.isNotBlank() && !validAmount,
+                    supportingText = if (amountText.isNotBlank() && !validAmount) {
+                        { Text(stringResource(R.string.event_post_reimb_invalid_amount)) }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -398,8 +483,15 @@ internal fun SpecialReimbursementDialog(
                 }
                 OutlinedTextField(
                     value = reason,
-                    onValueChange = { reason = it },
+                    onValueChange = { if (it.length <= 300) reason = it },
                     label = { Text(stringResource(R.string.plan_special_reimb_reason)) },
+                    isError = reason.isNotEmpty() && !validReason,
+                    supportingText = {
+                        Text(
+                            if (cleanReason.isEmpty()) stringResource(R.string.plan_special_reimb_reason_required)
+                            else "${cleanReason.length}/300",
+                        )
+                    },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -407,8 +499,13 @@ internal fun SpecialReimbursementDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (parsedCents != null && parsedCents > 0L) onSubmit(parsedCents, reason) },
-                enabled = parsedCents != null && parsedCents > 0L,
+                onClick = {
+                    if (parsedCents != null && validAmount && validReason) {
+                        UiHaptics.confirm(view)
+                        onSubmit(parsedCents, cleanReason)
+                    }
+                },
+                enabled = validAmount && validReason,
             ) { Text(stringResource(R.string.common_confirm)) }
         },
         dismissButton = {
@@ -436,6 +533,3 @@ internal fun buildVisitorReq(
     leg = leg,
     driver_id = driver?.id,
 )
-
-@Suppress("unused")
-internal fun effectiveDrivers(plan: PlanDataDto): List<PlanDriverDto> = plan.drivers

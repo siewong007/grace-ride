@@ -414,12 +414,45 @@ data class FinanceBillsSectionDto(
 )
 
 @Serializable
+data class ReimbStatusBucketDto(
+    val count: Long = 0,
+    @SerialName("amount_cents") val amountCents: Long = 0,
+)
+
+@Serializable
+data class FinanceReimbByStatusDto(
+    val pending: ReimbStatusBucketDto = ReimbStatusBucketDto(),
+    val returned: ReimbStatusBucketDto = ReimbStatusBucketDto(),
+    val rejected: ReimbStatusBucketDto = ReimbStatusBucketDto(),
+    val approved: ReimbStatusBucketDto = ReimbStatusBucketDto(),
+    val paid: ReimbStatusBucketDto = ReimbStatusBucketDto(),
+)
+
+@Serializable
+data class FinanceReimbReviewDto(
+    @SerialName("by_status") val byStatus: FinanceReimbByStatusDto? = null,
+    @SerialName("overdue_pending_count") val overduePendingCount: Long = 0,
+    @SerialName("high_amount_special_count") val highAmountSpecialCount: Long = 0,
+    @SerialName("pending_count") private val flatPendingCount: Long = 0,
+    @SerialName("pending_cents") private val flatPendingCents: Long = 0,
+    @SerialName("returned_count") private val flatReturnedCount: Long = 0,
+    @SerialName("approved_count") private val flatApprovedCount: Long = 0,
+    @SerialName("approved_cents") private val flatApprovedCents: Long = 0,
+) {
+    val pendingCount: Long get() = byStatus?.pending?.count ?: flatPendingCount
+    val pendingCents: Long get() = byStatus?.pending?.amountCents ?: flatPendingCents
+    val returnedCount: Long get() = byStatus?.returned?.count ?: flatReturnedCount
+    val approvedCount: Long get() = byStatus?.approved?.count ?: flatApprovedCount
+    val approvedCents: Long get() = byStatus?.approved?.amountCents ?: flatApprovedCents
+}
+
+@Serializable
 data class FinanceReportDto(
     val period: String = "",
     val range: String = "monthly",
     val from: String = "",
     val to: String = "",
-    @SerialName("reimbursement_review") val reimbursementReview: OverviewReimbReviewDto? = null,
+    @SerialName("reimbursement_review") val reimbursementReview: FinanceReimbReviewDto? = null,
     @SerialName("reimbursement_payouts") val reimbursementPayouts: OverviewPayoutsDto? = null,
     val bills: FinanceBillsSectionDto? = null,
 )

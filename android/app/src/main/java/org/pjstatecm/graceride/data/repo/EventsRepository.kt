@@ -33,6 +33,8 @@ class EventsRepository(private val apiProvider: ApiProvider, private val bus: Au
 
     suspend fun upcoming(passive: Boolean = false): List<EventItem> =
         apiCall(bus) { api.events("upcoming", passivePoll = if (passive) "1" else null) }
+    suspend fun checkinActive(): List<EventItem> = apiCall(bus) { api.events("checkin") }
+    suspend fun registered(): List<EventItem> = apiCall(bus) { api.events("registered") }
     suspend fun past(): List<EventItem> = apiCall(bus) { api.events("past") }
     suspend fun managing(hideDrafts: Boolean = false): List<EventItem> =
         apiCall(bus) { api.events("managing", if (hideDrafts) true else null) }

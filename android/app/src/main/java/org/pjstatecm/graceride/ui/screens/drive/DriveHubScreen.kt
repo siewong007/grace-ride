@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,17 +63,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import kotlinx.coroutines.delay
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.Ride
 import org.pjstatecm.graceride.data.api.TripRouteDto
@@ -80,6 +87,7 @@ import org.pjstatecm.graceride.domain.Assistance
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.service.LiveTripLocationService
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.LocalBottomBarClearance
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AdaptiveTabRow
@@ -120,7 +128,10 @@ fun DriveHubScreen(container: AppContainer, nav: NavHostController) {
     val snackbar = remember { SnackbarHostState() }
     val smartNavigate = rememberSmartNavigator(container)
     val claimedMsg = stringResource(R.string.drive_claimed_msg)
+    val claimConflictMsg = stringResource(R.string.rides_already_claimed)
     val permMsg = stringResource(R.string.live_location_perm_needed)
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val online by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
 
     val locPermDeniedTick = remember { mutableIntStateOf(0) }
     val locPermLauncher = rememberLauncherForActivityResult(
@@ -142,7 +153,7 @@ fun DriveHubScreen(container: AppContainer, nav: NavHostController) {
         }
     }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val resumedOnce = remember { mutableStateOf(false) }
+    val resumedOnce = rememberSaveable { mutableStateOf(false) }
 
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -154,21 +165,37 @@ fun DriveHubScreen(container: AppContainer, nav: NavHostController) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
+    LaunchedEffect(lifecycleOwner, state.tab, state.route?.live, online) {
+        if (state.tab == 2 && state.route?.live == true && online) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(12_000L)
+                    vm.refreshRouteCockpit()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(locPermDeniedTick.intValue) {
         if (locPermDeniedTick.intValue > 0) {
             snackbar.showSnackbar(permMsg)
         }
     }
-    LaunchedEffect(state.claimedNotice) {
-        if (state.claimedNotice) {
-            snackbar.showSnackbar(claimedMsg)
-            vm.clearClaimedNotice()
-        }
-    }
-    LaunchedEffect(state.actionError) {
-        state.actionError?.let {
-            snackbar.showSnackbar(it)
-            vm.clearActionError()
+    LaunchedEffect(state.claimedNotice, state.claimConflictNotice, state.actionError) {
+        when {
+            state.claimedNotice -> {
+                snackbar.showSnackbar(claimedMsg)
+                vm.clearClaimedNotice()
+            }
+            state.claimConflictNotice -> {
+                snackbar.showSnackbar(claimConflictMsg)
+                vm.clearClaimedNotice()
+                vm.clearActionError()
+            }
+            state.actionError != null -> {
+                snackbar.showSnackbar(state.actionError!!)
+                vm.clearActionError()
+            }
         }
     }
     LaunchedEffect(state.error, state.requests.isEmpty(), state.schedule.isEmpty()) {
@@ -180,9 +207,11 @@ fun DriveHubScreen(container: AppContainer, nav: NavHostController) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.drive_hub_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -372,10 +401,11 @@ private fun RequestsTab(
     onClaim: (Long) -> Unit,
     onOpen: (Long) -> Unit,
 ) {
+    val bottomClearance = LocalBottomBarClearance.current
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        contentPadding = PaddingValues(vertical = Spacing.xs),
+        contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.xs + bottomClearance),
     ) {
         item {
             FilterChip(
@@ -411,7 +441,16 @@ private fun RequestsTab(
                         )
                     }
                     Text("${ride.area.name} → ${ride.destination}", style = MaterialTheme.typography.titleMedium)
-                    Text(ride.passenger.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val riderDisplay = if (ride.isProxy) {
+                        val proxyName = ride.proxy?.riderName?.takeIf { it.isNotBlank() } ?: ride.passenger.name
+                        "$proxyName (${ride.passenger.name})"
+                    } else {
+                        ride.passenger.name
+                    }
+                    Text(riderDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ride.event?.title?.takeIf { it.isNotBlank() }?.let { evTitle ->
+                        Text(evTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
                     if (ride.assistance.isNotBlank()) {
                         val assist = Assistance.labelRes(ride.assistance)?.let { stringResource(it) } ?: ride.assistance
                         Text(assist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -441,10 +480,11 @@ private fun ScheduleTab(
     photoUrlFor: (Long) -> String,
     onOpen: (Long) -> Unit,
 ) {
+    val bottomClearance = LocalBottomBarClearance.current
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        contentPadding = PaddingValues(vertical = Spacing.xs),
+        contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.xs + bottomClearance),
     ) {
         if (schedule.isEmpty()) {
             item {
@@ -476,10 +516,11 @@ private fun RouteTab(
 ) {
     val c = LocalStatusColors.current
     val driverLabel = stringResource(R.string.map_driver_label)
+    val bottomClearance = LocalBottomBarClearance.current
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        contentPadding = PaddingValues(vertical = Spacing.xs),
+        contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.xs + bottomClearance),
     ) {
         if (route == null) {
             item {
@@ -491,8 +532,14 @@ private fun RouteTab(
             return@LazyColumn
         }
 
+        fun validCoord(lat: Double?, lng: Double?): Boolean =
+            lat != null && lng != null &&
+                lat.isFinite() && lng.isFinite() &&
+                lat in -90.0..90.0 && lng in -180.0..180.0 &&
+                !(lat == 0.0 && lng == 0.0)
+
         val mapPoints = buildList {
-            route.origin?.let { origin ->
+            route.origin?.takeIf { validCoord(it.lat, it.lng) }?.let { origin ->
                 add(
                     LiveMapPoint(
                         id = "origin",
@@ -505,12 +552,14 @@ private fun RouteTab(
                 )
             }
             route.stops.forEachIndexed { idx, stop ->
-                if (stop.lat != null && stop.lng != null) {
+                val sLat = stop.lat
+                val sLng = stop.lng
+                if (validCoord(sLat, sLng) && sLat != null && sLng != null) {
                     add(
                         LiveMapPoint(
                             id = "stop-${stop.rideId}",
-                            lat = stop.lat,
-                            lng = stop.lng,
+                            lat = sLat,
+                            lng = sLng,
                             label = stop.passenger,
                             badge = "${idx + 1}",
                             kind = if (stop.location == "live") MapMarkerKind.PERSON else MapMarkerKind.STOP,
@@ -520,7 +569,7 @@ private fun RouteTab(
             }
             val destLat = route.destination.lat
             val destLng = route.destination.lng
-            if (destLat != null && destLng != null) {
+            if (validCoord(destLat, destLng) && destLat != null && destLng != null) {
                 add(
                     LiveMapPoint(
                         id = "dest",
@@ -611,7 +660,7 @@ private fun RouteTab(
                     }
                     OutlinedButton(
                         onClick = { onNavigate(route.destination.lat, route.destination.lng, route.destination.name) },
-                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.xxs),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).padding(top = Spacing.xxs),
                     ) {
                         Icon(Icons.Outlined.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(Spacing.xs))
@@ -680,7 +729,10 @@ private fun RouteTab(
                             if (m >= 1000) String.format(java.util.Locale.US, "%.1f km", m / 1000.0) else "${m.toInt()} m"
                         } ?: seatsLabel
                         Text(distLabel, style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(onClick = { onNavigate(stop.lat, stop.lng, stop.address) }) {
+                        OutlinedButton(
+                            onClick = { onNavigate(stop.lat, stop.lng, stop.address) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
                             Icon(Icons.Outlined.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.drive_route_navigate))

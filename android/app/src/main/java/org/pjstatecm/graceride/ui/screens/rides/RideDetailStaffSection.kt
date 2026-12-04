@@ -72,6 +72,7 @@ import org.pjstatecm.graceride.data.api.RideChangeDraftDto
 import org.pjstatecm.graceride.data.api.RideDraftInReq
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.RideStatusKind
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.GraceRideSpringEasing
@@ -82,6 +83,7 @@ import org.pjstatecm.graceride.ui.screens.traffic.PlanDraftStatusPill
 import org.pjstatecm.graceride.ui.screens.traffic.ReturnNotesDialog
 import org.pjstatecm.graceride.ui.screens.traffic.SmallBadgePill
 import org.pjstatecm.graceride.ui.screens.traffic.rideDraftActionLabel
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
@@ -94,8 +96,8 @@ internal fun legalRideDraftActions(ride: Ride, includeAction: String? = null): L
         if (ride.status == "pending_approval") add("approve")
         if (active && ride.driver == null) add("assign")
         if (active && ride.driver != null) add("reassign")
-        if (ride.status in setOf("driver_assigned", "confirmed")) add("return")
-        if (ride.status in setOf("pending_approval", "pending_driver", "driver_assigned", "confirmed")) add("alt_transport")
+        if (ride.status in setOf("pending_passenger", "pending_driver_confirm", "confirmed")) add("return")
+        if (ride.status in setOf("pending_approval", "pending_driver", "pending_passenger", "pending_driver_confirm", "confirmed")) add("alt_transport")
         if (active) add("cancel")
         add("reimbursement_excluded")
     }
@@ -168,7 +170,7 @@ internal fun RideDetailStaffAndDraftsSection(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
-                        if (ride.status in setOf("pending_approval", "pending_driver", "driver_assigned", "confirmed")) {
+                        if (ride.status in setOf("pending_approval", "pending_driver", "pending_passenger", "pending_driver_confirm", "confirmed")) {
                             OutlinedButton(
                                 onClick = { showReassignSheet = true },
                                 enabled = !state.busy,
@@ -176,7 +178,7 @@ internal fun RideDetailStaffAndDraftsSection(
                                 Text(stringResource(R.string.ride_staff_reassign))
                             }
                         }
-                        if (ride.status in setOf("driver_assigned", "confirmed")) {
+                        if (ride.status in setOf("pending_passenger", "pending_driver_confirm", "confirmed")) {
                             OutlinedButton(
                                 onClick = {
                                     reasonText = ""
@@ -187,7 +189,7 @@ internal fun RideDetailStaffAndDraftsSection(
                                 Text(stringResource(R.string.ride_staff_return))
                             }
                         }
-                        if (ride.status in setOf("pending_approval", "pending_driver", "driver_assigned", "confirmed")) {
+                        if (ride.status in setOf("pending_approval", "pending_driver", "pending_passenger", "pending_driver_confirm", "confirmed")) {
                             OutlinedButton(
                                 onClick = {
                                     reasonText = ""
@@ -412,6 +414,7 @@ internal fun RideDetailStaffAndDraftsSection(
         }
         AlertDialog(
             onDismissRequest = { reasonMode = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(titleRes)) },
             text = {
                 OutlinedTextField(
@@ -475,6 +478,7 @@ internal fun RideDetailStaffAndDraftsSection(
     confirmDeleteDraft?.let { draft ->
         AlertDialog(
             onDismissRequest = { confirmDeleteDraft = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.ride_draft_delete)) },
             text = { Text(stringResource(R.string.ride_draft_delete_confirm, draft.version)) },
             confirmButton = {
@@ -494,6 +498,7 @@ internal fun RideDetailStaffAndDraftsSection(
     state.nextPendingRide?.let { nextRide ->
         AlertDialog(
             onDismissRequest = vm::dismissNextPending,
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.ride_staff_next_pending_title)) },
             text = { Text(stringResource(R.string.ride_staff_next_pending_body, nextRide.id, nextRide.passenger.name)) },
             confirmButton = {
@@ -522,6 +527,7 @@ private fun StaffDriverPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -698,6 +704,7 @@ private fun RideDraftEditorSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         BackHandler(enabled = showDriverPicker) { showDriverPicker = false }
         AnimatedContent(
             targetState = showDriverPicker,

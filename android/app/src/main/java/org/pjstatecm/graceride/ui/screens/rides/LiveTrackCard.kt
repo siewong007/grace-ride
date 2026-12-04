@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -251,48 +252,59 @@ fun LiveTrackCard(
     val mapPickupLabel = stringResource(R.string.ride_pickup)
     val etaTarget = location?.eta?.target?.takeIf { it.size >= 2 }
 
+    fun validLatLng(lat: Double?, lng: Double?): Boolean =
+        lat != null && lng != null &&
+            lat.isFinite() && lng.isFinite() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            !(lat == 0.0 && lng == 0.0)
+
     val mapPoints = buildList {
-        if (location?.lat != null && location.lng != null) {
+        val drvLat = location?.lat
+        val drvLng = location?.lng
+        if (validLatLng(drvLat, drvLng) && drvLat != null && drvLng != null) {
             add(
                 LiveMapPoint(
                     id = "driver",
-                    lat = location.lat,
-                    lng = location.lng,
+                    lat = drvLat,
+                    lng = drvLng,
                     label = if (ride.viewer.isDriver) mapDriverLabel else (ride.driver?.name ?: mapDriverLabel),
                     kind = MapMarkerKind.CAR,
                     stale = if (ride.viewer.isDriver) (!driverSharing && !location.sharing) else !location.sharing,
                 ),
             )
         }
+        val paxPin = location?.passenger
+        val validPax = paxPin?.takeIf { validLatLng(it.lat, it.lng) }
+        val validEta = etaTarget?.takeIf { validLatLng(it[0], it[1]) }
         if (ride.viewer.isDriver) {
             if (ride.pickedUpAt == null) {
-                if (location?.passenger != null) {
+                if (validPax != null) {
                     add(
                         LiveMapPoint(
                             id = "pax",
-                            lat = location.passenger.lat,
-                            lng = location.passenger.lng,
+                            lat = validPax.lat,
+                            lng = validPax.lng,
                             label = ride.passenger.name,
                             kind = MapMarkerKind.PERSON,
                         ),
                     )
-                } else if (etaTarget != null) {
+                } else if (validEta != null) {
                     add(
                         LiveMapPoint(
                             id = "pickup",
-                            lat = etaTarget[0],
-                            lng = etaTarget[1],
+                            lat = validEta[0],
+                            lng = validEta[1],
                             label = ride.passenger.name,
                             kind = MapMarkerKind.STOP,
                         ),
                     )
                 }
-            } else if (etaTarget != null) {
+            } else if (validEta != null) {
                 add(
                     LiveMapPoint(
                         id = "dest",
-                        lat = etaTarget[0],
-                        lng = etaTarget[1],
+                        lat = validEta[0],
+                        lng = validEta[1],
                         label = ride.destination,
                         kind = MapMarkerKind.DEST,
                     ),
@@ -300,33 +312,33 @@ fun LiveTrackCard(
             }
         } else {
             if (!isBoarded) {
-                if (location?.passenger != null) {
+                if (validPax != null) {
                     add(
                         LiveMapPoint(
                             id = "you",
-                            lat = location.passenger.lat,
-                            lng = location.passenger.lng,
+                            lat = validPax.lat,
+                            lng = validPax.lng,
                             label = mapYouLabel,
                             kind = MapMarkerKind.PERSON,
                         ),
                     )
-                } else if (etaTarget != null) {
+                } else if (validEta != null) {
                     add(
                         LiveMapPoint(
                             id = "pickup",
-                            lat = etaTarget[0],
-                            lng = etaTarget[1],
+                            lat = validEta[0],
+                            lng = validEta[1],
                             label = mapPickupLabel,
                             kind = MapMarkerKind.STOP,
                         ),
                     )
                 }
-            } else if (etaTarget != null) {
+            } else if (validEta != null) {
                 add(
                     LiveMapPoint(
                         id = "dest",
-                        lat = etaTarget[0],
-                        lng = etaTarget[1],
+                        lat = validEta[0],
+                        lng = validEta[1],
                         label = ride.destination,
                         kind = MapMarkerKind.DEST,
                     ),
@@ -405,11 +417,11 @@ fun LiveTrackCard(
                     }
                     OutlinedButton(
                         onClick = {
-                            val spot = if (ride.pickedUpAt == null) location?.passenger else null
+                            val spot = if (ride.pickedUpAt == null) location?.passenger?.takeIf { validLatLng(it.lat, it.lng) } else null
                             val navQuery = if (ride.pickedUpAt == null) ride.pickupAddress.orEmpty() else ride.destination
                             smartNavigate(spot?.lat, spot?.lng, navQuery)
                         },
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Outlined.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -485,10 +497,10 @@ fun LiveTrackCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (!isBoarded && location.lat != null && location.lng != null) {
+                    if (!isBoarded && validLatLng(location.lat, location.lng)) {
                         OutlinedButton(
                             onClick = { openInMaps(context, "${location.lat},${location.lng}") },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                         ) {
                             Icon(Icons.Outlined.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(Spacing.xs))
@@ -523,7 +535,7 @@ fun LiveTrackCard(
                             }
                         },
                         enabled = !spotLocating,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Outlined.ShareLocation, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(Spacing.xs))

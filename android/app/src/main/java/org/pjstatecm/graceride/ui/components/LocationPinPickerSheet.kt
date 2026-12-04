@@ -9,12 +9,14 @@ import android.os.Build
 import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Remove
@@ -44,6 +46,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -55,10 +58,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,17 +130,18 @@ fun LocationPinPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val startLat = initialLat ?: DEFAULT_LAT
     val startLng = initialLng ?: DEFAULT_LNG
-    var centerLat by remember(initialLat, initialLng) { mutableDoubleStateOf(startLat) }
-    var centerLng by remember(initialLat, initialLng) { mutableDoubleStateOf(startLng) }
-    var zoom by remember(initialLat, initialLng) {
+    var centerLat by rememberSaveable(initialLat, initialLng) { mutableDoubleStateOf(startLat) }
+    var centerLng by rememberSaveable(initialLat, initialLng) { mutableDoubleStateOf(startLng) }
+    var zoom by rememberSaveable(initialLat, initialLng) {
         mutableIntStateOf(if (initialLat != null && initialLng != null) 16 else 14)
     }
-    var hasAdjustedPin by remember(initialLat, initialLng) { mutableStateOf(initialLat != null && initialLng != null) }
+    var hasAdjustedPin by rememberSaveable(initialLat, initialLng) { mutableStateOf(initialLat != null && initialLng != null) }
     var isDragging by remember { mutableStateOf(false) }
+    var pinchScale by remember { mutableFloatStateOf(1f) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var tileRevision by remember { mutableIntStateOf(0) }
     var locatingGps by remember { mutableStateOf(false) }
-    var gpsError by remember { mutableStateOf(false) }
+    var gpsErrorRes by remember { mutableStateOf<Int?>(null) }
     var activeSignal by remember { mutableStateOf<CancellationSignal?>(null) }
     var gpsTimeoutJob by remember { mutableStateOf<Job?>(null) }
 
@@ -151,13 +157,13 @@ fun LocationPinPickerSheet(
         val lm = context.getSystemService(LocationManager::class.java)
         if (lm == null) {
             locatingGps = false
-            gpsError = true
+            gpsErrorRes = R.string.pin_picker_gps_unavailable
             return
         }
         gpsTimeoutJob?.cancel()
         activeSignal?.cancel()
         locatingGps = true
-        gpsError = false
+        gpsErrorRes = null
         val settled = AtomicBoolean(false)
         try {
             val provider = when {
@@ -178,8 +184,8 @@ fun LocationPinPickerSheet(
                         null
                     }
                     fused
-                        ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                        ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                        ?: runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+                        ?: runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
                 } catch (_: SecurityException) {
                     null
                 }
@@ -194,9 +200,9 @@ fun LocationPinPickerSheet(
                         centerLng = loc.longitude.coerceIn(-180.0, 180.0)
                         if (zoom < 16) zoom = 16
                         hasAdjustedPin = true
-                        gpsError = false
+                        gpsErrorRes = null
                     } else {
-                        gpsError = true
+                        gpsErrorRes = R.string.pin_picker_gps_unavailable
                     }
                 }
             }
@@ -224,7 +230,11 @@ fun LocationPinPickerSheet(
         } catch (_: SecurityException) {
             settled.set(true)
             locatingGps = false
-            gpsError = true
+            gpsErrorRes = R.string.pin_picker_gps_permission
+        } catch (_: IllegalArgumentException) {
+            settled.set(true)
+            locatingGps = false
+            gpsErrorRes = R.string.pin_picker_gps_unavailable
         }
     }
 
@@ -237,7 +247,7 @@ fun LocationPinPickerSheet(
             centerOnGps()
         } else {
             locatingGps = false
-            gpsError = true
+            gpsErrorRes = R.string.pin_picker_gps_permission
         }
     }
 
@@ -260,34 +270,56 @@ fun LocationPinPickerSheet(
     val darkTiles = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val primary = MaterialTheme.colorScheme.primary
     val bgColor = if (darkTiles) Color(0xFF141820) else Color(0xFFF2EFE9)
+    val gridColor = if (darkTiles) Color(0xFF202632) else Color(0xFFE5E0D6)
+    val liftFactor by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "pin_lift",
+    )
 
-    LaunchedEffect(centerLat, centerLng, zoom, canvasSize) {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
-        val maxTile = 1 shl zoom
-        val halfW = canvasSize.width / 2.0
-        val halfH = canvasSize.height / 2.0
-        val centerWorldX = lngToWorldX(centerLng, zoom)
-        val centerWorldY = latToWorldY(centerLat, zoom)
-        val xStart = floor((centerWorldX - halfW) / TILE_PX).toInt()
-        val xEnd = floor((centerWorldX + halfW) / TILE_PX).toInt()
-        val yStart = floor((centerWorldY - halfH) / TILE_PX).toInt()
-        val yEnd = floor((centerWorldY + halfH) / TILE_PX).toInt()
-        for (ty in yStart..yEnd) {
-            if (ty < 0 || ty >= maxTile) continue
-            for (tx in xStart..xEnd) {
-                val wrappedX = ((tx % maxTile) + maxTile) % maxTile
-                if (OsmTileLoader.getCached(zoom, wrappedX, ty) == null) {
-                    launch {
-                        if (OsmTileLoader.load(context, zoom, wrappedX, ty) != null) {
-                            tileRevision++
-                        }
+    val visibleTiles = remember(centerLat, centerLng, zoom, canvasSize) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+            emptyList()
+        } else {
+            val maxTile = 1 shl zoom
+            val halfW = canvasSize.width / 2.0
+            val halfH = canvasSize.height / 2.0
+            val centerWorldX = lngToWorldX(centerLng, zoom)
+            val centerWorldY = latToWorldY(centerLat, zoom)
+            val xStart = floor((centerWorldX - halfW) / TILE_PX).toInt()
+            val xEnd = floor((centerWorldX + halfW) / TILE_PX).toInt()
+            val yStart = floor((centerWorldY - halfH) / TILE_PX).toInt()
+            val yEnd = floor((centerWorldY + halfH) / TILE_PX).toInt()
+            buildList {
+                for (ty in yStart..yEnd) {
+                    if (ty < 0 || ty >= maxTile) continue
+                    for (tx in xStart..xEnd) {
+                        val wrappedX = ((tx % maxTile) + maxTile) % maxTile
+                        add(Triple(tx, wrappedX, ty))
                     }
                 }
             }
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    LaunchedEffect(visibleTiles, zoom) {
+        if (visibleTiles.isEmpty()) return@LaunchedEffect
+        visibleTiles.forEach { (_, wrappedX, ty) ->
+            if (OsmTileLoader.getCached(zoom, wrappedX, ty) == null) {
+                launch {
+                    if (OsmTileLoader.load(context, zoom, wrappedX, ty) != null) {
+                        tileRevision++
+                    }
+                }
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        sheetGesturesEnabled = !isDragging,
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val mapHeight = if (maxHeight.value.isFinite()) {
                 (maxHeight * 0.44f).coerceIn(190.dp, 330.dp)
@@ -297,16 +329,28 @@ fun LocationPinPickerSheet(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = Spacing.sm)
                     .padding(bottom = Spacing.md),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
-            Text(
-                stringResource(R.string.pin_picker_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.pin_picker_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.common_close),
+                    )
+                }
+            }
             Text(
                 stringResource(R.string.pin_picker_hint),
                 style = MaterialTheme.typography.bodySmall,
@@ -322,18 +366,27 @@ fun LocationPinPickerSheet(
                     .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(16.dp))
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(zoom) {
-                        detectDragGestures(
-                            onDragStart = { isDragging = true },
-                            onDragEnd = { isDragging = false },
-                            onDragCancel = { isDragging = false },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val wx = lngToWorldX(centerLng, zoom) - dragAmount.x
-                            val wy = latToWorldY(centerLat, zoom) - dragAmount.y
-                            centerLng = worldXToLng(wx, zoom).coerceIn(-180.0, 180.0)
-                            centerLat = worldYToLat(wy, zoom).coerceIn(-85.0, 85.0)
-                            hasAdjustedPin = true
-                            gpsError = false
+                        detectTransformGestures { _, pan, zoomChange, _ ->
+                            if (pan != Offset.Zero) {
+                                isDragging = true
+                                val wx = lngToWorldX(centerLng, zoom) - pan.x
+                                val wy = latToWorldY(centerLat, zoom) - pan.y
+                                centerLng = worldXToLng(wx, zoom).coerceIn(-180.0, 180.0)
+                                centerLat = worldYToLat(wy, zoom).coerceIn(-85.0, 85.0)
+                                hasAdjustedPin = true
+                                gpsErrorRes = null
+                            }
+                            if (kotlin.math.abs(zoomChange - 1f) > 0.01f) {
+                                pinchScale *= zoomChange
+                                if (pinchScale >= 1.35f && zoom < 18) {
+                                    zoom = (zoom + 1).coerceAtMost(18)
+                                    pinchScale = 1f
+                                } else if (pinchScale <= 0.72f && zoom > 11) {
+                                    zoom = (zoom - 1).coerceAtLeast(11)
+                                    pinchScale = 1f
+                                }
+                            }
+                            isDragging = false
                         }
                     }
                     .pointerInput(zoom, canvasSize) {
@@ -346,7 +399,7 @@ fun LocationPinPickerSheet(
                             centerLat = worldYToLat(wy, zoom).coerceIn(-85.0, 85.0)
                             centerLng = worldXToLng(wx, zoom).coerceIn(-180.0, 180.0)
                             hasAdjustedPin = true
-                            gpsError = false
+                            gpsErrorRes = null
                             UiHaptics.tick(view)
                         }
                     },
@@ -354,54 +407,58 @@ fun LocationPinPickerSheet(
                 Canvas(Modifier.fillMaxSize()) {
                     @Suppress("UNUSED_VARIABLE")
                     val rev = tileRevision
-                    val maxTile = 1 shl zoom
                     val halfW = size.width / 2.0
                     val halfH = size.height / 2.0
                     val centerWorldX = lngToWorldX(centerLng, zoom)
                     val centerWorldY = latToWorldY(centerLat, zoom)
-                    val xStart = floor((centerWorldX - halfW) / TILE_PX).toInt()
-                    val xEnd = floor((centerWorldX + halfW) / TILE_PX).toInt()
-                    val yStart = floor((centerWorldY - halfH) / TILE_PX).toInt()
-                    val yEnd = floor((centerWorldY + halfH) / TILE_PX).toInt()
+
+                    val step = 44.dp.toPx()
+                    var gx = (-centerWorldX.toFloat() % step + step) % step
+                    while (gx < size.width) {
+                        drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1.dp.toPx())
+                        gx += step
+                    }
+                    var gy = (-centerWorldY.toFloat() % step + step) % step
+                    while (gy < size.height) {
+                        drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.dp.toPx())
+                        gy += step
+                    }
+
                     drawIntoCanvas {
-                        for (ty in yStart..yEnd) {
-                            if (ty < 0 || ty >= maxTile) continue
-                            for (tx in xStart..xEnd) {
-                                val wrappedX = ((tx % maxTile) + maxTile) % maxTile
-                                val bmp = OsmTileLoader.getCached(zoom, wrappedX, ty) ?: continue
-                                val dx = (tx * TILE_PX - centerWorldX + halfW).roundToInt()
-                                val dy = (ty * TILE_PX - centerWorldY + halfH).roundToInt()
-                                drawImage(
-                                    image = bmp,
-                                    dstOffset = IntOffset(dx, dy),
-                                    dstSize = IntSize(TILE_PX.toInt() + 1, TILE_PX.toInt() + 1),
-                                    colorFilter = if (darkTiles) PICKER_DARK_FILTER else null,
-                                )
-                            }
+                        visibleTiles.forEach { (tx, wrappedX, ty) ->
+                            val bmp = OsmTileLoader.getCached(zoom, wrappedX, ty) ?: return@forEach
+                            val dx = (tx * TILE_PX - centerWorldX + halfW).roundToInt()
+                            val dy = (ty * TILE_PX - centerWorldY + halfH).roundToInt()
+                            drawImage(
+                                image = bmp,
+                                dstOffset = IntOffset(dx, dy),
+                                dstSize = IntSize(TILE_PX.toInt() + 1, TILE_PX.toInt() + 1),
+                                colorFilter = if (darkTiles) PICKER_DARK_FILTER else null,
+                            )
                         }
                     }
 
-                    // Single unambiguous fixed center teardrop pin matching Uber/Grab UX
+                    // Single unambiguous fixed center teardrop pin scaled cleanly in dp
                     val cx = size.width / 2f
                     val cy = size.height / 2f
-                    val lift = if (isDragging) 14f else 0f
+                    val lift = 8.dp.toPx() * liftFactor
                     drawCircle(
-                        color = Color.Black.copy(alpha = if (isDragging) 0.18f else 0.28f),
-                        radius = if (isDragging) 11f else 8f,
+                        color = Color.Black.copy(alpha = 0.28f - 0.10f * liftFactor),
+                        radius = (3.5.dp.toPx() + 1.5.dp.toPx() * liftFactor),
                         center = Offset(cx, cy),
                     )
                     val tipY = cy - lift
-                    val headCenterY = tipY - 30f
-                    val r = 16f
+                    val headRadius = 11.dp.toPx()
+                    val headCenterY = tipY - 21.dp.toPx()
                     val pinPath = Path().apply {
                         moveTo(cx, tipY)
-                        lineTo(cx - r * 0.72f, headCenterY + r * 0.45f)
-                        lineTo(cx + r * 0.72f, headCenterY + r * 0.45f)
+                        lineTo(cx - headRadius * 0.72f, headCenterY + headRadius * 0.45f)
+                        lineTo(cx + headRadius * 0.72f, headCenterY + headRadius * 0.45f)
                         close()
                     }
                     drawPath(pinPath, color = primary)
-                    drawCircle(color = primary, radius = r, center = Offset(cx, headCenterY))
-                    drawCircle(color = Color.White, radius = 6.5f, center = Offset(cx, headCenterY))
+                    drawCircle(color = primary, radius = headRadius, center = Offset(cx, headCenterY))
+                    drawCircle(color = Color.White, radius = 4.5.dp.toPx(), center = Offset(cx, headCenterY))
                 }
 
                 // Zoom + My GPS controls
@@ -416,6 +473,7 @@ fun LocationPinPickerSheet(
                             UiHaptics.tick(view)
                             zoom = (zoom + 1).coerceAtMost(18)
                         },
+                        enabled = zoom < 18,
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.pin_picker_zoom_in))
@@ -425,6 +483,7 @@ fun LocationPinPickerSheet(
                             UiHaptics.tick(view)
                             zoom = (zoom - 1).coerceAtLeast(11)
                         },
+                        enabled = zoom > 11,
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(Icons.Outlined.Remove, contentDescription = stringResource(R.string.pin_picker_zoom_out))
@@ -492,9 +551,9 @@ fun LocationPinPickerSheet(
                     )
                 }
             }
-            if (gpsError) {
+            gpsErrorRes?.let { errRes ->
                 Text(
-                    stringResource(R.string.pin_picker_gps_unavailable),
+                    stringResource(errRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -510,7 +569,7 @@ fun LocationPinPickerSheet(
                         centerLat = startLat
                         centerLng = startLng
                         hasAdjustedPin = initialLat != null && initialLng != null
-                        gpsError = false
+                        gpsErrorRes = null
                     },
                     modifier = Modifier
                         .weight(1f)

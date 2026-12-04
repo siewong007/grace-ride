@@ -211,6 +211,7 @@ export const ACTION_CATEGORIES = [
       'area.update',
       'settings.rates',
       'settings.system',
+      'settings.theme',
       'announcement.create',
       'announcement.update',
       'announcement.delete',

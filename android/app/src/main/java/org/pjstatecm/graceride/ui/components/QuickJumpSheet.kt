@@ -8,13 +8,14 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
@@ -54,16 +55,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.Me
@@ -96,53 +101,60 @@ fun QuickJumpSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val view = LocalView.current
+    val focusRequester = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
     var scopeFilter by remember { mutableStateOf("all") }
 
-    val rawEntries = buildList {
-        fun memberPage(route: AppRoute, labelRes: Int, icon: ImageVector) =
-            add(QuickJumpEntry(route, labelRes, null, icon, false, QuickJumpGroup.MEMBER))
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
 
-        fun adminPage(route: AppRoute, labelRes: Int, icon: ImageVector) =
-            add(QuickJumpEntry(route, labelRes, null, icon, false, QuickJumpGroup.ADMIN))
+    val rawEntries = remember(me) {
+        buildList {
+            fun memberPage(route: AppRoute, labelRes: Int, icon: ImageVector) =
+                add(QuickJumpEntry(route, labelRes, null, icon, false, QuickJumpGroup.MEMBER))
 
-        fun quickAction(route: AppRoute, labelRes: Int, icon: ImageVector) =
-            add(QuickJumpEntry(route, labelRes, R.string.quick_jump_action_tag, icon, true, QuickJumpGroup.ACTIONS))
+            fun adminPage(route: AppRoute, labelRes: Int, icon: ImageVector) =
+                add(QuickJumpEntry(route, labelRes, null, icon, false, QuickJumpGroup.ADMIN))
 
-        // Quick actions first when filtered or highlighted
-        quickAction(AppRoute.RideNew(), R.string.quick_jump_action_book_ride, Icons.Outlined.AddCircleOutline)
-        quickAction(AppRoute.EventNew(), R.string.quick_jump_action_new_event, Icons.Outlined.AddCircleOutline)
-        quickAction(AppRoute.ReimbursementForm(), R.string.reimb_new, Icons.Outlined.AddCircleOutline)
-        quickAction(AppRoute.TrafficHub(tab = "rides"), R.string.quick_jump_action_traffic_rides, Icons.Outlined.AdminPanelSettings)
-        quickAction(AppRoute.TrafficHub(tab = "live"), R.string.quick_jump_action_live_map, Icons.Outlined.Map)
+            fun quickAction(route: AppRoute, labelRes: Int, icon: ImageVector) =
+                add(QuickJumpEntry(route, labelRes, R.string.quick_jump_action_tag, icon, true, QuickJumpGroup.ACTIONS))
 
-        memberPage(AppRoute.Home, R.string.nav_home, Icons.Outlined.Home)
-        memberPage(AppRoute.Rides, R.string.nav_rides, Icons.Outlined.DirectionsCar)
-        memberPage(AppRoute.Events, R.string.nav_events, Icons.Outlined.Event)
-        memberPage(AppRoute.Costs, R.string.costs_title, Icons.Outlined.Payments)
-        memberPage(AppRoute.History, R.string.history_title, Icons.Outlined.History)
-        memberPage(AppRoute.Notifications, R.string.notif_title, Icons.Outlined.Notifications)
-        memberPage(AppRoute.Profile, R.string.nav_profile, Icons.Outlined.PersonOutline)
-        memberPage(AppRoute.SavedAddresses, R.string.saved_addresses_title, Icons.Outlined.BookmarkBorder)
-        memberPage(AppRoute.Family, R.string.profile_family, Icons.Outlined.FamilyRestroom)
-        memberPage(AppRoute.SecuritySettings, R.string.profile_security, Icons.Outlined.Security)
-        memberPage(AppRoute.Reimbursements, R.string.reimb_title, Icons.Outlined.RequestQuote)
-        memberPage(AppRoute.Help(), R.string.help_title, Icons.AutoMirrored.Outlined.HelpOutline)
-        memberPage(AppRoute.Report, R.string.report_title, Icons.Outlined.Assessment)
+            // Quick actions first when filtered or highlighted
+            quickAction(AppRoute.RideNew(), R.string.quick_jump_action_book_ride, Icons.Outlined.AddCircleOutline)
+            quickAction(AppRoute.EventNew(), R.string.quick_jump_action_new_event, Icons.Outlined.AddCircleOutline)
+            quickAction(AppRoute.ReimbursementForm(), R.string.reimb_new, Icons.Outlined.AddCircleOutline)
+            quickAction(AppRoute.TrafficHub(tab = "rides"), R.string.quick_jump_action_traffic_rides, Icons.Outlined.AdminPanelSettings)
+            quickAction(AppRoute.TrafficHub(tab = "live"), R.string.quick_jump_action_live_map, Icons.Outlined.Map)
 
-        adminPage(AppRoute.DriveHub, R.string.drive_hub_title, Icons.AutoMirrored.Outlined.AltRoute)
-        adminPage(AppRoute.TrafficHub(tab = "plans"), R.string.nav_traffic, Icons.Outlined.Map)
-        adminPage(AppRoute.AdminConsole, R.string.admin_console_title, Icons.Outlined.AdminPanelSettings)
-        adminPage(AppRoute.AdminMembers(tab = "members"), R.string.profile_admin_members, Icons.Outlined.PeopleOutline)
-        adminPage(AppRoute.Announcements(manage = true), R.string.home_admin_announcements_btn, Icons.Outlined.Campaign)
-        adminPage(AppRoute.Settlements, R.string.settlements_title, Icons.AutoMirrored.Outlined.ReceiptLong)
-        adminPage(AppRoute.AdminReimbursements(), R.string.reimb_admin_title, Icons.Outlined.AdminPanelSettings)
-        adminPage(AppRoute.AdminReports(), R.string.admin_reports_title, Icons.Outlined.BarChart)
-        adminPage(AppRoute.AdminRoles, R.string.roles_title, Icons.Outlined.Shield)
-        adminPage(AppRoute.AdminAudit, R.string.audit_title, Icons.Outlined.History)
-        adminPage(AppRoute.AdminSettings(), R.string.settings_title, Icons.Outlined.Settings)
-    }.filter { entry ->
-        me == null || Routes.isPermitted(entry.route, me)
+            memberPage(AppRoute.Home, R.string.nav_home, Icons.Outlined.Home)
+            memberPage(AppRoute.Rides, R.string.nav_rides, Icons.Outlined.DirectionsCar)
+            memberPage(AppRoute.Events, R.string.nav_events, Icons.Outlined.Event)
+            memberPage(AppRoute.Costs, R.string.costs_title, Icons.Outlined.Payments)
+            memberPage(AppRoute.History, R.string.history_title, Icons.Outlined.History)
+            memberPage(AppRoute.Notifications, R.string.notif_title, Icons.Outlined.Notifications)
+            memberPage(AppRoute.Profile, R.string.nav_profile, Icons.Outlined.PersonOutline)
+            memberPage(AppRoute.SavedAddresses, R.string.saved_addresses_title, Icons.Outlined.BookmarkBorder)
+            memberPage(AppRoute.Family, R.string.profile_family, Icons.Outlined.FamilyRestroom)
+            memberPage(AppRoute.SecuritySettings, R.string.profile_security, Icons.Outlined.Security)
+            memberPage(AppRoute.Reimbursements, R.string.reimb_title, Icons.Outlined.RequestQuote)
+            memberPage(AppRoute.Help(), R.string.help_title, Icons.AutoMirrored.Outlined.HelpOutline)
+            memberPage(AppRoute.Report, R.string.report_title, Icons.Outlined.Assessment)
+
+            adminPage(AppRoute.DriveHub, R.string.drive_hub_title, Icons.AutoMirrored.Outlined.AltRoute)
+            adminPage(AppRoute.TrafficHub(tab = "plans"), R.string.nav_traffic, Icons.Outlined.Map)
+            adminPage(AppRoute.AdminConsole, R.string.admin_console_title, Icons.Outlined.AdminPanelSettings)
+            adminPage(AppRoute.AdminMembers(tab = "members"), R.string.profile_admin_members, Icons.Outlined.PeopleOutline)
+            adminPage(AppRoute.Announcements(manage = true), R.string.home_admin_announcements_btn, Icons.Outlined.Campaign)
+            adminPage(AppRoute.Settlements, R.string.settlements_title, Icons.AutoMirrored.Outlined.ReceiptLong)
+            adminPage(AppRoute.AdminReimbursements(), R.string.reimb_admin_title, Icons.Outlined.AdminPanelSettings)
+            adminPage(AppRoute.AdminReports(), R.string.admin_reports_title, Icons.Outlined.BarChart)
+            adminPage(AppRoute.AdminRoles, R.string.roles_title, Icons.Outlined.Shield)
+            adminPage(AppRoute.AdminAudit, R.string.audit_title, Icons.Outlined.History)
+            adminPage(AppRoute.AdminSettings(), R.string.settings_title, Icons.Outlined.Settings)
+        }.filter { entry ->
+            me != null && Routes.isPermitted(entry.route, me)
+        }
     }
 
     val hasAdminEntries = rawEntries.any { it.group == QuickJumpGroup.ADMIN }
@@ -163,7 +175,6 @@ fun QuickJumpSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = Spacing.sm)
                 .padding(bottom = Spacing.md),
@@ -177,6 +188,7 @@ fun QuickJumpSheet(
                 Text(
                     stringResource(R.string.quick_jump_title),
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(
@@ -200,10 +212,22 @@ fun QuickJumpSheet(
                     null
                 },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        filtered.firstOrNull()?.first?.let { entry ->
+                            UiHaptics.tick(view)
+                            onDismiss()
+                            onNavigate(entry.route)
+                        }
+                    },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                item {
+                item(key = "filter_all") {
                     FilterChip(
                         selected = effectiveScope == "all",
                         onClick = {
@@ -214,7 +238,7 @@ fun QuickJumpSheet(
                         label = { Text(stringResource(R.string.quick_jump_filter_all)) },
                     )
                 }
-                item {
+                item(key = "filter_actions") {
                     FilterChip(
                         selected = effectiveScope == "actions",
                         onClick = {
@@ -225,7 +249,7 @@ fun QuickJumpSheet(
                     )
                 }
                 if (hasAdminEntries) {
-                    item {
+                    item(key = "filter_admin") {
                         FilterChip(
                             selected = effectiveScope == "admin",
                             onClick = {
@@ -238,13 +262,32 @@ fun QuickJumpSheet(
                     }
                 }
             }
-            LazyColumn(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .heightIn(max = 400.dp),
-            ) {
-                itemsIndexed(filtered, key = { idx, (entry, _) -> "${entry.route}-${entry.isAction}-$idx" }) { idx, (entry, label) ->
+            if (filtered.isEmpty()) {
+                EmptyView(
+                    text = stringResource(R.string.quick_jump_empty),
+                    icon = Icons.Outlined.Search,
+                    actionLabel = if (query.isNotBlank() || scopeFilter != "all") stringResource(R.string.a11y_clear) else null,
+                    onAction = if (query.isNotBlank() || scopeFilter != "all") {
+                        {
+                            query = ""
+                            scopeFilter = "all"
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.padding(vertical = Spacing.sm),
+                )
+            } else {
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 400.dp),
+                ) {
+                    itemsIndexed(
+                        filtered,
+                        key = { _, (entry, _) -> "${entry.route::class.qualifiedName}-${entry.labelRes}-${entry.isAction}" },
+                    ) { idx, (entry, label) ->
                     val prevGroup = filtered.getOrNull(idx - 1)?.first?.group
                     if (idx == 0 || prevGroup != entry.group) {
                         val headerRes = when (entry.group) {
@@ -319,6 +362,7 @@ fun QuickJumpSheet(
                         }
                     }
                 }
+            }
             }
         }
     }

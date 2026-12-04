@@ -7,11 +7,18 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Flame,
+  Flower2,
+  MoonStar,
   Send,
   Smartphone,
+  Snowflake,
+  Sparkles,
 } from 'lucide-react';
 import { del, post, put, useApi } from '../../api';
 import { useAuth } from '../../auth';
+import { useSeasonalTheme } from '../../components/SeasonalTheme';
+import { normalizeSeasonalTheme, SEASONAL_THEME_META, type SeasonalTheme } from '../../seasonal';
 import { ordinary, treeOrder, withDescendants } from '../../groupTree';
 import {
   Button,
@@ -63,6 +70,7 @@ interface SystemSettingsResponse {
   chat_retention_days: number;
   max_live_drivers: number;
   session_timeout_mins: number;
+  seasonal_theme?: string;
 }
 
 interface AlertSettingsData {
@@ -192,6 +200,7 @@ export default function Settings() {
             className="tabpanel stack gap-lg"
             hidden={activeTab !== 'rates'}
           >
+            <SeasonalThemeSettings />
             <SystemRetentionSettings />
           </div>
         )}
@@ -745,6 +754,111 @@ export function Areas() {
           </Button>
         </Modal>
       )}
+    </Card>
+  );
+}
+
+function SeasonalThemeSettings() {
+  const { t } = useTranslation('admin');
+  const { can } = useAuth();
+  const canUpdate = can('admin_settings', 'update');
+  const { serverSeason, setServerSeason, triggerBurst } = useSeasonalTheme();
+  const { data, reload } = useApi<SystemSettingsResponse>('/admin/settings/system');
+  const { busy, error, run } = useAction();
+  const activeSeason = data?.seasonal_theme
+    ? normalizeSeasonalTheme(data.seasonal_theme)
+    : serverSeason;
+
+  const iconFor = (key: SeasonalTheme) => {
+    switch (key) {
+      case 'christmas':
+        return <Snowflake size={16} aria-hidden="true" />;
+      case 'hari_raya':
+        return <MoonStar size={16} aria-hidden="true" />;
+      case 'chinese_new_year':
+        return <Flower2 size={16} aria-hidden="true" />;
+      case 'deepavali':
+        return <Flame size={16} aria-hidden="true" />;
+      default:
+        return <Sparkles size={16} aria-hidden="true" />;
+    }
+  };
+
+  const descFor = (key: SeasonalTheme) => {
+    switch (key) {
+      case 'christmas':
+        return t('settings.seasonChristmasDesc');
+      case 'hari_raya':
+        return t('settings.seasonRayaDesc');
+      case 'chinese_new_year':
+        return t('settings.seasonCnyDesc');
+      case 'deepavali':
+        return t('settings.seasonDeepavaliDesc');
+      default:
+        return t('settings.seasonNormalDesc');
+    }
+  };
+
+  const selectSeason = (key: SeasonalTheme) => {
+    if (!canUpdate || busy || activeSeason === key) return;
+    run(
+      () =>
+        put('/admin/settings/theme', { seasonal_theme: key }).then(() => {
+          setServerSeason(key);
+          if (key !== 'normal') triggerBurst();
+          return reload();
+        }),
+      t('settings.seasonalSaved', { season: t(`settings.seasons.${key}`) }),
+    );
+  };
+
+  return (
+    <Card className="stack">
+      <div className="row between wrap gap-xs">
+        <div>
+          <h3>{t('settings.seasonalTitle')}</h3>
+          <p className="muted small">{t('settings.seasonalDesc')}</p>
+        </div>
+        <div className="row nowrap gap-xs">
+          {activeSeason !== 'normal' && (
+            <Button variant="secondary" size="sm" onClick={triggerBurst}>
+              {t('settings.seasonalReplay')}
+            </Button>
+          )}
+          <Pill tone="blue">{t(`settings.seasons.${activeSeason}`)}</Pill>
+        </div>
+      </div>
+
+      <div className="season-grid" role="radiogroup" aria-label={t('settings.seasonalTitle')}>
+        {SEASONAL_THEME_META.map((item) => {
+          const isActive = activeSeason === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              role="radio"
+              aria-checked={isActive}
+              disabled={!canUpdate || busy}
+              className={`season-tile ${isActive ? 'active' : ''}`}
+              onClick={() => selectSeason(item.key)}
+            >
+              <div className="season-tile-head">
+                <span className="season-tile-title">
+                  {iconFor(item.key)}
+                  <span>{t(`settings.seasons.${item.key}`)}</span>
+                </span>
+                <span className={`season-swatch ${item.swatchClass}`} aria-hidden="true">
+                  <span className="season-swatch-dot primary" />
+                  <span className="season-swatch-dot accent" />
+                </span>
+              </div>
+              <span className="muted tiny">{descFor(item.key)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <ErrorBox error={error} />
     </Card>
   );
 }

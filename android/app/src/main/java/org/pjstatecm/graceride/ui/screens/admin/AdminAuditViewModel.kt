@@ -89,7 +89,7 @@ data class AdminAuditUiState(
             "admin" to listOf(
                 "user.update", "role.create", "role.update", "role.delete", "role.bootstrap",
                 "group.create", "group.update", "group.delete", "group.members",
-                "area.create", "area.update", "settings.rates", "settings.system",
+                "area.create", "area.update", "settings.rates", "settings.system", "settings.theme",
                 "settings.alerts", "announcement.create", "announcement.update", "announcement.delete",
                 "invite.create", "invite.revoke",
             ),

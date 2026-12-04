@@ -14,6 +14,7 @@ public struct GraceRideAppRoot: View {
     @Bindable public var container: AppContainer
     public let locationManager: LiveTripLocationManager
     @Binding public var pendingLinkPath: String?
+    @State private var inviteToken: String?
 
     public init(
         container: AppContainer,
@@ -26,38 +27,55 @@ public struct GraceRideAppRoot: View {
     }
 
     public var body: some View {
-        Group {
-            switch container.auth.state {
-            case .loading:
-                GraceRideSplashOverlay(lang: container.lang)
-            case .signedOut:
-                LoginScreen(container: container)
-            case .locked(let me):
-                UnlockScreen(container: container, me: me)
-            case .pending(let me):
-                PendingScreen(container: container, me: me)
-            case .signedIn(let me):
-                if !me.termsAccepted {
-                    TermsScreen(container: container, me: me)
-                } else {
-                    MainShellView(
-                        container: container,
-                        me: me,
-                        locationManager: locationManager,
-                        pendingLinkPath: $pendingLinkPath
-                    )
+        ZStack {
+            Group {
+                switch container.auth.state {
+                case .loading:
+                    GraceRideSplashOverlay(lang: container.lang)
+                case .signedOut:
+                    LoginScreen(container: container)
+                case .locked(let me):
+                    UnlockScreen(container: container, me: me)
+                case .pending(let me):
+                    PendingScreen(container: container, me: me)
+                case .signedIn(let me):
+                    if !me.termsAccepted {
+                        TermsScreen(container: container, me: me)
+                    } else {
+                        MainShellView(
+                            container: container,
+                            me: me,
+                            locationManager: locationManager,
+                            pendingLinkPath: $pendingLinkPath
+                        )
+                    }
+                }
+            }
+            if let inviteToken {
+                InviteJoinScreen(container: container, token: inviteToken) {
+                    self.inviteToken = nil
                 }
             }
         }
+        .tint(GrColors.primary)
         .preferredColorScheme(container.themeMode.colorScheme)
         .environment(\.locale, Locale.grLocale(for: container.lang))
         .task {
+            SeasonalColorStore.shared.season = container.effectiveSeasonalTheme
+            await container.refreshSeasonalTheme()
             if case .loading = container.auth.state {
                 try? await container.auth.refresh(throwOnError: false)
             }
             container.realtimeStream.start()
         }
+        .onChange(of: container.effectiveSeasonalTheme) { _, next in
+            SeasonalColorStore.shared.season = next
+        }
         .onOpenURL { url in
+            if let token = NotifLinkRouter.inviteToken(from: url.absoluteString) {
+                inviteToken = token
+                return
+            }
             if let path = NotifLinkRouter.extractPathFromIntentUri(
                 url.absoluteString,
                 extraTrustedHosts: Set([container.baseURL.host?.lowercased()].compactMap { $0 })
@@ -65,6 +83,19 @@ public struct GraceRideAppRoot: View {
                 pendingLinkPath = path
             }
         }
+        .onChange(of: pendingLinkPath) { _, newPath in
+            captureInvite(newPath)
+        }
+        .onAppear {
+            SeasonalColorStore.shared.season = container.effectiveSeasonalTheme
+            captureInvite(pendingLinkPath)
+        }
+    }
+
+    private func captureInvite(_ path: String?) {
+        guard let token = NotifLinkRouter.inviteToken(from: path) else { return }
+        inviteToken = token
+        pendingLinkPath = nil
     }
 }
 
@@ -130,11 +161,13 @@ private struct MainShellView: View {
         }
         .onChange(of: pendingLinkPath) { _, newPath in
             guard let newPath else { return }
+            if NotifLinkRouter.inviteToken(from: newPath) != nil { return }
             pendingLinkPath = nil
             handleLinkPath(newPath)
         }
         .onAppear {
             if let initial = pendingLinkPath {
+                if NotifLinkRouter.inviteToken(from: initial) != nil { return }
                 pendingLinkPath = nil
                 handleLinkPath(initial)
             }

@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,6 +62,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.ripple
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -112,6 +116,8 @@ import org.pjstatecm.graceride.ui.screens.profile.AppearanceSettingsScreen
 import org.pjstatecm.graceride.ui.screens.profile.NotificationSettingsScreen
 import org.pjstatecm.graceride.ui.screens.profile.PersonalDetailsScreen
 import org.pjstatecm.graceride.ui.screens.profile.SecuritySettingsScreen
+import org.pjstatecm.graceride.ui.theme.LocalSeasonalTheme
+import org.pjstatecm.graceride.ui.theme.SeasonalTheme
 import org.pjstatecm.graceride.ui.theme.Spacing
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -176,10 +182,12 @@ import org.pjstatecm.graceride.ui.screens.traffic.TrafficHubScreen
 
 val LocalBottomBarClearance = compositionLocalOf { 0.dp }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GraceRideAppRoot(
     container: AppContainer,
     pendingDeepLink: MutableStateFlow<String?>? = null,
+    pendingNotifItemId: MutableStateFlow<Long?>? = null,
 ) {
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val biometricEnrollment by container.biometric.enrollment.collectAsStateWithLifecycle()
@@ -327,7 +335,8 @@ fun GraceRideAppRoot(
                     if (onAuthRoute) {
                         return@LaunchedEffect
                     }
-                    when (val dest = NotifLinkRouter.resolveFor(rawLink, signedIn.me)) {
+                    val dest = NotifLinkRouter.resolveFor(rawLink, signedIn.me)
+                    when (dest) {
                         is NotifDestination.Native -> {
                             if (dest.route in Routes.tabs) {
                                 navController.navigateRoute(dest.route) {
@@ -344,7 +353,17 @@ fun GraceRideAppRoot(
                         is NotifDestination.Web -> openInWebApp(context, container.webUrl(dest.path))
                         NotifDestination.None -> {}
                     }
+                    val tappedItemId = pendingNotifItemId?.value
+                    pendingNotifItemId?.value = null
                     pendingDeepLink?.value = null
+                    if (tappedItemId != null && tappedItemId > 0L) {
+                        container.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            runSuspendCatching {
+                                val res = container.community.readOne(tappedItemId)
+                                container.auth.updateUnread(res.unread)
+                            }
+                        }
+                    }
                 }
 
             // Session state drives the global navigation, mirroring RequireAuth on the web.
@@ -401,7 +420,8 @@ fun GraceRideAppRoot(
                     maxWidth >= 600.dp || maxHeight < 480.dp -> NavigationSuiteType.NavigationRail
                     else -> NavigationSuiteType.NavigationBar
                 }
-                val useFloatingBottomPill = isTabRoute && calculatedSuiteType == NavigationSuiteType.NavigationBar
+                val imeVisible = WindowInsets.isImeVisible
+                val useFloatingBottomPill = isTabRoute && calculatedSuiteType == NavigationSuiteType.NavigationBar && !imeVisible
             val layoutType = if (!isTabRoute || useFloatingBottomPill) {
                 NavigationSuiteType.None
             } else {
@@ -444,10 +464,16 @@ fun GraceRideAppRoot(
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             )
+            val hasSeason = LocalSeasonalTheme.current != SeasonalTheme.NORMAL
+            val navBg = if (hasSeason) {
+                MaterialTheme.colorScheme.background.copy(alpha = 0.90f)
+            } else {
+                MaterialTheme.colorScheme.background
+            }
             val suiteColors = NavigationSuiteDefaults.colors(
-                navigationBarContainerColor = MaterialTheme.colorScheme.background,
+                navigationBarContainerColor = navBg,
                 navigationBarContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                navigationRailContainerColor = MaterialTheme.colorScheme.background,
+                navigationRailContainerColor = navBg,
                 navigationRailContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
@@ -459,6 +485,7 @@ fun GraceRideAppRoot(
             NavigationSuiteScaffold(
                 layoutType = layoutType,
                 navigationSuiteColors = suiteColors,
+                containerColor = if (hasSeason) Color.Transparent else MaterialTheme.colorScheme.background,
                 navigationSuiteItems = {
                     item(
                         selected = isHomeSelected,
@@ -545,9 +572,10 @@ fun GraceRideAppRoot(
                 },
             ) {
                 CompositionLocalProvider(
-                    LocalBottomBarClearance provides if (useFloatingBottomPill) 80.dp else 0.dp,
+                    LocalBottomBarClearance provides if (useFloatingBottomPill) 84.dp else 0.dp,
                 ) {
                     Scaffold(
+                        containerColor = if (hasSeason) Color.Transparent else MaterialTheme.colorScheme.background,
                         contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                     ) { padding ->
                         Box(
@@ -594,21 +622,21 @@ fun GraceRideAppRoot(
                                 .weight(1f)
                                 .pointerInput(currentRoute, swipeTabs, isTabRoute, isTrafficHub) {
                                     if (!isTabRoute || isTrafficHub) return@pointerInput
-                                    var totalDrag = 0f
+                                    var totalDx = 0f
                                     var switched = false
                                     detectHorizontalDragGestures(
                                         onDragStart = {
-                                            totalDrag = 0f
+                                            totalDx = 0f
                                             switched = false
                                         },
                                         onHorizontalDrag = { _, dragAmount ->
                                             if (switched) return@detectHorizontalDragGestures
-                                            totalDrag += dragAmount
+                                            totalDx += dragAmount
                                             val idx = swipeTabs.indexOfFirst {
                                                 matchesRouteClass(currentRoute, it::class.qualifiedName)
                                             }
-                                            if (idx != -1 && abs(totalDrag) >= swipeThresholdPx) {
-                                                val targetIdx = if (totalDrag < 0f) idx + 1 else idx - 1
+                                            if (idx != -1 && abs(totalDx) >= swipeThresholdPx) {
+                                                val targetIdx = if (totalDx < 0f) idx + 1 else idx - 1
                                                 if (targetIdx in swipeTabs.indices) {
                                                     switched = true
                                                     UiHaptics.tick(view)
@@ -1184,14 +1212,14 @@ private fun FloatingGlassBottomBar(
     val pillFill = if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF0F172A).copy(alpha = 0.08f)
     val pillBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
     val activeInk = if (isDark) Color.White else Color(0xFF141517)
-    val inactiveInk = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF141517).copy(alpha = 0.64f)
+    val inactiveInk = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF141517).copy(alpha = 0.72f)
 
     Box(
         modifier = Modifier
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .padding(horizontal = 24.dp, vertical = 10.dp)
             .widthIn(max = 360.dp)
             .fillMaxWidth()
-            .height(56.dp)
+            .height(62.dp)
             .shadow(
                 elevation = 14.dp,
                 shape = CircleShape,
@@ -1201,7 +1229,7 @@ private fun FloatingGlassBottomBar(
             .clip(CircleShape)
             .background(brush = capsuleGradient, shape = CircleShape)
             .border(width = 1.dp, brush = specularBorder, shape = CircleShape)
-            .padding(5.dp),
+            .padding(4.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val animOn = animatorsEnabled()
@@ -1248,7 +1276,7 @@ private fun FloatingGlassBottomBar(
                                 .selectable(
                                     selected = item.selected,
                                     interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
+                                    indication = ripple(bounded = true),
                                     role = Role.Tab,
                                     onClick = { onSelectTab(item.route) },
                                 )

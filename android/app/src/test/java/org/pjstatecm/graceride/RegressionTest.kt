@@ -48,7 +48,7 @@ class RegressionTest {
     }
 
     @After fun teardown() {
-        server.shutdown()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 

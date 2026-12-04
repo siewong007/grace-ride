@@ -308,6 +308,7 @@ object Routes {
         areaTab: String = "photos",
         status: String? = null,
         attention: Boolean = false,
+        planFilter: String? = null,
     ): String = buildString {
         append("traffic")
         val params = mutableListOf<String>()
@@ -316,6 +317,7 @@ object Routes {
         if (areaTab != "photos") params.add("areaTab=${encodeQueryComponent(areaTab)}")
         if (!status.isNullOrBlank()) params.add("status=${encodeQueryComponent(status)}")
         if (attention) params.add("attention=1")
+        if (!planFilter.isNullOrBlank()) params.add("planFilter=${encodeQueryComponent(planFilter)}")
         if (params.isNotEmpty()) {
             append("?")
             append(params.joinToString("&"))

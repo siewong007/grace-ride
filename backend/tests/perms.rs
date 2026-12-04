@@ -1073,3 +1073,94 @@ async fn startup_gives_superadmin_to_the_original_administrator_when_nobody_hold
         .unwrap();
     assert_eq!(promoted.map(|p| p.1).as_deref(), Some("admin@example.org"));
 }
+
+#[tokio::test]
+async fn seasonal_theme_can_be_read_publicly_and_hot_swapped_by_admin() {
+    let (app, st) = setup().await;
+    let member = login(&st, "member@example.org").await;
+    let admin = login(&st, "admin@example.org").await;
+    let admin_id = user_id(&st, "admin@example.org").await;
+
+    // 1. Public read works without authentication and starts at normal
+    let initial = call(&app, Method::GET, "/api/theme", None, None).await;
+    assert_eq!(initial.status, StatusCode::OK, "{}", initial.json);
+    assert_eq!(initial.json["seasonal_theme"], "normal");
+    assert_eq!(
+        initial.json["available"],
+        json!([
+            "normal",
+            "christmas",
+            "hari_raya",
+            "chinese_new_year",
+            "deepavali"
+        ])
+    );
+
+    // 2. Non-admin cannot change seasonal theme
+    let forbidden_res = call(
+        &app,
+        Method::PUT,
+        "/api/admin/settings/theme",
+        Some(&member),
+        Some(json!({ "seasonal_theme": "christmas" })),
+    )
+    .await;
+    assert_eq!(forbidden_res.status, StatusCode::FORBIDDEN);
+
+    // 3. Invalid theme name is rejected
+    let invalid_res = call(
+        &app,
+        Method::PUT,
+        "/api/admin/settings/theme",
+        Some(&admin),
+        Some(json!({ "seasonal_theme": "halloween" })),
+    )
+    .await;
+    assert_eq!(invalid_res.status, StatusCode::BAD_REQUEST);
+
+    // 4. Admin can hot-swap through all seasonal themes and back to normal
+    for season in [
+        "christmas",
+        "hari_raya",
+        "chinese_new_year",
+        "deepavali",
+        "normal",
+    ] {
+        let put_res = call(
+            &app,
+            Method::PUT,
+            "/api/admin/settings/theme",
+            Some(&admin),
+            Some(json!({ "seasonal_theme": season })),
+        )
+        .await;
+        assert_eq!(put_res.status, StatusCode::OK, "{}", put_res.json);
+        assert_eq!(put_res.json["seasonal_theme"], season);
+
+        let public_get = call(&app, Method::GET, "/api/theme", None, None).await;
+        assert_eq!(public_get.status, StatusCode::OK);
+        assert_eq!(public_get.json["seasonal_theme"], season);
+
+        let admin_get = call(
+            &app,
+            Method::GET,
+            "/api/admin/settings/system",
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(admin_get.status, StatusCode::OK);
+        assert_eq!(admin_get.json["seasonal_theme"], season);
+    }
+
+    // 5. Verify audit log recorded settings.theme
+    let audit_row: (Option<i64>, String, String) = sqlx::query_as(
+        "SELECT actor_id, action, detail FROM audit_logs WHERE action='settings.theme' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    assert_eq!(audit_row.0, Some(admin_id));
+    assert_eq!(audit_row.1, "settings.theme");
+    assert_eq!(audit_row.2, "seasonal_theme: normal");
+}

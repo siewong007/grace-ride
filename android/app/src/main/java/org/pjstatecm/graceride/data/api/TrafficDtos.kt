@@ -13,7 +13,30 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+
+/**
+ * Accepts either a JSON integer (live Rust backend `i64`/`usize`) or JSON boolean
+ * (`false` -> 0, `true` -> 1, used in legacy fixture tests).
+ */
+object IntOrBoolCountSerializer : KSerializer<Int> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("IntOrBoolCount", PrimitiveKind.INT)
+
+    override fun serialize(encoder: Encoder, value: Int) {
+        encoder.encodeInt(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Int {
+        val jsonDecoder = decoder as? JsonDecoder ?: return decoder.decodeInt()
+        val elem = jsonDecoder.decodeJsonElement() as? JsonPrimitive ?: return 0
+        elem.intOrNull?.let { return it }
+        elem.booleanOrNull?.let { return if (it) 1 else 0 }
+        return elem.contentOrNull?.toIntOrNull() ?: 0
+    }
+}
 
 /** Staff dashboard summary counters surfaced on Home / Traffic badges. */
 @Serializable
@@ -311,14 +334,16 @@ data class ArrangePlacedDto(
     @SerialName("driver_id") val driverId: Long,
     val near: ArrangeNearDto? = null,
     @SerialName("in_area") val inArea: Boolean = false,
-    val together: Boolean = false,
+    @Serializable(with = IntOrBoolCountSerializer::class)
+    val together: Int = 0,
 )
 
 @Serializable
 data class ArrangeRespDto(
     val placed: List<ArrangePlacedDto> = emptyList(),
     val unplaced: List<Long> = emptyList(),
-    val approximate: Boolean = false,
+    @Serializable(with = IntOrBoolCountSerializer::class)
+    val approximate: Int = 0,
 )
 
 // ---------------- Plan Visitors & Post-Event Reimbursements ----------------
@@ -408,9 +433,9 @@ data class PostEventReimbursementsReq(
 data class LiveDriverDto(
     @SerialName("driver_id") val driverId: Long,
     val name: String,
-    val lat: Double,
-    val lng: Double,
-    @SerialName("updated_at") val updatedAt: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
     val rides: Long = 0,
     @SerialName("first_pickup") val firstPickup: String? = null,
 )

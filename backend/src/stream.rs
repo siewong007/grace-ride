@@ -46,16 +46,35 @@ pub struct StreamEvent {
 }
 
 const USER_CHANNEL_CAPACITY: usize = 64;
+const THEME_CHANNEL_CAPACITY: usize = 16;
 const MAX_STREAMS_PER_USER: usize = 5;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct EventHub {
     channels: Arc<StdRwLock<HashMap<i64, broadcast::Sender<StreamEvent>>>>,
+    theme_tx: broadcast::Sender<String>,
+}
+
+impl Default for EventHub {
+    fn default() -> Self {
+        Self {
+            channels: Arc::new(StdRwLock::new(HashMap::new())),
+            theme_tx: broadcast::channel(THEME_CHANNEL_CAPACITY).0,
+        }
+    }
 }
 
 impl EventHub {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn subscribe_theme(&self) -> broadcast::Receiver<String> {
+        self.theme_tx.subscribe()
+    }
+
+    pub fn publish_theme(&self, theme: impl Into<String>) {
+        let _ = self.theme_tx.send(theme.into());
     }
 
     pub fn subscribe(&self, user_id: i64) -> broadcast::Receiver<StreamEvent> {
@@ -167,6 +186,13 @@ pub fn publish_unread(user_id: i64, unread: i64) {
     }
 }
 
+/// Broadcast a church-wide seasonal theme hot-swap to all open streams.
+pub fn publish_theme(theme: impl Into<String>) {
+    if let Some(hub) = EVENTS.get() {
+        hub.publish_theme(theme);
+    }
+}
+
 /// True when the user currently has at least one open live SSE stream.
 pub fn has_active_stream(user_id: i64) -> bool {
     stream_map()
@@ -258,6 +284,7 @@ pub async fn handler(
         stream_id,
     });
     let rx = st.events.subscribe(u.id);
+    let theme_rx = st.events.subscribe_theme();
     let pushes = BroadcastStream::new(rx).filter_map(move |msg| {
         // A lagged receiver just misses a tick; the next poll catches up.
         let ev = msg.ok()?;
@@ -266,6 +293,10 @@ pub async fn handler(
             None => Event::default().data(ev.kind),
         };
         Some(Tick::Push(sse))
+    });
+    let theme_pushes = BroadcastStream::new(theme_rx).filter_map(|msg| {
+        msg.ok()
+            .map(|t| Tick::Push(Event::default().event("theme").data(t)))
     });
     // Signing out, a session running out, or an admin disabling the member closes the
     // stream within a minute instead of leaving it open until the tab closes.
@@ -303,6 +334,7 @@ pub async fn handler(
     let shutdown = WatchStream::new(st.shutdown.subscribe())
         .filter_map(|stop| stop.then_some(Tick::Session(false)));
     let stream = pushes
+        .merge(theme_pushes)
         .merge(checks)
         .merge(revoked)
         .merge(shutdown)
@@ -319,4 +351,19 @@ pub async fn handler(
             .interval(Duration::from_secs(15))
             .text("keep-alive"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EventHub;
+
+    #[test]
+    fn event_hub_broadcasts_seasonal_theme_updates() {
+        let hub = EventHub::new();
+        let mut rx_a = hub.subscribe_theme();
+        let mut rx_b = hub.subscribe_theme();
+        hub.publish_theme("christmas");
+        assert_eq!(rx_a.try_recv().ok().as_deref(), Some("christmas"));
+        assert_eq!(rx_b.try_recv().ok().as_deref(), Some("christmas"));
+    }
 }

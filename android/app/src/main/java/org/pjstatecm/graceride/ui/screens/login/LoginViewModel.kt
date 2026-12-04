@@ -120,7 +120,9 @@ class LoginViewModel(
                 turnstilePrompted = if (resetPrompt) false else _state.value.turnstilePrompted,
             )
             enabled
-        } catch (_: ApiException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             turnstileConfigLoaded = true
             _state.value = _state.value.copy(
                 turnstileEnabled = false,
@@ -169,7 +171,9 @@ class LoginViewModel(
             try {
                 val users = container.auth.devUsers()
                 _state.value = _state.value.copy(devUsers = users, error = null, errorRes = null)
-            } catch (_: ApiException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 _state.value = _state.value.copy(devUsers = emptyList())
             }
         }
@@ -498,6 +502,7 @@ class LoginViewModel(
                     code = code.ifBlank { null },
                     turnstileToken = turnstileToken,
                 )
+                container.biometric.clearKeyInvalidatedNotice()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     container.secureStore.putString("last_email", email)
                 }
@@ -536,8 +541,13 @@ class LoginViewModel(
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     container.secureStore.putString("last_email", email.trim())
                 }
-            } catch (e: ApiException) {
-                _state.value = _state.value.copy(error = e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    error = e.message?.takeIf { it.isNotBlank() },
+                    errorRes = if (e.message.isNullOrBlank()) R.string.login_failed else null,
+                )
             } finally {
                 _state.value = _state.value.copy(signingIn = false)
             }

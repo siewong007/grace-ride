@@ -656,7 +656,7 @@ class FullAppPagesAndScenariosAndroidTest {
 
         // 0: Event RSVP sheet -> Need a ride -> Confirm
         waitForText("Outreach Day")
-        compose.onNodeWithText(res(R.string.event_signup)).performScrollTo().performClick()
+        compose.onNodeWithText(res(R.string.event_signup)).performClick()
         waitForText(res(R.string.event_need_ride))
         compose.onNodeWithText(res(R.string.event_need_ride)).performClick()
         compose.onNodeWithText(res(R.string.common_confirm)).performClick()
@@ -673,7 +673,8 @@ class FullAppPagesAndScenariosAndroidTest {
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(res(R.string.event_pass_hint)).fetchSemanticsNodes().isEmpty()
         }
-        compose.onNodeWithText(res(R.string.event_withdraw)).performScrollTo().performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(res(R.string.event_withdraw)))
+        compose.onNodeWithText(res(R.string.event_withdraw)).performClick()
         waitForText(res(R.string.event_withdraw_confirm))
         compose.onNodeWithText(res(R.string.common_confirm)).performClick()
         compose.waitUntil(5_000) {
@@ -686,9 +687,9 @@ class FullAppPagesAndScenariosAndroidTest {
         compose.onNodeWithText(res(R.string.costs_pay)).performClick()
         waitForText(res(R.string.costs_txn_ref))
         compose.onNodeWithText(res(R.string.costs_txn_ref)).performTextInput("12")
-        compose.onNodeWithText(res(R.string.costs_submit_proof)).performClick()
+        compose.onNodeWithText(res(R.string.costs_submit_proof)).performScrollTo().performClick()
         waitForText(res(R.string.costs_err_missing_photo))
-        compose.onNodeWithText(res(R.string.common_cancel)).performClick()
+        compose.onNodeWithText(res(R.string.common_cancel)).performScrollTo().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(res(R.string.costs_submit_proof)).fetchSemanticsNodes().isEmpty()
         }

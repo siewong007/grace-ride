@@ -46,6 +46,7 @@ class SecurityAndOfflineTest {
     private lateinit var server: MockWebServer
     private lateinit var store: InMemoryStore
     private lateinit var container: AppContainer
+    private val extraContainers = mutableListOf<AppContainer>()
 
     @Before fun setup() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -56,7 +57,9 @@ class SecurityAndOfflineTest {
     }
 
     @After fun teardown() {
-        runCatching { server.shutdown() }
+        extraContainers.forEach { it.shutdownForTest() }
+        extraContainers.clear()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 
@@ -71,7 +74,7 @@ class SecurityAndOfflineTest {
         assertTrue(container.cookieJar.hasCookies())
         assertNotNull(store.getString("cached_me_v1"))
 
-        val offlineContainer = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+        val offlineContainer = AppContainer(null, store, defaultBaseUrl = server.url("/").toString()).also { extraContainers += it }
         server.shutdown() // force network IOException (status == 0)
 
         offlineContainer.auth.refresh()
@@ -183,7 +186,7 @@ class SecurityAndOfflineTest {
 
     @Test fun biometricEnrollmentDirectLoginAppGateAndInvalidationFlow() = runBlocking {
         val driver = FakeBiometricCryptoDriver()
-        val bioContainer = AppContainer(null, store, driver, defaultBaseUrl = server.url("/").toString())
+        val bioContainer = AppContainer(null, store, driver, defaultBaseUrl = server.url("/").toString()).also { extraContainers += it }
 
         val ctx = ContextWrapper(null)
         assertEquals(BiometricAvailability.AVAILABLE, bioContainer.biometric.availability(ctx))
@@ -268,7 +271,7 @@ class SecurityAndOfflineTest {
         server.takeRequest() // /api/auth/me
 
         // 5. Cold start with existing enrollment + cookie requires app-launch biometric gate.
-        val coldContainer = AppContainer(null, store, driver, defaultBaseUrl = server.url("/").toString())
+        val coldContainer = AppContainer(null, store, driver, defaultBaseUrl = server.url("/").toString()).also { extraContainers += it }
         server.enqueue(MockResponse().setBody(Fixtures.ME_MEMBER))
         coldContainer.auth.refresh()
         assertTrue(coldContainer.auth.state.value is AuthState.SignedIn)

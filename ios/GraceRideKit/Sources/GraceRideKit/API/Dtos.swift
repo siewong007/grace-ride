@@ -240,6 +240,75 @@ public struct TurnstileConfigDto: Codable, Equatable, Sendable {
     }
 }
 
+public struct InvitePreviewDto: Codable, Equatable, Sendable {
+    public var kind: String
+    public var email: String
+    public var name: String
+    public var phone: String
+    public var familyName: String
+
+    public init(kind: String = "", email: String = "", name: String = "", phone: String = "", familyName: String = "") {
+        self.kind = kind
+        self.email = email
+        self.name = name
+        self.phone = phone
+        self.familyName = familyName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, email, name, phone
+        case familyName = "family_name"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeOrDefault(String.self, forKey: .kind, default: "")
+        email = try c.decodeOrDefault(String.self, forKey: .email, default: "")
+        name = try c.decodeOrDefault(String.self, forKey: .name, default: "")
+        phone = try c.decodeOrDefault(String.self, forKey: .phone, default: "")
+        familyName = try c.decodeOrDefault(String.self, forKey: .familyName, default: "")
+    }
+}
+
+public struct InviteAcceptReq: Codable, Equatable, Sendable {
+    public var name: String?
+    public var email: String?
+    public var phone: String?
+    public var terms: Bool
+    public var turnstileToken: String?
+
+    public init(name: String? = nil, email: String? = nil, phone: String? = nil, terms: Bool = true, turnstileToken: String? = nil) {
+        self.name = name
+        self.email = email
+        self.phone = phone
+        self.terms = terms
+        self.turnstileToken = turnstileToken
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, email, phone, terms
+        case turnstileToken = "turnstile_token"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(email, forKey: .email)
+        try c.encodeIfPresent(phone, forKey: .phone)
+        try c.encode(terms, forKey: .terms)
+        try c.encodeIfPresent(turnstileToken, forKey: .turnstileToken)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        email = try c.decodeIfPresent(String.self, forKey: .email)
+        phone = try c.decodeIfPresent(String.self, forKey: .phone)
+        terms = try c.decodeIfPresent(Bool.self, forKey: .terms) ?? true
+        turnstileToken = try c.decodeIfPresent(String.self, forKey: .turnstileToken)
+    }
+}
+
 public struct PasswordLoginReq: Codable, Equatable, Sendable {
     public var email: String
     public var password: String

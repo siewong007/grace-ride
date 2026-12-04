@@ -1,5 +1,6 @@
 import GraceRideKit
 import SwiftUI
+import UIKit
 
 public struct LoginScreen: View {
     @Bindable public var container: AppContainer
@@ -220,7 +221,7 @@ public struct LoginScreen: View {
                 }
                 .padding()
             }
-            .background(GrColors.bg.ignoresSafeArea())
+            .seasonalCanvasBackground(season: container.effectiveSeasonalTheme, burstDate: container.seasonalBurstDate)
             .task {
                 await vm.loadTurnstileConfig()
             }
@@ -577,5 +578,325 @@ public struct PendingScreen: View {
             .padding()
             .background(GrColors.bg.ignoresSafeArea())
         }
+    }
+}
+
+/// First sign-in from an email invite. Stays up after accept, including when the
+/// account becomes pending, until a passkey is saved or the person skips it.
+public struct InviteJoinScreen: View {
+    public let container: AppContainer
+    public let token: String
+    public let onFinished: () -> Void
+
+    @State private var preview: InvitePreviewDto?
+    @State private var loading = true
+    @State private var loadError: String?
+    @State private var step = 1
+    @State private var name = ""
+    @State private var email = ""
+    @State private var phone = ""
+    @State private var termsAccepted = false
+    @State private var busy = false
+    @State private var error: String?
+    @State private var confirmSkip = false
+    @State private var passkeyManager = PasskeyAuthManager()
+
+    private static let termSections: [(String, String)] = [
+        ("terms_service_title", "terms_service_body"),
+        ("terms_controller_title", "terms_controller_body"),
+        ("terms_info_title", "terms_info_body"),
+        ("terms_sensitive_title", "terms_sensitive_body"),
+        ("terms_location_title", "terms_location_body"),
+        ("terms_purpose_title", "terms_purpose_body"),
+        ("terms_who_title", "terms_who_body"),
+        ("terms_see_title", "terms_see_body"),
+        ("terms_third_title", "terms_third_body"),
+        ("terms_external_title", "terms_external_body"),
+        ("terms_retention_title", "terms_retention_body"),
+        ("terms_rights_title", "terms_rights_body"),
+        ("terms_conduct_title", "terms_conduct_body"),
+        ("terms_drivers_title", "terms_drivers_body"),
+        ("terms_ownership_title", "terms_ownership_body"),
+        ("terms_changes_title", "terms_changes_body"),
+        ("terms_accept_title", "terms_accept_body"),
+    ]
+
+    public init(container: AppContainer, token: String, onFinished: @escaping () -> Void) {
+        self.container = container
+        self.token = token
+        self.onFinished = onFinished
+    }
+
+    public var body: some View {
+        let lang = container.lang
+        let recovery = preview?.kind == "recovery"
+        let total = recovery ? 2 : 3
+        let shown = recovery ? max(step - 1, 1) : step
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if loading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40)
+                    } else if let loadError {
+                        ErrorBannerView(message: loadError)
+                        Button(inviteCopy("close", lang: lang)) { onFinished() }
+                            .buttonStyle(GrOutlineButtonStyle(tint: GrColors.muted))
+                    } else if let preview {
+                        Text(inviteCopy("step", lang: lang)
+                            .replacingOccurrences(of: "{current}", with: String(shown))
+                            .replacingOccurrences(of: "{total}", with: String(total)))
+                            .font(GrTypography.caption)
+                            .foregroundStyle(GrColors.muted)
+                        if step == 1 {
+                            detailsForm(preview: preview, lang: lang)
+                        } else if step == 2 {
+                            termsForm(lang: lang, recovery: recovery)
+                        } else {
+                            passkeyForm(lang: lang)
+                        }
+                    }
+                }
+                .padding()
+            }
+            .background(GrColors.bg.ignoresSafeArea())
+            .navigationTitle(recovery ? inviteCopy("recover", lang: lang) : inviteCopy("join", lang: lang))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .task(id: token) { await load() }
+        .confirmationDialog(inviteCopy("skipTitle", lang: lang), isPresented: $confirmSkip, titleVisibility: .visible) {
+            Button(inviteCopy("skipConfirm", lang: lang), role: .destructive) { onFinished() }
+            Button(inviteCopy("skipCancel", lang: lang), role: .cancel) {}
+        } message: {
+            Text(inviteCopy("skipBody", lang: lang))
+        }
+    }
+
+    @ViewBuilder
+    private func detailsForm(preview: InvitePreviewDto, lang: String) -> some View {
+        Text(inviteCopy("join", lang: lang))
+            .font(GrTypography.titleMedium)
+            .foregroundStyle(GrColors.text)
+        if preview.kind == "family", !preview.familyName.isEmpty {
+            Text(preview.familyName)
+                .font(GrTypography.body)
+                .foregroundStyle(GrColors.muted)
+        }
+        inviteField(L10n.tr("profile_name", lang: lang), text: $name)
+        inviteField(L10n.tr("login_email", lang: lang), text: $email, keyboard: .emailAddress)
+        if preview.kind == "family" {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.tr("profile_phone", lang: lang))
+                    .font(GrTypography.label)
+                    .foregroundStyle(GrColors.text)
+                Text(phone.isEmpty ? preview.phone : phone)
+                    .font(GrTypography.body)
+                    .foregroundStyle(GrColors.text)
+            }
+        } else {
+            inviteField(L10n.tr("profile_phone", lang: lang), text: $phone, keyboard: .phonePad)
+        }
+        if let error { ErrorBannerView(message: error) }
+        Button(inviteCopy("continue", lang: lang)) { continueFromDetails(preview: preview, lang: lang) }
+            .buttonStyle(GrPrimaryButtonStyle())
+        Button(inviteCopy("close", lang: lang)) { onFinished() }
+            .buttonStyle(GrOutlineButtonStyle(tint: GrColors.muted))
+    }
+
+    @ViewBuilder
+    private func termsForm(lang: String, recovery: Bool) -> some View {
+        ForEach(Array(Self.termSections.enumerated()), id: \.offset) { _, pair in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.tr(pair.0, lang: lang))
+                    .font(GrTypography.titleSmall)
+                    .foregroundStyle(GrColors.text)
+                Text(L10n.tr(pair.1, lang: lang))
+                    .font(GrTypography.subheadline)
+                    .foregroundStyle(GrColors.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .grCard()
+        }
+        Toggle(isOn: $termsAccepted) {
+            Text(L10n.tr("terms_opt_in", lang: lang))
+                .font(GrTypography.subheadline)
+                .foregroundStyle(GrColors.text)
+        }
+        .toggleStyle(.switch)
+        .tint(GrColors.primary)
+        if let error { ErrorBannerView(message: error) }
+        Button {
+            Task { await accept(lang: lang) }
+        } label: {
+            HStack {
+                if busy { ProgressView().tint(.white) }
+                Text(L10n.tr("terms_agree", lang: lang))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(GrPrimaryButtonStyle())
+        .disabled(!termsAccepted || busy)
+        if !recovery {
+            Button(inviteCopy("back", lang: lang)) {
+                error = nil
+                step = 1
+            }
+            .buttonStyle(GrOutlineButtonStyle(tint: GrColors.muted))
+        }
+    }
+
+    @ViewBuilder
+    private func passkeyForm(lang: String) -> some View {
+        Text(inviteCopy("passkeyTitle", lang: lang))
+            .font(GrTypography.titleMedium)
+            .foregroundStyle(GrColors.text)
+        Text(inviteCopy("passkeyBody", lang: lang))
+            .font(GrTypography.body)
+            .foregroundStyle(GrColors.muted)
+        if let error { ErrorBannerView(message: error) }
+        Button {
+            Task { await registerPasskey(lang: lang) }
+        } label: {
+            HStack {
+                if busy { ProgressView().tint(.white) }
+                Text(inviteCopy("passkeyButton", lang: lang))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(GrPrimaryButtonStyle())
+        .disabled(busy)
+        Button(inviteCopy("skip", lang: lang)) { confirmSkip = true }
+            .buttonStyle(GrOutlineButtonStyle(tint: GrColors.danger))
+            .disabled(busy)
+    }
+
+    private func inviteField(_ label: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(GrTypography.label)
+                .foregroundStyle(GrColors.text)
+            TextField(label, text: text)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
+                .autocorrectionDisabled(keyboard == .emailAddress)
+                .padding(12)
+                .background(GrColors.surface2)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(GrColors.border, lineWidth: 1)
+                )
+        }
+    }
+
+    private func load() async {
+        loading = true
+        loadError = nil
+        do {
+            let next = try await container.api.invitePreview(token: token)
+            preview = next
+            if next.kind != "recovery" {
+                if name.isEmpty { name = next.name }
+                if email.isEmpty { email = next.email }
+                if next.kind == "family" { phone = next.phone }
+            }
+            if next.kind == "recovery" { step = 2 }
+            loading = false
+        } catch {
+            loadError = (error as? ApiException)?.message ?? error.localizedDescription
+            loading = false
+        }
+    }
+
+    private func continueFromDetails(preview: InvitePreviewDto, lang: String) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPhone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty || trimmedName.count > 60 {
+            error = inviteCopy("nameInvalid", lang: lang)
+            return
+        }
+        if !trimmedEmail.contains("@") || trimmedEmail.hasPrefix("@") || trimmedEmail.hasSuffix("@") {
+            error = inviteCopy("emailInvalid", lang: lang)
+            return
+        }
+        if preview.kind != "family" {
+            let digits = trimmedPhone.filter(\.isNumber).count
+            if trimmedPhone.count < 10 || trimmedPhone.count > 20 || digits < 8 {
+                error = inviteCopy("phoneInvalid", lang: lang)
+                return
+            }
+        }
+        error = nil
+        step = 2
+    }
+
+    private func accept(lang: String) async {
+        guard termsAccepted, !busy else { return }
+        busy = true
+        error = nil
+        let recovery = preview?.kind == "recovery"
+        let family = preview?.kind == "family"
+        let body = InviteAcceptReq(
+            name: recovery ? nil : name.trimmingCharacters(in: .whitespacesAndNewlines),
+            email: recovery ? nil : email.trimmingCharacters(in: .whitespacesAndNewlines),
+            phone: (recovery || family) ? nil : phone.trimmingCharacters(in: .whitespacesAndNewlines),
+            terms: true
+        )
+        do {
+            _ = try await container.api.inviteAccept(token: token, body)
+            try? await container.auth.refresh(throwOnError: false)
+            step = 3
+        } catch {
+            self.error = (error as? ApiException)?.message ?? error.localizedDescription
+        }
+        busy = false
+    }
+
+    private func registerPasskey(lang: String) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        do {
+            let start = try await container.api.passkeyRegisterStart()
+            let credential = try await passkeyManager.register(start: start, fallbackRpId: container.baseURL.host)
+            _ = try await container.api.passkeyRegisterFinish(
+                PasskeyFinishReq(challengeId: start.challengeId, credential: credential, label: inviteCopy("myPhone", lang: lang))
+            )
+            try? await container.auth.refresh(throwOnError: false)
+            Haptics.success()
+            onFinished()
+        } catch PasskeyFlowError.cancelled {
+            error = nil
+        } catch {
+            self.error = (error as? ApiException)?.message ?? error.localizedDescription
+        }
+        busy = false
+    }
+}
+
+private func inviteCopy(_ key: String, lang: String) -> String {
+    let zh = lang == "zh"
+    switch key {
+    case "join": return zh ? "加入 Grace Ride" : "Join Grace Ride"
+    case "recover": return zh ? "恢复账号" : "Recover account"
+    case "continue": return zh ? "继续" : "Continue"
+    case "back": return zh ? "返回" : "Back"
+    case "close": return zh ? "关闭" : "Close"
+    case "step": return zh ? "第 {current} 步，共 {total} 步" : "Step {current} of {total}"
+    case "nameInvalid": return zh ? "请填写姓名（最多 60 个字）" : "Enter a name, up to 60 characters"
+    case "emailInvalid": return zh ? "请填写有效的邮箱" : "Enter a valid email"
+    case "phoneInvalid": return zh ? "请填写有效的电话号码" : "Enter a valid phone number"
+    case "passkeyTitle": return zh ? "设置通行密钥" : "Set up a passkey"
+    case "passkeyBody": return zh ? "这是你的登录方式。没有通行密钥，退出后就无法再进入。" : "This is how you sign in. Without a passkey there is no way back in after you sign out."
+    case "passkeyButton": return zh ? "在这台设备上设置" : "Set up on this device"
+    case "myPhone": return zh ? "我的手机" : "My phone"
+    case "skip": return zh ? "暂时跳过" : "Skip for now"
+    case "skipTitle": return zh ? "不设置通行密钥？" : "Skip the passkey?"
+    case "skipBody": return zh ? "跳过后，退出登录就无法再进入这个账号。" : "If you skip this, signing out leaves you with no way back in."
+    case "skipConfirm": return zh ? "仍然跳过" : "Skip anyway"
+    case "skipCancel": return zh ? "返回设置" : "Keep setting up"
+    default: return key
     }
 }

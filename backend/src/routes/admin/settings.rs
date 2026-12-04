@@ -11,6 +11,41 @@ use crate::perms::{Act, Page};
 use crate::state::AppState;
 use crate::util::{audit, now, require};
 
+pub const SEASONAL_THEMES: &[&str] = &[
+    "normal",
+    "christmas",
+    "hari_raya",
+    "chinese_new_year",
+    "deepavali",
+];
+
+pub fn normalize_seasonal_theme(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    SEASONAL_THEMES
+        .iter()
+        .copied()
+        .find(|&candidate| candidate == trimmed)
+}
+
+pub async fn load_seasonal_theme(db: &sqlx::PgPool) -> AppResult<&'static str> {
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key = 'seasonal_theme'")
+            .fetch_optional(db)
+            .await?;
+    Ok(stored
+        .as_deref()
+        .and_then(normalize_seasonal_theme)
+        .unwrap_or("normal"))
+}
+
+pub async fn get_public_theme(State(st): State<AppState>) -> AppResult<Json<Value>> {
+    let theme = load_seasonal_theme(&st.db).await?;
+    Ok(Json(json!({
+        "seasonal_theme": theme,
+        "available": SEASONAL_THEMES,
+    })))
+}
+
 #[derive(Deserialize)]
 pub(super) struct UpdateSystemSettingsIn {
     audit_retention_days: i64,
@@ -20,13 +55,18 @@ pub(super) struct UpdateSystemSettingsIn {
     auto_lock_mins: Option<i64>,
 }
 
+#[derive(Deserialize)]
+pub(super) struct UpdateThemeIn {
+    seasonal_theme: String,
+}
+
 pub(super) async fn get_system_settings(
     State(st): State<AppState>,
     u: CurrentUser,
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminSettings, Act::View)?;
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, value FROM system_settings WHERE key IN ('audit_retention_days', 'chat_retention_days', 'max_live_drivers', 'session_timeout_mins')",
+        "SELECT key, value FROM system_settings WHERE key IN ('audit_retention_days', 'chat_retention_days', 'max_live_drivers', 'session_timeout_mins', 'seasonal_theme')",
     )
     .fetch_all(&st.db)
     .await?;
@@ -35,8 +75,15 @@ pub(super) async fn get_system_settings(
     let mut chat_days = st.cfg.chat_retention_days;
     let mut max_drivers = st.cfg.max_live_drivers;
     let mut session_timeout = st.cfg.session_timeout_mins;
+    let mut seasonal_theme = "normal";
 
     for (k, v) in rows {
+        if k == "seasonal_theme" {
+            if let Some(valid) = normalize_seasonal_theme(&v) {
+                seasonal_theme = valid;
+            }
+            continue;
+        }
         if let Ok(n) = v.parse::<i64>() {
             match k.as_str() {
                 "audit_retention_days" => audit_days = n,
@@ -54,6 +101,48 @@ pub(super) async fn get_system_settings(
         "max_live_drivers": max_drivers,
         "session_timeout_mins": session_timeout,
         "auto_lock_mins": session_timeout,
+        "seasonal_theme": seasonal_theme,
+    })))
+}
+
+pub(super) async fn update_seasonal_theme(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Json(req): Json<UpdateThemeIn>,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::AdminSettings, Act::Update)?;
+    let Some(theme) = normalize_seasonal_theme(&req.seasonal_theme) else {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    };
+
+    let now_str = now();
+    sqlx::query(
+        "INSERT INTO system_settings (key, value, updated_at, updated_by)
+         VALUES ('seasonal_theme', $1, $2, $3)
+         ON CONFLICT (key) DO UPDATE
+         SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
+    )
+    .bind(theme)
+    .bind(&now_str)
+    .bind(u.id)
+    .execute(&st.db)
+    .await?;
+
+    let detail = format!("seasonal_theme: {theme}");
+    audit(
+        &st.db,
+        Some(u.id),
+        "settings.theme",
+        "system_settings",
+        None,
+        &detail,
+    )
+    .await;
+    st.events.publish_theme(theme);
+
+    Ok(Json(json!({
+        "ok": true,
+        "seasonal_theme": theme,
     })))
 }
 
@@ -593,5 +682,26 @@ pub(super) async fn test_alert_webhook(
             "latency_ms": latency_ms,
             "error": e.without_url().to_string(),
         }))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_seasonal_theme, SEASONAL_THEMES};
+
+    #[test]
+    fn seasonal_theme_normalization_accepts_canonical_keys_case_insensitively() {
+        for &key in SEASONAL_THEMES {
+            assert_eq!(normalize_seasonal_theme(key), Some(key));
+        }
+        assert_eq!(normalize_seasonal_theme("  Christmas "), Some("christmas"));
+        assert_eq!(normalize_seasonal_theme("HARI_RAYA"), Some("hari_raya"));
+        assert_eq!(
+            normalize_seasonal_theme("chinese_new_year"),
+            Some("chinese_new_year")
+        );
+        assert_eq!(normalize_seasonal_theme("Deepavali"), Some("deepavali"));
+        assert_eq!(normalize_seasonal_theme("halloween"), None);
+        assert_eq!(normalize_seasonal_theme(""), None);
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,6 +55,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -62,14 +64,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -88,6 +93,7 @@ import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.EmptyView
@@ -134,6 +140,7 @@ fun HelpScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val isZh = Locale.getDefault().language == "zh"
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var showAskSheet by remember(rideId) { mutableStateOf(rideId != null && canCreateTicket) }
 
@@ -163,9 +170,11 @@ fun HelpScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.help_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -180,7 +189,7 @@ fun HelpScreen(
                         UiHaptics.tick(view)
                         nav.navigate(AppRoute.HelpGuideEditor())
                     },
-                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    icon = { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.help_guide_new)) },
                     text = { Text(stringResource(R.string.help_guide_new)) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -191,7 +200,7 @@ fun HelpScreen(
                         UiHaptics.tick(view)
                         showAskSheet = true
                     },
-                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    icon = { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.help_ask)) },
                     text = { Text(stringResource(R.string.help_ask)) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -427,6 +436,7 @@ fun HelpScreen(
             uploading = state.uploadingAttachment,
             uploadedFileId = state.uploadedFileId,
             submitting = state.submitting,
+            sheetError = state.sheetError,
             onSearchMembers = vm::searchMembers,
             onUploadFile = { uri -> vm.uploadAttachment(context, uri) },
             onDismiss = {
@@ -524,12 +534,17 @@ private fun AskHelpSheet(
     uploading: Boolean,
     uploadedFileId: Long?,
     submitting: Boolean,
+    sheetError: String?,
     onSearchMembers: (String) -> Unit,
     onUploadFile: (android.net.Uri) -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (String, String, Long?, Long?) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val canDismiss by rememberUpdatedState(!submitting && !uploading)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { canDismiss },
+    )
     val view = LocalView.current
     var subject by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
@@ -541,18 +556,22 @@ private fun AskHelpSheet(
         if (uri != null) onUploadFile(uri)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = { if (!submitting && !uploading) onDismiss() }, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = Spacing.sm)
                 .padding(bottom = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
             Text(stringResource(R.string.help_ask), style = MaterialTheme.typography.titleMedium)
+            sheetError?.let { err ->
+                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             OutlinedTextField(
                 value = subject,
                 onValueChange = { subject = it },
@@ -571,6 +590,7 @@ private fun AskHelpSheet(
                 value = rideIdText,
                 onValueChange = { rideIdText = it.filter(Char::isDigit) },
                 label = { Text(stringResource(R.string.help_linked_ride)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

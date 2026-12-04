@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -62,7 +63,7 @@ import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.ChatMessageDto
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
-import org.pjstatecm.graceride.ui.SecureScreenEffect
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
@@ -80,7 +81,6 @@ fun TripChatSheet(
         key = "trip-chat-$rideId",
         factory = TripChatViewModel.factory(container, rideId),
     )
-    SecureScreenEffect()
     val state by vm.state.collectAsStateWithLifecycle()
     val view = LocalView.current
     var draft by remember { mutableStateOf("") }
@@ -99,6 +99,7 @@ fun TripChatSheet(
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -274,14 +275,20 @@ private fun ChatBubble(
             )
         }
         Surface(
-            color = if (msg.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            color = if (msg.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = if (msg.mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .widthIn(max = 300.dp)
+                .defaultMinSize(minHeight = 44.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(onClick = onTogglePicker),
         ) {
+            val metaColor = if (msg.mine) {
+                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Column(Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs)) {
                 Text(msg.body, style = MaterialTheme.typography.bodyMedium)
                 Row(
@@ -292,7 +299,7 @@ private fun ChatBubble(
                     Text(
                         KlTime.time(msg.createdAt),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = metaColor,
                     )
                     if (msg.mine && msg.status != null) {
                         val statusLabel = when (msg.status) {
@@ -304,7 +311,7 @@ private fun ChatBubble(
                             statusLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = if (msg.status == "read") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (msg.status == "read") MaterialTheme.colorScheme.primary else metaColor,
                         )
                     }
                 }
@@ -313,24 +320,30 @@ private fun ChatBubble(
         if (msg.reactions.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(top = 4.dp),
             ) {
                 msg.reactions.forEach { reaction ->
                     Surface(
                         enabled = canReact,
                         onClick = { onReact(reaction.emoji) },
-                        color = if (reaction.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        color = if (reaction.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (reaction.mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         shape = CircleShape,
                         border = BorderStroke(
                             1.dp,
                             if (reaction.mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                         ),
                     ) {
-                        Text(
-                            "${reaction.emoji} ${reaction.count}",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                        Box(
+                            Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 40.dp).padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${reaction.emoji} ${reaction.count}",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
             }
@@ -341,17 +354,18 @@ private fun ChatBubble(
                     .padding(top = 4.dp)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
                     .padding(horizontal = Spacing.xs, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 allowedReactions.forEach { emoji ->
-                    Text(
-                        emoji,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
+                    Box(
+                        Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(CircleShape)
-                            .clickable { onReact(emoji) }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
+                            .clickable { onReact(emoji) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(emoji, style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
         }

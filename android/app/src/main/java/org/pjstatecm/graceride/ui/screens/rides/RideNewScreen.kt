@@ -81,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,6 +115,8 @@ import org.pjstatecm.graceride.ui.components.DetailSkeleton
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.EventIcon
+import org.pjstatecm.graceride.ui.components.GraceRideDatePickerDialog
+import org.pjstatecm.graceride.ui.components.GraceRideTimePickerDialog
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.navigateTab
 import org.pjstatecm.graceride.ui.theme.Spacing
@@ -169,7 +172,7 @@ fun RideNewScreen(
     val s by vm.state.collectAsStateWithLifecycle()
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -892,82 +895,71 @@ fun RideNewScreen(
     }
 
     if (showDate) {
-        val todayMillis = remember { DatePickerUtc.toPickerMillis(KlTime.todayDate()) }
-        val pickerState = rememberDatePickerState(
-            initialSelectedDateMillis = DatePickerUtc.toPickerMillis(s.date),
-            selectableDates = object : androidx.compose.material3.SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayMillis
+        GraceRideDatePickerDialog(
+            initialDate = s.date,
+            minDate = KlTime.todayDate(),
+            onConfirm = { picked ->
+                vm.update { cur ->
+                    val nextOutDt = picked.atTime(cur.hour, cur.minute)
+                    val curRetDt = cur.returnDate.atTime(cur.returnHour, cur.returnMinute)
+                    val bumpedRet = if (!curRetDt.isAfter(nextOutDt)) nextOutDt.plusMinutes(120) else curRetDt
+                    cur.copy(
+                        date = picked,
+                        returnDate = bumpedRet.toLocalDate(),
+                        returnHour = bumpedRet.hour,
+                        returnMinute = bumpedRet.minute,
+                    )
+                }
+                showDate = false
             },
+            onDismiss = { showDate = false },
         )
-        DatePickerDialog(
-            onDismissRequest = { showDate = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    pickerState.selectedDateMillis?.let { millis ->
-                        val picked = DatePickerUtc.fromPickerMillis(millis)
-                        vm.update {
-                            it.copy(
-                                date = picked,
-                                returnDate = if (it.returnDate.isBefore(picked)) picked else it.returnDate,
-                            )
-                        }
-                    }
-                    showDate = false
-                }) { Text(stringResource(R.string.common_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { showDate = false }) { Text(stringResource(R.string.common_cancel)) } },
-        ) {
-            DatePicker(
-                state = pickerState,
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
-        }
     }
     if (showTime) {
         TimePickerDialog(
             title = stringResource(R.string.ride_new_pickup_time),
-            initialHour = s.hour, initialMinute = s.minute,
-            onConfirm = { h, m -> vm.update { it.copy(hour = h, minute = m) }; showTime = false },
+            initialHour = s.hour,
+            initialMinute = s.minute,
+            onConfirm = { h, m ->
+                vm.update { cur ->
+                    val nextOutDt = cur.date.atTime(h, m)
+                    val curRetDt = cur.returnDate.atTime(cur.returnHour, cur.returnMinute)
+                    val bumpedRet = if (!curRetDt.isAfter(nextOutDt)) nextOutDt.plusMinutes(120) else curRetDt
+                    cur.copy(
+                        hour = h,
+                        minute = m,
+                        returnDate = bumpedRet.toLocalDate(),
+                        returnHour = bumpedRet.hour,
+                        returnMinute = bumpedRet.minute,
+                    )
+                }
+                showTime = false
+            },
             onDismiss = { showTime = false },
         )
     }
     if (showReturnDate) {
-        val minReturnMillis = DatePickerUtc.toPickerMillis(s.date)
-        val pickerState = rememberDatePickerState(
-            initialSelectedDateMillis = DatePickerUtc.toPickerMillis(s.returnDate),
-            selectableDates = object : androidx.compose.material3.SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= minReturnMillis
+        GraceRideDatePickerDialog(
+            initialDate = s.returnDate,
+            minDate = s.date,
+            onConfirm = { picked ->
+                vm.update { it.copy(returnDate = picked) }
+                showReturnDate = false
             },
+            onDismiss = { showReturnDate = false },
         )
-        DatePickerDialog(
-            onDismissRequest = { showReturnDate = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    pickerState.selectedDateMillis?.let { millis ->
-                        vm.update { it.copy(returnDate = DatePickerUtc.fromPickerMillis(millis)) }
-                    }
-                    showReturnDate = false
-                }) { Text(stringResource(R.string.common_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { showReturnDate = false }) { Text(stringResource(R.string.common_cancel)) } },
-        ) {
-            DatePicker(
-                state = pickerState,
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
-        }
     }
     if (showReturnTime) {
         TimePickerDialog(
             title = stringResource(R.string.ride_new_return_time),
-            initialHour = s.returnHour, initialMinute = s.returnMinute,
+            initialHour = s.returnHour,
+            initialMinute = s.returnMinute,
             onConfirm = { h, m -> vm.update { it.copy(returnHour = h, returnMinute = m) }; showReturnTime = false },
             onDismiss = { showReturnTime = false },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TimePickerDialog(
     title: String,
@@ -976,28 +968,11 @@ internal fun TimePickerDialog(
     onConfirm: (Int, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val state = rememberTimePickerState(initialHour = initialHour, initialMinute = initialMinute, is24Hour = true)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier
-            .padding(horizontal = Spacing.md)
-            .widthIn(max = 600.dp),
-        title = { Text(title) },
-        text = {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                contentAlignment = Alignment.Center,
-            ) {
-                TimePicker(
-                    state = state,
-                    layoutType = if (maxWidth < 520.dp) TimePickerLayoutType.Vertical else TimePickerLayoutType.Horizontal,
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text(stringResource(R.string.common_confirm)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    GraceRideTimePickerDialog(
+        title = title,
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }

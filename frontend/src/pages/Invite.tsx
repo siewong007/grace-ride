@@ -11,7 +11,7 @@ import { PublicDisplayBar } from '../components/AppChrome';
 import { TermsOptIn, TermsText } from '../components/Terms';
 import TurnstileWidget from '../components/TurnstileWidget';
 import { Button, ErrorBox, Field, Notice, Spinner, useAction, useConfirm } from '../components/ui';
-import { androidPlayInviteHandoff } from '../androidInviteHandoff';
+import { nativeInviteHandoff } from '../androidInviteHandoff';
 import { detectInAppBrowser, inAppBrowserName } from '../inAppBrowser';
 import { useTurnstile } from '../turnstile';
 import { passkeySupported, registerPasskey } from '../webauthn';
@@ -66,10 +66,24 @@ export default function Invite() {
   const [linkCopied, setLinkCopied] = useState(false);
   const inApp = detectInAppBrowser();
   const inviteTurnstile = useTurnstile();
-  const playHandoff = androidPlayInviteHandoff(window.location.href, navigator.userAgent);
+  const nativeHandoff = nativeInviteHandoff(window.location.href, navigator.userAgent);
+  const handoffUrl = nativeHandoff?.url ?? null;
+  const handoffReplace = nativeHandoff?.replace ?? false;
   useLayoutEffect(() => {
-    if (playHandoff) window.location.replace(playHandoff);
-  }, [playHandoff]);
+    if (!handoffUrl) return;
+    if (handoffReplace) {
+      window.location.replace(handoffUrl);
+      return;
+    }
+    // Try the iOS app once. The form stays on screen when the app is not installed.
+    try {
+      if (sessionStorage.getItem('gr-invite-app-tried') === handoffUrl) return;
+      sessionStorage.setItem('gr-invite-app-tried', handoffUrl);
+    } catch {
+      /* private mode still gets one attempt per page load */
+    }
+    window.location.assign(handoffUrl);
+  }, [handoffUrl, handoffReplace]);
 
   useEffect(() => {
     api<{ enabled?: boolean }>('/auth/google/config')
@@ -85,7 +99,7 @@ export default function Invite() {
     if (data.kind === 'family' && data.phone) setPhone(data.phone);
   }, [data]);
 
-  if (playHandoff) return <div className="auth-page"><Spinner /></div>;
+  if (handoffReplace) return <div className="auth-page"><Spinner /></div>;
   if (loading) return <div className="auth-page"><Spinner /></div>;
   if (error || !data)
     return (

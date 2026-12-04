@@ -1,5 +1,7 @@
 package org.pjstatecm.graceride.ui.screens.traffic
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.text.TextPaint
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,9 +33,10 @@ object PlanImageExporter {
     private val wordBreak = Regex("[\\s\\p{Z}\uFEFF]+")
     private val letterOrNumber = Regex("[\\p{L}\\p{N}]")
 
-    /** Matches the web boardInitials rule, including proxy bookings and non-Latin names. */
+    /** Matches the web boardInitials rule, including proxy bookings, leading-paren prefixes, and non-Latin names. */
     private fun initials(name: String): String {
-        val riderName = name.substringBefore('(').substringBefore('（')
+        val cleaned = name.replace(Regex("""^\s*[(（][^)）]*[)）]\s*"""), "")
+        val riderName = cleaned.substringBefore('(').substringBefore('（')
         return wordBreak.splitToSequence(riderName)
             .filter { it.isNotEmpty() }
             .take(3)
@@ -90,14 +94,17 @@ object PlanImageExporter {
             context.getString(R.string.plan_export_car_number, number)
         }
         val bmp = render(board)
-        withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "shared_plans").apply { mkdirs() }
-            val outFile = File(dir, "plan-${plan.event.id}.png")
-            FileOutputStream(outFile).use { stream ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 95, stream)
+        try {
+            withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "shared_plans").apply { mkdirs() }
+                val outFile = File(dir, "plan-${plan.event.id}.png")
+                FileOutputStream(outFile).use { stream ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 95, stream)
+                }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
             }
+        } finally {
             bmp.recycle()
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         }
     }
 
@@ -141,15 +148,27 @@ object PlanImageExporter {
             textSize = 30f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val rowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val rowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF1E293B.toInt()
             textSize = 25f
         }
+        val maxTextW = width - pad * 2f - 48f
+
+        fun drawEllipsized(text: String, x: Float, baselineY: Float, paint: Paint) {
+            val count = paint.breakText(text, true, maxTextW, null)
+            val drawn = if (count >= text.length) {
+                text
+            } else {
+                val fit = paint.breakText(text, true, (maxTextW - paint.measureText("…")).coerceAtLeast(16f), null)
+                text.take(fit.coerceAtLeast(1)) + "…"
+            }
+            canvas.drawText(drawn, x, baselineY, paint)
+        }
 
         var y = 64f
-        canvas.drawText(board.title, pad, y, titlePaint)
+        drawEllipsized(board.title, pad, y, titlePaint)
         y += 42f
-        canvas.drawText(board.date, pad, y, subPaint)
+        drawEllipsized(board.date, pad, y, subPaint)
         y += 38f
 
         for (group in board.groups) {
@@ -158,10 +177,10 @@ object PlanImageExporter {
             val rect = RectF(pad, boxTop, width - pad, boxTop + boxH)
             canvas.drawRoundRect(rect, 18f, 18f, cardFill)
             canvas.drawRoundRect(rect, 18f, 18f, cardStroke)
-            canvas.drawText(group.header, pad + 24f, boxTop + 44f, hdrPaint)
+            drawEllipsized(group.header, pad + 24f, boxTop + 44f, hdrPaint)
             var ry = boxTop + 82f
             for (line in group.rows) {
-                canvas.drawText(line.take(66), pad + 24f, ry, rowPaint)
+                drawEllipsized(line, pad + 24f, ry, rowPaint)
                 ry += lineH
             }
             y += boxH + cardGap
@@ -170,13 +189,25 @@ object PlanImageExporter {
         return bmp
     }
 
-    fun launchShareIntent(context: Context, uri: Uri, title: String) {
+    fun launchShareIntent(context: Context, uri: Uri, title: String): Boolean {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, title)
+            clipData = ClipData.newRawUri(title, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, title))
+        val chooser = Intent.createChooser(intent, title).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return try {
+            context.startActivity(chooser)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
     }
 }

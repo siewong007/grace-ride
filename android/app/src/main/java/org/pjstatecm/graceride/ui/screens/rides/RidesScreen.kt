@@ -28,16 +28,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +56,7 @@ import androidx.navigation.NavHostController
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.LocalBottomBarClearance
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AnimatedOfflineBanner
@@ -74,7 +79,8 @@ fun RidesScreen(container: AppContainer, nav: NavHostController) {
     val me = (authState as? org.pjstatecm.graceride.data.repo.AuthState.SignedIn)?.me ?: container.auth.me
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -87,6 +93,7 @@ fun RidesScreen(container: AppContainer, nav: NavHostController) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.rides_title)) },
@@ -95,6 +102,7 @@ fun RidesScreen(container: AppContainer, nav: NavHostController) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
         floatingActionButton = {
@@ -128,8 +136,10 @@ fun RidesScreen(container: AppContainer, nav: NavHostController) {
                 modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
             )
             val tabSnapshots = remember { mutableStateMapOf<Int, RidesUiState>() }
-            if (!state.loading) {
-                tabSnapshots[state.tab] = state
+            LaunchedEffect(state) {
+                if (!state.loading) {
+                    tabSnapshots[state.tab] = state
+                }
             }
             AnimatedContent(
                 targetState = state.tab,
@@ -170,10 +180,14 @@ fun RidesScreen(container: AppContainer, nav: NavHostController) {
                                 compactHorizontalPadding = 0.dp,
                                 modifier = Modifier.fillMaxSize(),
                             ) {
+                                val bottomClearance = LocalBottomBarClearance.current
                                 LazyColumn(
                                     Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
                                     verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                                    contentPadding = PaddingValues(top = Spacing.xs, bottom = if (isUpcomingTab) 88.dp else Spacing.xs),
+                                    contentPadding = PaddingValues(
+                                        top = Spacing.xs,
+                                        bottom = (if (isUpcomingTab) 88.dp else Spacing.xs) + bottomClearance,
+                                    ),
                                 ) {
                                     if (tabState.rides.isEmpty()) {
                                         item {

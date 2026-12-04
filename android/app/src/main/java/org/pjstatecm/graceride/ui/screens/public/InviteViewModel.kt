@@ -11,10 +11,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.InviteAcceptReq
@@ -33,6 +35,7 @@ data class InviteUiState(
     val submitting: Boolean = false,
     val registeringPasskey: Boolean = false,
     val confirmSkipOpen: Boolean = false,
+    val canSignInWithPassword: Boolean = false,
     val done: Boolean = false,
     val emailTaken: Boolean = false,
     val error: String? = null,
@@ -73,6 +76,8 @@ class InviteViewModel(
                     turnstileEnabled = cfg?.enabled == true && validKey != null,
                     turnstileSiteKey = validKey,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ApiException) {
                 _state.value = InviteUiState(loading = false, loadError = e.message)
             } catch (e: Exception) {
@@ -165,7 +170,14 @@ class InviteViewModel(
                     )
                 }
                 container.publicFlow.inviteAccept(token, req)
-                _state.value = _state.value.copy(step = 3, submitting = false)
+                // Peek /api/auth/me without mutating AuthRepository.state yet so
+                // GraceRideAppRoot key(activeUserId) keeps Step 3 mounted until finished.
+                val hasPassword = runCatching { container.api.me().hasPassword }.getOrDefault(false)
+                _state.value = _state.value.copy(
+                    step = 3,
+                    submitting = false,
+                    canSignInWithPassword = hasPassword,
+                )
             } catch (e: ApiException) {
                 if (e.code == "TURNSTILE_REQUIRED" && turnstileToken.isNullOrBlank()) {
                     val cfg = runCatching { container.publicFlow.turnstileConfig() }.getOrNull()
@@ -209,7 +221,9 @@ class InviteViewModel(
                 container.auth.passkeyRegisterFinish(start.challenge_id, cred.registrationResponseJson)
                 val email = _state.value.email.trim().ifBlank { _state.value.preview?.email.orEmpty() }
                 if (email.isNotBlank()) {
-                    container.secureStore.putString("last_email", email)
+                    withContext(Dispatchers.IO) {
+                        container.secureStore.putString("last_email", email)
+                    }
                 }
                 container.auth.refresh(throwOnError = false)
                 _state.value = _state.value.copy(registeringPasskey = false, done = true)
@@ -236,10 +250,13 @@ class InviteViewModel(
     }
 
     fun confirmSkipPasskey() {
-        _state.value = _state.value.copy(confirmSkipOpen = false)
+        _state.value = _state.value.copy(confirmSkipOpen = false, registeringPasskey = true)
         viewModelScope.launch {
-            container.auth.refresh(throwOnError = false)
-            _state.value = _state.value.copy(done = true)
+            try {
+                container.auth.refresh(throwOnError = false)
+            } finally {
+                _state.value = _state.value.copy(registeringPasskey = false, done = true)
+            }
         }
     }
 

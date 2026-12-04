@@ -112,12 +112,12 @@ internal fun MemberEditSheet(
     var selectedGroupIds by remember(user.id, isApproveMode) {
         mutableStateOf(
             if (isApproveMode) emptySet()
-            else MemberAdminRules.parseInitialGroupIds(user.groups, groups),
+            else MemberAdminRules.parseInitialGroupIds(user, groups),
         )
     }
     LaunchedEffect(user.id, isApproveMode, groupsLoaded, groups) {
         if (!isApproveMode && groupsLoaded && !groupsTouched) {
-            selectedGroupIds = MemberAdminRules.parseInitialGroupIds(user.groups, groups)
+            selectedGroupIds = MemberAdminRules.parseInitialGroupIds(user, groups)
         }
     }
 
@@ -143,6 +143,7 @@ internal fun MemberEditSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
+        org.pjstatecm.graceride.ui.SecureModalSheetEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -416,6 +417,7 @@ internal fun MemberEditSheet(
     if (showPresidentAckDialog) {
         AlertDialog(
             onDismissRequest = { showPresidentAckDialog = false },
+            properties = org.pjstatecm.graceride.ui.secureDialogProperties(),
             title = { Text(stringResource(R.string.members_president_ack_title)) },
             text = { Text(stringResource(R.string.members_president_ack_body, user.name)) },
             confirmButton = {
@@ -465,7 +467,7 @@ internal fun BatchApproveMembersSheet(
     )
     val canAssignRoles = me?.can("admin_roles", "update") == true
 
-    var selectedRole by remember { mutableStateOf("member") }
+    var selectedRole by remember { mutableStateOf(if (canAssignRoles) "__keep__" else "member") }
     var selectedGroupIds by remember { mutableStateOf(emptySet<Long>()) }
     var groupsTouched by remember { mutableStateOf(false) }
     var showPresidentAckDialog by remember { mutableStateOf(false) }
@@ -486,6 +488,7 @@ internal fun BatchApproveMembersSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
+        org.pjstatecm.graceride.ui.SecureModalSheetEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -540,6 +543,15 @@ internal fun BatchApproveMembersSheet(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                         verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
                     ) {
+                        FilterChip(
+                            selected = selectedRole == "__keep__",
+                            enabled = !busy,
+                            onClick = {
+                                UiHaptics.tick(view)
+                                selectedRole = "__keep__"
+                            },
+                            label = { Text(stringResource(R.string.members_keep_existing_roles)) },
+                        )
                         FilterChip(
                             selected = selectedRole == "member",
                             enabled = !busy,
@@ -622,10 +634,17 @@ internal fun BatchApproveMembersSheet(
                 }
                 Button(
                     onClick = {
-                        val payloadRoles = if (selectedRole == "member") emptyList() else listOf(selectedRole)
+                        val payloadRolesFor: (AdminUserDto) -> List<String> = { u ->
+                            when (selectedRole) {
+                                "__keep__" -> u.roles
+                                "member" -> emptyList()
+                                else -> listOf(selectedRole)
+                            }
+                        }
                         val needsAck = canAssignRoles &&
+                            selectedRole != "__keep__" &&
                             MemberAdminRules.viceNeedsPresidentAck(me) &&
-                            selectedUsers.any { MemberAdminRules.promotingToAdmin(it.roles, payloadRoles, rolesCatalog) }
+                            selectedUsers.any { MemberAdminRules.promotingToAdmin(it.roles, payloadRolesFor(it), rolesCatalog) }
                         if (needsAck) {
                             showPresidentAckDialog = true
                         } else {
@@ -657,6 +676,7 @@ internal fun BatchApproveMembersSheet(
         val names = remember(selectedUsers) { selectedUsers.joinToString(", ") { it.name } }
         AlertDialog(
             onDismissRequest = { showPresidentAckDialog = false },
+            properties = org.pjstatecm.graceride.ui.secureDialogProperties(),
             title = { Text(stringResource(R.string.members_president_ack_title)) },
             text = { Text(stringResource(R.string.members_president_ack_body, names)) },
             confirmButton = {

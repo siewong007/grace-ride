@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +17,8 @@ import org.pjstatecm.graceride.di.AppContainer
 
 data class CarePassUiState(
     val loading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val staleWarning: Boolean = false,
     val status: CareStatusDto? = null,
     val updating: Boolean = false,
     val closedError: Boolean = false,
@@ -35,36 +36,52 @@ class CarePassViewModel(
 
     init {
         refresh(initial = true)
-        viewModelScope.launch {
-            while (true) {
-                delay(15_000L)
-                if (!_state.value.closedError && _state.value.loadError == null) {
-                    refresh(initial = false)
-                }
-            }
-        }
     }
 
-    fun refresh(initial: Boolean = true) {
-        if (initial) _state.value = CarePassUiState(loading = true)
+    fun refresh(initial: Boolean = true, userInitiated: Boolean = false) {
+        val hasStatus = _state.value.status != null
+        if (initial && !hasStatus) {
+            _state.value = CarePassUiState(loading = true)
+        } else if (userInitiated) {
+            _state.value = _state.value.copy(isRefreshing = true)
+        }
         viewModelScope.launch {
             try {
                 val dto = container.publicFlow.careStatus(token)
                 _state.value = _state.value.copy(
                     loading = false,
+                    isRefreshing = false,
+                    staleWarning = false,
                     status = dto,
                     closedError = false,
                     loadError = null,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ApiException) {
                 if (e.status == 404 || e.status == 410) {
                     _state.value = CarePassUiState(loading = false, closedError = true, loadError = e.message)
+                } else if (_state.value.status != null) {
+                    // Bug #19: keep loaded pass visible & keep 15s polling alive on transient errors.
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        isRefreshing = false,
+                        staleWarning = true,
+                        actionError = if (userInitiated) e.message else _state.value.actionError,
+                    )
                 } else {
-                    _state.value = _state.value.copy(loading = false, loadError = e.message)
+                    _state.value = _state.value.copy(loading = false, isRefreshing = false, loadError = e.message)
                 }
             } catch (e: Exception) {
-                if (initial) {
-                    _state.value = _state.value.copy(loading = false, loadError = e.message)
+                if (_state.value.status != null) {
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        isRefreshing = false,
+                        staleWarning = true,
+                        actionError = if (userInitiated) e.message else _state.value.actionError,
+                    )
+                } else {
+                    _state.value = _state.value.copy(loading = false, isRefreshing = false, loadError = e.message)
                 }
             }
         }

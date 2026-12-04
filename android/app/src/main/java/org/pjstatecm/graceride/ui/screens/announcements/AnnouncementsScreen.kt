@@ -14,17 +14,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -71,9 +72,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +93,7 @@ import org.pjstatecm.graceride.domain.GroupTree
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
+import org.pjstatecm.graceride.ui.components.AnimatedOfflineBanner
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.ErrorView
@@ -117,15 +121,17 @@ fun AnnouncementsScreen(
     val currentMe = (authState as? AuthState.SignedIn)?.me ?: state.me
     val snackbar = remember { SnackbarHostState() }
     val view = LocalView.current
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val listState = rememberLazyListState()
 
     val canManageView = currentMe?.can("admin_announcements") == true
     val canCreate = currentMe?.can("admin_announcements", "create") == true
     val canDelete = currentMe?.can("admin_announcements", "delete") == true
 
-    var editorOpen by remember { mutableStateOf(false) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<Announcement?>(null) }
     var deletingItem by remember { mutableStateOf<Announcement?>(null) }
-    var expandedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var expandedIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
 
     LaunchedEffect(currentMe) { vm.syncMe(currentMe) }
 
@@ -135,7 +141,7 @@ fun AnnouncementsScreen(
     val unpinnedMsg = stringResource(R.string.announcements_unpinned_msg)
     val deletedMsg = stringResource(R.string.announcements_deleted_msg)
 
-    LaunchedEffect(state.notice, state.actionError) {
+    LaunchedEffect(state.notice, state.actionError, state.error, state.items.size) {
         val msg = when (state.notice) {
             AnnouncementNotice.PUBLISHED -> publishedMsg
             AnnouncementNotice.UPDATED -> updatedMsg
@@ -143,10 +149,11 @@ fun AnnouncementsScreen(
             AnnouncementNotice.UNPINNED -> unpinnedMsg
             AnnouncementNotice.DELETED -> deletedMsg
             null -> if (!editorOpen) state.actionError else null
-        }
+        } ?: if (state.items.isNotEmpty()) state.error else null
         if (!msg.isNullOrBlank()) {
             snackbar.showSnackbar(msg)
             vm.clearNotice()
+            vm.clearError()
         }
     }
 
@@ -162,10 +169,12 @@ fun AnnouncementsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = {
                     Text(
@@ -215,6 +224,10 @@ fun AnnouncementsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            AnimatedOfflineBanner(
+                visible = state.offline,
+                modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
+            )
             OutlinedTextField(
                 value = state.query,
                 onValueChange = { vm.setQuery(it) },
@@ -307,7 +320,8 @@ fun AnnouncementsScreen(
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             LazyColumn(
-                                Modifier.fillMaxSize(),
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
                                     start = Spacing.sm,
                                     end = Spacing.sm,
@@ -438,7 +452,9 @@ private fun AnnouncementItemCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isLong = ann.body.length > 180 || ann.body.count { it == '\n' } >= 4
+    var hasOverflow by remember(ann.id, ann.body) {
+        mutableStateOf(ann.body.length > 180 || ann.body.count { it == '\n' } >= 4)
+    }
     val groupNames = remember(ann.groups) { ann.groups.joinToString(", ") { it.name } }
     val hiddenAudience = ann.targeted && ann.groups.isEmpty()
 
@@ -483,17 +499,26 @@ private fun AnnouncementItemCard(
                     ann.body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (expanded || !isLong) Int.MAX_VALUE else 4,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { res ->
+                        if (!expanded) {
+                            hasOverflow = res.hasVisualOverflow || ann.body.length > 180 || ann.body.count { it == '\n' } >= 4
+                        }
+                    },
                 )
             }
-            if (isLong) {
-                Text(
-                    stringResource(if (expanded) R.string.common_show_less else R.string.common_read_more),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { onToggleExpand() },
-                )
+            if (hasOverflow || expanded) {
+                TextButton(
+                    onClick = onToggleExpand,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        stringResource(if (expanded) R.string.common_show_less else R.string.common_read_more),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
 
             FlowRow(
@@ -514,18 +539,26 @@ private fun AnnouncementItemCard(
 
             if (canCreate || canDelete) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    Modifier.fillMaxWidth(),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (canCreate) {
-                        TextButton(onClick = onEdit, enabled = !busy) {
+                        TextButton(
+                            onClick = onEdit,
+                            enabled = !busy,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
                             Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.members_edit_btn))
                         }
-                        TextButton(onClick = onTogglePin, enabled = !busy) {
+                        TextButton(
+                            onClick = onTogglePin,
+                            enabled = !busy,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
                             if (busy) {
                                 InlineButtonSpinner()
                             } else {
@@ -540,11 +573,11 @@ private fun AnnouncementItemCard(
                         }
                     }
                     if (canDelete) {
-                        Spacer(Modifier.weight(1f))
                         TextButton(
                             onClick = onDelete,
                             enabled = !busy,
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -601,11 +634,11 @@ private fun AnnouncementEditorSheet(
     )
     val isEdit = editing != null
 
-    var title by remember(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
-    var body by remember(editing?.id) { mutableStateOf(editing?.body.orEmpty()) }
-    var pinned by remember(editing?.id) { mutableStateOf(editing?.pinned ?: false) }
-    var notifyAll by remember(editing?.id) { mutableStateOf(true) }
-    var selectedGroupIds by remember(editing?.id) {
+    var title by rememberSaveable(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
+    var body by rememberSaveable(editing?.id) { mutableStateOf(editing?.body.orEmpty()) }
+    var pinned by rememberSaveable(editing?.id) { mutableStateOf(editing?.pinned ?: false) }
+    var notifyAll by rememberSaveable(editing?.id) { mutableStateOf(true) }
+    var selectedGroupIds by rememberSaveable(editing?.id) {
         mutableStateOf(editing?.groups?.map { it.id }?.toSet() ?: emptySet())
     }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -627,12 +660,15 @@ private fun AnnouncementEditorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                .imePadding(),
         ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
             Text(
                 stringResource(if (isEdit) R.string.announcements_edit_title else R.string.announcements_create_title),
                 style = MaterialTheme.typography.titleLarge,
@@ -806,15 +842,19 @@ private fun AnnouncementEditorSheet(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
-                Modifier.fillMaxWidth().padding(top = Spacing.xs),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     enabled = !busy,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(R.string.common_cancel))
                 }
@@ -836,7 +876,7 @@ private fun AnnouncementEditorSheet(
                     },
                     enabled = !busy,
                     colors = graceRidePrimaryButtonColors(),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                 ) {
                     if (busy) {
                         InlineButtonSpinner()
@@ -849,7 +889,6 @@ private fun AnnouncementEditorSheet(
                     )
                 }
             }
-            Spacer(Modifier.height(Spacing.xs))
         }
     }
 

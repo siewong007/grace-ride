@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -53,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -60,11 +63,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -75,9 +80,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.Money
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
@@ -88,8 +95,9 @@ import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.ShareCard
 import org.pjstatecm.graceride.ui.components.SkeletonLoadingList
+import org.pjstatecm.graceride.ui.components.ZoomableImageDialog
 import org.pjstatecm.graceride.ui.copyToClipboard
-import org.pjstatecm.graceride.ui.theme.GrPrimary
+import org.pjstatecm.graceride.ui.saveImageUrlToGallery
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.tabular
 
@@ -105,6 +113,15 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
     val view = LocalView.current
     val snackbar = remember { SnackbarHostState() }
     val doneMsg = stringResource(R.string.costs_submitted)
+    val savedGalleryMsg = stringResource(R.string.common_saved_gallery)
+    val saveFailedMsg = stringResource(R.string.common_save_failed)
+    val qrTitle = stringResource(R.string.costs_qr)
+    val proofTitle = stringResource(R.string.costs_proof_photo)
+    val scope = rememberCoroutineScope()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    var zoomModel by remember { mutableStateOf<Any?>(null) }
+    var zoomTitle by remember { mutableStateOf("") }
+    var zoomIsQr by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var resumedOnce by remember { mutableStateOf(false) }
 
@@ -130,9 +147,11 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.costs_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -189,7 +208,7 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
                                                 Modifier
                                                     .width(3.dp)
                                                     .fillMaxHeight()
-                                                    .background(GrPrimary),
+                                                    .background(MaterialTheme.colorScheme.primary),
                                             )
                                             Column(
                                                 Modifier.weight(1f).padding(Spacing.sm),
@@ -213,6 +232,16 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            if (state.error != null && state.shares.isNotEmpty()) {
+                                item(key = "refresh-error") {
+                                    CalloutBanner(
+                                        icon = Icons.Outlined.WarningAmber,
+                                        text = state.error ?: "",
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
                                 }
                             }
                             if (state.shares.isEmpty()) {
@@ -246,14 +275,23 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
             skipPartiallyExpanded = true,
             confirmValueChange = { canDismissSheet },
         )
-        var accountCopied by remember(paying.id) { mutableStateOf(false) }
+        var accountCopied by remember(paying.id, paying.payeeAccount) { mutableStateOf(false) }
+        var savingQr by remember(paying.id) { mutableStateOf(false) }
+        var qrFeedback by remember(paying.id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(accountCopied) {
+            if (accountCopied) {
+                kotlinx.coroutines.delay(2500)
+                accountCopied = false
+            }
+        }
         ModalBottomSheet(onDismissRequest = { if (!state.submitting) vm.closePay() }, sheetState = sheetState) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = Spacing.md)
                     .padding(bottom = Spacing.md),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -319,17 +357,79 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
                 paying.payeeQrFileId?.let { qrId ->
                     Text(stringResource(R.string.costs_qr), style = MaterialTheme.typography.titleSmall)
                     Surface(
+                        onClick = {
+                            UiHaptics.tick(view)
+                            zoomModel = container.fileUrl(qrId)
+                            zoomTitle = paying.payeeName.ifBlank { qrTitle }
+                            zoomIsQr = true
+                        },
                         color = Color.White,
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        AsyncImage(
-                            model = container.fileUrl(qrId),
-                            contentDescription = stringResource(R.string.costs_qr),
-                            modifier = Modifier.fillMaxWidth().height(280.dp).padding(12.dp),
-                            contentScale = ContentScale.Fit,
-                        )
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            AsyncImage(
+                                model = container.fileUrl(qrId),
+                                contentDescription = stringResource(R.string.costs_qr),
+                                modifier = Modifier.fillMaxWidth().height(260.dp).padding(12.dp),
+                                contentScale = ContentScale.Fit,
+                            )
+                            Text(
+                                text = stringResource(R.string.settlement_tap_zoom_proof),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF475569),
+                                modifier = Modifier.padding(bottom = Spacing.xs),
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!savingQr) {
+                                    savingQr = true
+                                    qrFeedback = null
+                                    UiHaptics.tick(view)
+                                    scope.launch {
+                                        val ok = saveImageUrlToGallery(
+                                            context = context,
+                                            url = container.fileUrl(qrId),
+                                            filenameBase = "graceride-qr-${paying.id}",
+                                        )
+                                        savingQr = false
+                                        qrFeedback = if (ok) {
+                                            UiHaptics.confirm(view)
+                                            savedGalleryMsg
+                                        } else {
+                                            UiHaptics.reject(view)
+                                            saveFailedMsg
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !savingQr,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            if (savingQr) {
+                                InlineButtonSpinner()
+                            } else {
+                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(Spacing.xxs))
+                                Text(stringResource(R.string.common_save_qr))
+                            }
+                        }
+                        qrFeedback?.let { feedback ->
+                            Text(
+                                text = feedback,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -370,15 +470,30 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
                         state.ocrCandidates.forEach { cand ->
                             FilterChip(
                                 selected = state.txnRef.trim() == cand,
-                                onClick = { vm.setTxnRef(cand) },
+                                onClick = {
+                                    UiHaptics.tick(view)
+                                    vm.setTxnRef(cand)
+                                },
                                 label = { Text(cand) },
                             )
                         }
                     }
+                } else if (state.proofUri != null && state.ocrError) {
+                    Text(
+                        stringResource(R.string.costs_ocr_failed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 state.proofUri?.let { uri ->
                     Surface(
+                        onClick = {
+                            UiHaptics.tick(view)
+                            zoomModel = uri
+                            zoomTitle = proofTitle
+                            zoomIsQr = false
+                        },
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -398,9 +513,11 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
 
                 OutlinedButton(
                     onClick = {
+                        UiHaptics.tick(view)
                         pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    enabled = !state.submitting,
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                 ) {
                     Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(Spacing.xs))
@@ -427,7 +544,7 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
                         vm.submitProof(context)
                     },
                     enabled = !state.submitting,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
                 ) {
                     if (state.submitting) {
                         InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
@@ -438,11 +555,20 @@ fun CostsScreen(container: AppContainer, nav: NavHostController) {
                 TextButton(
                     onClick = { vm.closePay() },
                     enabled = !state.submitting,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(R.string.common_cancel))
                 }
             }
         }
+    }
+
+    zoomModel?.let { model ->
+        ZoomableImageDialog(
+            model = model,
+            title = zoomTitle,
+            onDismiss = { zoomModel = null },
+            imageBackgroundColor = if (zoomIsQr) Color.White else Color.Transparent,
+        )
     }
 }

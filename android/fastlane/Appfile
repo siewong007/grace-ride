@@ -1,0 +1,5 @@
+package_name("com.graceride")
+
+# The JSON stays outside git. Lanes also pass json_key explicitly.
+key_path = ENV["PLAY_SERVICE_ACCOUNT_JSON_PATH"].to_s
+json_key_file(key_path) unless key_path.empty?

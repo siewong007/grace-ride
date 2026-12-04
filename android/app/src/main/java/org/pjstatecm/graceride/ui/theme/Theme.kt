@@ -24,6 +24,10 @@ private val LightColors = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = GrInfoSoft,
     onSecondaryContainer = GrInfo,
+    tertiary = GrSuccess,
+    onTertiary = Color.White,
+    tertiaryContainer = GrSuccessSoft,
+    onTertiaryContainer = GrSuccess,
     background = GrBg,
     onBackground = GrText,
     surface = GrBg,
@@ -54,6 +58,10 @@ private val DarkColors = darkColorScheme(
     onSecondary = GrPrimaryInkDark,
     secondaryContainer = GrPrimarySoftDark,
     onSecondaryContainer = GrInfoDark,
+    tertiary = GrSuccessDark,
+    onTertiary = GrPrimaryInkDark,
+    tertiaryContainer = GrSuccessSoftDark,
+    onTertiaryContainer = GrSuccessDark,
     background = GrBgDark,
     onBackground = GrTextDark,
     surface = GrBgDark,
@@ -75,11 +83,11 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = GrDangerDark,
 )
 
-/** Consistent Ride Blue CTA button fill in both Light and Dark themes (matching `--btn-bg`). */
+/** Consistent primary CTA button fill in both Light and Dark themes (matching `--btn-bg`). */
 @Composable
 fun graceRidePrimaryButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
-    containerColor = GrPrimary,
-    contentColor = Color.White,
+    containerColor = LocalSeasonalColors.current.btnBg,
+    contentColor = LocalSeasonalColors.current.btnInk,
 )
 
 enum class ThemeMode(val key: String) {
@@ -127,15 +135,21 @@ object Spacing {
 @Composable
 fun GraceRideTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    seasonalTheme: SeasonalTheme = SeasonalTheme.NORMAL,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) DarkColors else LightColors
+    val colors = seasonalColorScheme(seasonalTheme, darkTheme, LightColors, DarkColors)
+    val seasonal = seasonalPalette(seasonalTheme, darkTheme)
     val status = if (darkTheme) {
         StatusColors(GrSuccessDark, GrSuccessSoftDark, GrWarningDark, GrWarningSoftDark, GrDangerDark, GrDangerSoftDark, GrInfoDark, GrInfoSoftDark)
     } else {
         StatusColors(GrSuccess, GrSuccessSoft, GrWarning, GrWarningSoft, GrDanger, GrDangerSoft, GrInfo, GrInfoSoft)
     }
-    CompositionLocalProvider(LocalStatusColors provides status) {
+    CompositionLocalProvider(
+        LocalStatusColors provides status,
+        LocalSeasonalTheme provides seasonalTheme,
+        LocalSeasonalColors provides seasonal,
+    ) {
         MaterialTheme(
             colorScheme = colors,
             typography = GrTypography,

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -123,15 +124,14 @@ class RideNewViewModel(
                 var destination = _state.value.destination
                 if (event != null) {
                     KlTime.parse(event.startsAt)?.let { dt ->
-                        val startMins = dt.hour * 60 + dt.minute
-                        val outMins = (startMins - 40).coerceAtLeast(0)
-                        val retMins = (startMins + 120).coerceAtMost(23 * 60 + 59)
-                        date = dt.toLocalDate()
-                        hour = outMins / 60
-                        minute = outMins % 60
-                        returnDate = date
-                        returnHour = retMins / 60
-                        returnMinute = retMins % 60
+                        val outDt = dt.minusMinutes(40)
+                        val retDt = dt.plusMinutes(120)
+                        date = outDt.toLocalDate()
+                        hour = outDt.hour
+                        minute = outDt.minute
+                        returnDate = retDt.toLocalDate()
+                        returnHour = retDt.hour
+                        returnMinute = retDt.minute
                     }
                     destination = event.location
                 }
@@ -155,6 +155,8 @@ class RideNewViewModel(
                 )
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(loading = false, loadError = e.message)
+            } catch (e: CancellationException) {
+                throw e
             }
         }
     }
@@ -192,17 +194,14 @@ class RideNewViewModel(
         val dt = ev?.let { KlTime.parse(it.startsAt) }
         if (ev == null || dt == null) {
             if (newType == TripType.ROUND) {
-                val outMins = s.hour * 60 + s.minute
-                val curRetMins = s.returnHour * 60 + s.returnMinute
-                val retMins = if (s.returnDate.isAfter(s.date) || curRetMins > outMins) {
-                    curRetMins
-                } else {
-                    (outMins + 120).coerceAtMost(23 * 60 + 59)
-                }
+                val outDt = s.date.atTime(s.hour, s.minute)
+                val curRetDt = s.returnDate.atTime(s.returnHour, s.returnMinute)
+                val nextRetDt = if (curRetDt.isAfter(outDt)) curRetDt else outDt.plusMinutes(120)
                 _state.value = s.copy(
                     tripType = newType,
-                    returnHour = retMins / 60,
-                    returnMinute = retMins % 60,
+                    returnDate = nextRetDt.toLocalDate(),
+                    returnHour = nextRetDt.hour,
+                    returnMinute = nextRetDt.minute,
                 )
             } else {
                 _state.value = s.copy(tripType = newType)
@@ -214,11 +213,10 @@ class RideNewViewModel(
             s.savedPlaces.firstOrNull { it.isDefault == 1 }?.address
                 ?: s.savedPlaces.firstOrNull()?.address
                 ?: ""
-        val startMins = dt.hour * 60 + dt.minute
 
         when (newType) {
             TripType.RETURN -> {
-                val retMins = (startMins + 120).coerceAtMost(23 * 60 + 59)
+                val retDt = dt.plusMinutes(120)
                 val homeDest = when {
                     s.address.isNotBlank() && s.address != ev.location -> s.address
                     s.destination.isNotBlank() && s.destination != ev.location -> s.destination
@@ -226,9 +224,9 @@ class RideNewViewModel(
                 }
                 _state.value = s.copy(
                     tripType = newType,
-                    date = dt.toLocalDate(),
-                    hour = retMins / 60,
-                    minute = retMins % 60,
+                    date = retDt.toLocalDate(),
+                    hour = retDt.hour,
+                    minute = retDt.minute,
                     address = ev.location,
                     destination = homeDest,
                     suggestions = emptyList(),
@@ -236,19 +234,16 @@ class RideNewViewModel(
             }
             TripType.OUTBOUND, TripType.ROUND -> {
                 val comingFromReturn = s.tripType == TripType.RETURN
-                val outDate = if (comingFromReturn) dt.toLocalDate() else s.date
-                val outMins = if (comingFromReturn) (startMins - 40).coerceAtLeast(0) else (s.hour * 60 + s.minute)
-                val defaultRetMins = (startMins + 120).coerceAtMost(23 * 60 + 59)
-                val curRetMins = s.returnHour * 60 + s.returnMinute
-                val validExistingReturn = !comingFromReturn && (
-                    s.returnDate.isAfter(outDate) ||
-                        (s.returnDate == outDate && curRetMins > outMins)
-                    )
-                val retDate = if (validExistingReturn) s.returnDate else outDate
-                val retMins = if (validExistingReturn) {
-                    curRetMins
-                } else {
-                    maxOf(defaultRetMins, (outMins + 30).coerceAtMost(23 * 60 + 59))
+                val defaultOutDt = dt.minusMinutes(40)
+                val outDt = if (comingFromReturn) defaultOutDt else s.date.atTime(s.hour, s.minute)
+                val defaultRetDt = dt.plusMinutes(120)
+                val minRetDt = outDt.plusMinutes(30)
+                val curRetDt = s.returnDate.atTime(s.returnHour, s.returnMinute)
+                val validExistingReturn = !comingFromReturn && curRetDt.isAfter(outDt)
+                val nextRetDt = when {
+                    validExistingReturn -> curRetDt
+                    defaultRetDt.isAfter(minRetDt) -> defaultRetDt
+                    else -> minRetDt
                 }
                 val homeAddr = if (s.address == ev.location) {
                     if (s.destination.isNotBlank() && s.destination != ev.location) {
@@ -261,12 +256,12 @@ class RideNewViewModel(
                 }
                 _state.value = s.copy(
                     tripType = newType,
-                    date = outDate,
-                    hour = outMins / 60,
-                    minute = outMins % 60,
-                    returnDate = if (newType == TripType.ROUND) retDate else s.returnDate,
-                    returnHour = if (newType == TripType.ROUND) retMins / 60 else s.returnHour,
-                    returnMinute = if (newType == TripType.ROUND) retMins % 60 else s.returnMinute,
+                    date = outDt.toLocalDate(),
+                    hour = outDt.hour,
+                    minute = outDt.minute,
+                    returnDate = if (newType == TripType.ROUND) nextRetDt.toLocalDate() else s.returnDate,
+                    returnHour = if (newType == TripType.ROUND) nextRetDt.hour else s.returnHour,
+                    returnMinute = if (newType == TripType.ROUND) nextRetDt.minute else s.returnMinute,
                     destination = ev.location,
                     address = homeAddr,
                     suggestions = emptyList(),
@@ -384,8 +379,10 @@ class RideNewViewModel(
             delay(400) // debounce: the server rate-limits place search per member
             try {
                 _state.value = _state.value.copy(suggestions = container.rides.places(value.trim()))
-            } catch (_: ApiException) {
+            } catch (e: ApiException) {
                 _state.value = _state.value.copy(suggestions = emptyList())
+            } catch (e: CancellationException) {
+                throw e
             }
         }
     }
@@ -478,8 +475,19 @@ class RideNewViewModel(
             _state.value = s.copy(error = null, errorRes = R.string.ride_new_err_rider_name)
             return
         }
-        if (areaId == null || s.address.isBlank() || s.destination.isBlank()) {
-            _state.value = s.copy(error = null, errorRes = R.string.ride_new_err_required)
+        val missingArea = areaId == null
+        val missingAddress = s.address.isBlank()
+        val missingDestination = s.destination.isBlank()
+        if (missingArea || missingAddress || missingDestination) {
+            // The event venue is often already in the destination. Do not tell the
+            // member to fill that in again when only the pickup is empty.
+            val res = when {
+                !missingDestination && missingArea && missingAddress -> R.string.ride_new_err_pickup
+                !missingDestination && missingArea -> R.string.ride_new_err_area
+                !missingDestination && missingAddress -> R.string.ride_new_err_address
+                else -> R.string.ride_new_err_required
+            }
+            _state.value = s.copy(error = null, errorRes = res)
             return
         }
         val pickupAt = KlTime.apiStamp(s.date, s.hour, s.minute)
@@ -545,6 +553,9 @@ class RideNewViewModel(
                 _state.value = _state.value.copy(submitting = false, createdId = res.id)
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(submitting = false, error = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(submitting = false)
+                throw e
             }
         }
     }

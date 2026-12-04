@@ -6,10 +6,10 @@ import Invite from './pages/Invite';
 import { ConfirmProvider } from './components/ui';
 
 const handoff = vi.hoisted(() =>
-  vi.fn((_href: string, _userAgent: string): string | null => null),
+  vi.fn((_href: string, _userAgent: string): { url: string; replace: boolean } | null => null),
 );
 vi.mock('./androidInviteHandoff', () => ({
-  androidPlayInviteHandoff: (href: string, userAgent: string) => handoff(href, userAgent),
+  nativeInviteHandoff: (href: string, userAgent: string) => handoff(href, userAgent),
 }));
 
 vi.mock('./auth', () => ({
@@ -41,17 +41,41 @@ describe('Invite hands an Android browser to the Play app', () => {
   beforeEach(() => {
     handoff.mockReset();
     handoff.mockReturnValue(null);
+    sessionStorage.clear();
   });
 
   it('leaves the page before the browser can accept the invite', () => {
     const next = 'intent://graceride.saliminn.my/invite/Abcd1234EFGH5678ijkl9012MNOP3456#Intent;end';
-    handoff.mockReturnValue(next);
-    const opened: string[] = [];
-    vi.stubGlobal('location', { ...window.location, href: window.location.href, replace: (url: string) => opened.push(url) });
+    handoff.mockReturnValue({ url: next, replace: true });
+    const replaced: string[] = [];
+    const assigned: string[] = [];
+    vi.stubGlobal('location', {
+      ...window.location,
+      href: window.location.href,
+      replace: (url: string) => replaced.push(url),
+      assign: (url: string) => assigned.push(url),
+    });
     renderInvite();
     expect(handoff).toHaveBeenCalledWith(window.location.href, navigator.userAgent);
-    expect(opened).toEqual([next]);
+    expect(replaced).toEqual([next]);
+    expect(assigned).toEqual([]);
     expect(screen.queryByRole('button', { name: /agree/i })).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('tries the iOS app once and still shows the invite form', () => {
+    const next = 'graceride://open/invite/Abcd1234EFGH5678ijkl9012MNOP3456';
+    handoff.mockReturnValue({ url: next, replace: false });
+    const assigned: string[] = [];
+    vi.stubGlobal('location', {
+      ...window.location,
+      href: window.location.href,
+      replace: () => {},
+      assign: (url: string) => assigned.push(url),
+    });
+    renderInvite();
+    expect(assigned).toEqual([next]);
+    expect(screen.getByRole('heading', { name: /recover account/i })).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 

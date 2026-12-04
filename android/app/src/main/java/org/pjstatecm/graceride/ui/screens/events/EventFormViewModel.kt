@@ -21,12 +21,15 @@ import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.Area
 import org.pjstatecm.graceride.data.api.EventUpsertReq
 import org.pjstatecm.graceride.data.api.GroupDto
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.data.media.prepareImageUpload
 import org.pjstatecm.graceride.di.AppContainer
 
 data class EventFormUiState(
     val loading: Boolean = true,
     val saving: Boolean = false,
+    val uploadingPhoto: Boolean = false,
+    val groupsLoadFailed: Boolean = false,
     val loadError: String? = null,
     val error: String? = null,
     @param:StringRes @get:StringRes val errorRes: Int? = null,
@@ -80,12 +83,14 @@ class EventFormViewModel(
             try {
                 val sourceId = eventId ?: duplicateId
                 val canMileage = container.auth.me?.canAuthoriseMileage() == true
-                val (groups, areas, existing) = coroutineScope {
-                    val gDef = async { runCatching { container.community.groups() }.getOrDefault(emptyList()) }
-                    val aDef = async { runCatching { container.rides.areas() }.getOrDefault(emptyList()) }
+                val (groupsRes, areas, existing) = coroutineScope {
+                    val gDef = async { runSuspendCatching { container.community.groups() } }
+                    val aDef = async { runSuspendCatching { container.rides.areas() }.getOrDefault(emptyList()) }
                     val eDef = async { sourceId?.let { container.events.detail(it) } }
                     Triple(gDef.await(), aDef.await(), eDef.await())
                 }
+                val groups = groupsRes.getOrDefault(emptyList())
+                val groupsFailed = groupsRes.isFailure
                 val isEditMode = eventId != null
                 val myId = container.auth.me?.id
                 _state.value = if (existing != null) {
@@ -93,6 +98,7 @@ class EventFormViewModel(
                     val keepPhoto = isEditMode || (myId != null && existing.createdBy?.id == myId)
                     EventFormUiState(
                         loading = false,
+                        groupsLoadFailed = groupsFailed,
                         isEdit = isEditMode,
                         isDuplicate = !isEditMode,
                         isEditingDraft = isEditMode && existing.status == "draft",
@@ -119,6 +125,7 @@ class EventFormViewModel(
                 } else {
                     EventFormUiState(
                         loading = false,
+                        groupsLoadFailed = groupsFailed,
                         isEdit = false,
                         isDuplicate = false,
                         groups = groups,
@@ -127,9 +134,20 @@ class EventFormViewModel(
                 }
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(loading = false, loadError = e.message)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(loading = false, loadError = e.message)
             }
+        }
+    }
+
+    fun retryGroups() {
+        viewModelScope.launch {
+            runSuspendCatching { container.community.groups() }
+                .onSuccess { list ->
+                    _state.value = _state.value.copy(groups = list, groupsLoadFailed = false)
+                }
         }
     }
 
@@ -154,8 +172,8 @@ class EventFormViewModel(
     }
 
     fun uploadCoverPhoto(context: Context, uri: Uri) {
-        if (_state.value.saving) return
-        _state.value = _state.value.copy(saving = true, error = null, errorRes = null)
+        if (_state.value.saving || _state.value.uploadingPhoto) return
+        _state.value = _state.value.copy(uploadingPhoto = true, error = null, errorRes = null)
         viewModelScope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
@@ -172,13 +190,13 @@ class EventFormViewModel(
                     filename = prepared.filename,
                     mime = prepared.mime,
                 )
-                _state.value = _state.value.copy(saving = false, photoFileId = fileRef.id)
+                _state.value = _state.value.copy(uploadingPhoto = false, photoFileId = fileRef.id)
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(saving = false, error = e.message)
+                _state.value = _state.value.copy(uploadingPhoto = false, error = e.message)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(saving = false, error = e.message)
+                _state.value = _state.value.copy(uploadingPhoto = false, error = e.message)
             }
         }
     }
@@ -189,7 +207,7 @@ class EventFormViewModel(
         joinableGroupIds: Set<Long>,
     ) {
         val s = _state.value
-        if (s.saving) return
+        if (s.saving || s.uploadingPhoto) return
         val cleanTitle = s.title.trim()
         val cleanDate = s.date.trim()
         val cleanTime = s.time.trim()
@@ -197,7 +215,7 @@ class EventFormViewModel(
         val timeRe = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
         when {
             cleanTitle.isEmpty() -> {
-                _state.value = s.copy(errorRes = R.string.event_form_name)
+                _state.value = s.copy(errorRes = R.string.event_form_title_required)
                 return
             }
             !dateRe.matches(cleanDate) || !timeRe.matches(cleanTime) -> {

@@ -65,6 +65,18 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         loadPasskeys()
+        viewModelScope.launch {
+            var first = true
+            container.langFlow.collect { lang ->
+                if (first) {
+                    first = false
+                    return@collect
+                }
+                _state.value = _state.value.copy(lang = lang)
+                container.auth.refresh()
+                _state.value = _state.value.copy(me = container.auth.me)
+            }
+        }
     }
 
     fun refreshMe() {
@@ -130,6 +142,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 )
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(
                     busy = false,
                     me = container.auth.me,
@@ -152,6 +165,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     org.pjstatecm.graceride.notifications.RealtimeStreamClient.writeCachedPrefs(container.secureStore, prefs)
                 }
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(
                     busy = false,
                     me = container.auth.me,
@@ -177,6 +191,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 )
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(
                     busy = false,
                     me = container.auth.me,
@@ -201,6 +216,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 )
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(
                     busy = false,
                     me = container.auth.me,
@@ -235,6 +251,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 )
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(
                     busy = false,
                     me = container.auth.me,
@@ -262,6 +279,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                 container.community.updateProfile(ProfileUpdateReq(lang = lang))
                 container.markLangPendingSync(false)
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(me = container.auth.me)
             }
         }
@@ -292,6 +310,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 container.community.updateProfile(ProfileUpdateReq(auto_lock_mins = minutes))
                 container.auth.refresh()
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(me = container.auth.me)
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(error = e.message)
@@ -484,7 +503,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: ApiException) {
                 if (e.status == 404) {
                     syncAfterDisable()
-                } else if (e.code == "RECENT_SIGN_IN_REQUIRED") {
+                } else if (e.code == "RECENT_SIGN_IN_REQUIRED" && hasStrongAuthForReauth()) {
                     if (reauthWithStrongAuth(context)) {
                         try {
                             container.auth.deleteBiometric(serverId)
@@ -528,7 +547,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: ApiException) {
                 if (e.status == 404) {
                     syncAfterDelete()
-                } else if (e.code == "RECENT_SIGN_IN_REQUIRED") {
+                } else if (e.code == "RECENT_SIGN_IN_REQUIRED" && hasStrongAuthForReauth()) {
                     if (reauthWithStrongAuth(context)) {
                         try {
                             container.auth.deleteBiometric(id)
@@ -603,7 +622,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                 container.community.deletePasskey(id)
                 syncAfterDelete()
             } catch (e: ApiException) {
-                if (e.code == "RECENT_SIGN_IN_REQUIRED") {
+                if (e.code == "RECENT_SIGN_IN_REQUIRED" && hasStrongAuthForReauth()) {
                     if (reauthWithStrongAuth(context)) {
                         try {
                             container.community.deletePasskey(id)
@@ -679,7 +698,16 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(totpSetup = null)
     }
 
-    fun enableTotp(code: String) {
+    private fun hasStrongAuthForReauth(): Boolean {
+        val currentId = container.auth.me?.id
+        val enrolled = container.biometric.enrollment.value
+        val hasBioHere = enrolled != null && (currentId == null || enrolled.userId == currentId)
+        val hasPasskeyOrBio = (container.auth.me?.passkeyCount ?: _state.value.passkeys.size) > 0 ||
+            (container.auth.me?.biometricCount ?: _state.value.biometrics.size) > 0
+        return hasBioHere || hasPasskeyOrBio
+    }
+
+    fun enableTotp(code: String, context: Context? = null) {
         val clean = code.trim()
         if (clean.isEmpty() || _state.value.busy) return
         _state.value = _state.value.copy(busy = true, error = null)
@@ -693,7 +721,23 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     message = "totp_enabled",
                 )
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(error = e.message)
+                if (e.code == "RECENT_SIGN_IN_REQUIRED" && context != null && hasStrongAuthForReauth()) {
+                    if (reauthWithStrongAuth(context)) {
+                        try {
+                            val res = container.auth.totpEnable(clean)
+                            _state.value = _state.value.copy(
+                                me = container.auth.me,
+                                totpSetup = null,
+                                backupCodes = res.backupCodes,
+                                message = "totp_enabled",
+                            )
+                        } catch (retryErr: ApiException) {
+                            _state.value = _state.value.copy(error = retryErr.message)
+                        }
+                    }
+                } else {
+                    _state.value = _state.value.copy(error = e.message)
+                }
             } finally {
                 _state.value = _state.value.copy(busy = false)
             }

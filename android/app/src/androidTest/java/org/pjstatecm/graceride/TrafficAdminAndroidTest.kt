@@ -75,7 +75,7 @@ class TrafficAdminAndroidTest {
         val leadMe = """
             {"id":9,"name":"Traffic Lead","email":"lead@example.org","status":"active",
              "roles":["traffic_head"],
-             "permissions":["rides.view","events.view","admin_plan.view","admin_plan.update","admin_rides.view","admin_rides.update","admin_live.view","admin_area_photos.view","admin_fares.view","admin_areas.view","admin_dashboard.view"],
+             "permissions":["rides.view","events.view","admin_plan.view","admin_plan.update","admin_rides.view","admin_rides.update","admin_live.view","admin_area_photos.view","admin_fares.view","admin_areas.view","admin_areas.create","admin_areas.update","admin_dashboard.view"],
              "mfa_ok":true}
         """.trimIndent()
         server.dispatcher = object : Dispatcher() {
@@ -326,6 +326,7 @@ class TrafficAdminAndroidTest {
             {
               "event_id":5,
               "event_title":"Camp Retreat",
+              "mileage_claimable":true,
               "event_area":{"id":1,"name":"PJ","fare_cents":1500},
               "available_areas":[{"id":1,"name":"PJ","fare_cents":1500},{"id":2,"name":"Subang","fare_cents":2000}],
               "drivers":[

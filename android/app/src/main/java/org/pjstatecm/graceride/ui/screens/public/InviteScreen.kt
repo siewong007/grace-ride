@@ -1,5 +1,6 @@
 package org.pjstatecm.graceride.ui.screens.public
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,12 +11,14 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -53,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
+import org.pjstatecm.graceride.ui.SecureScreenEffect
+import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.GraceRideWordmark
@@ -70,12 +76,14 @@ fun InviteScreen(
     onBackToLogin: () -> Unit,
     onFinished: () -> Unit,
 ) {
+    SecureScreenEffect()
     val vm: InviteViewModel = viewModel(
         key = "invite_$token",
         factory = InviteViewModel.factory(container, token),
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val view = LocalView.current
 
     LaunchedEffect(state.done) {
         if (state.done) {
@@ -88,6 +96,16 @@ fun InviteScreen(
     val isFamily = preview?.kind == "family"
     val totalSteps = if (isRecovery) 2 else 3
     val visibleStep = if (isRecovery) (state.step - 1).coerceIn(1, 2) else state.step.coerceIn(1, 3)
+
+    BackHandler(enabled = state.step >= 2) {
+        if (!isRecovery && state.step == 2) {
+            vm.backToDetails()
+        } else if (state.step >= 3 && !state.registeringPasskey) {
+            vm.promptSkipPasskey()
+        } else if (isRecovery && state.step == 2) {
+            onBackToLogin()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -139,6 +157,7 @@ fun InviteScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
+                        .imePadding()
                         .padding(horizontal = Spacing.sm),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     contentPadding = PaddingValues(vertical = Spacing.sm),
@@ -218,6 +237,7 @@ fun InviteScreen(
                                             keyboardType = KeyboardType.Phone,
                                             imeAction = ImeAction.Done,
                                         ),
+                                        keyboardActions = KeyboardActions(onDone = { vm.continueFromDetails() }),
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                     errText?.let {
@@ -229,7 +249,10 @@ fun InviteScreen(
                                         )
                                     }
                                     Button(
-                                        onClick = vm::continueFromDetails,
+                                        onClick = {
+                                            UiHaptics.confirm(view)
+                                            vm.continueFromDetails()
+                                        },
                                         colors = graceRidePrimaryButtonColors(),
                                         modifier = Modifier.fillMaxWidth().height(50.dp),
                                     ) {
@@ -342,13 +365,16 @@ fun InviteScreen(
                                         }
                                     }
                                     Button(
-                                        onClick = { vm.acceptTermsAndJoin() },
+                                        onClick = {
+                                            UiHaptics.confirm(view)
+                                            vm.acceptTermsAndJoin()
+                                        },
                                         enabled = !state.submitting,
                                         colors = graceRidePrimaryButtonColors(),
                                         modifier = Modifier.fillMaxWidth().height(50.dp),
                                     ) {
                                         if (state.submitting) {
-                                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                            InlineButtonSpinner()
                                         } else {
                                             Text(stringResource(R.string.invite_accept_join))
                                         }
@@ -384,13 +410,16 @@ fun InviteScreen(
                                         )
                                     }
                                     Button(
-                                        onClick = { vm.registerPasskey(context) },
+                                        onClick = {
+                                            UiHaptics.confirm(view)
+                                            vm.registerPasskey(context)
+                                        },
                                         enabled = !state.registeringPasskey,
                                         colors = graceRidePrimaryButtonColors(),
                                         modifier = Modifier.fillMaxWidth().height(50.dp),
                                     ) {
                                         if (state.registeringPasskey) {
-                                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                            InlineButtonSpinner()
                                         } else {
                                             Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(Spacing.xs))
@@ -417,7 +446,17 @@ fun InviteScreen(
         AlertDialog(
             onDismissRequest = vm::dismissSkipPasskey,
             title = { Text(stringResource(R.string.invite_skip_title)) },
-            text = { Text(stringResource(R.string.invite_skip_body)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (state.canSignInWithPassword) {
+                            R.string.invite_skip_body_password
+                        } else {
+                            R.string.invite_skip_body
+                        },
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = vm::confirmSkipPasskey) {
                     Text(stringResource(R.string.invite_skip_confirm))

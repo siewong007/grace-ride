@@ -412,8 +412,10 @@ interface ApiService {
         @Query("from") from: String? = null,
         @Query("to") to: String? = null,
     ): ResponseBody
+    @GET("api/theme") suspend fun getTheme(): ThemeConfigDto
     @GET("api/admin/settings/system") suspend fun systemSettings(): SystemSettingsDto
     @PUT("api/admin/settings/system") suspend fun updateSystemSettings(@Body body: UpdateSystemSettingsReq): OkResponse
+    @PUT("api/admin/settings/theme") suspend fun updateSeasonalTheme(@Body body: UpdateSeasonalThemeReq): OkResponse
     @GET("api/admin/settings/alerts") suspend fun alertSettings(): AlertSettingsDto
     @PUT("api/admin/settings/alerts") suspend fun updateAlertSettings(@Body body: UpdateAlertSettingsReq): OkResponse
     @POST("api/admin/settings/alerts/test-webhook") suspend fun testAlertWebhook(): TestWebhookRespDto
@@ -475,6 +477,7 @@ interface ApiService {
         @Query("dir") dir: String? = null,
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 25,
+        @Query("eligible_only") eligibleOnly: Boolean? = null,
     ): ReimbursementsPageDto
     @GET("api/reimbursements/{id}") suspend fun reimbursementDetail(@Path("id") id: Long): ReimbursementDto
     @POST("api/reimbursements") suspend fun createReimbursement(@Body body: CreateReimbursementReq): IdRespDto
@@ -506,7 +509,7 @@ interface ApiService {
         @Query("q") q: String? = null,
         @Query("assigned") assigned: String? = null,
     ): List<TicketSummaryDto>
-    @GET("api/help/counts") suspend fun helpCounts(): HelpCountsDto
+    @GET("api/help/counts") suspend fun helpCounts(@Query("all") all: Boolean? = null): HelpCountsDto
     @GET("api/help/members") suspend fun helpMembers(@Query("q") q: String = ""): List<HelpMemberDto>
     @GET("api/help/{id}") suspend fun helpTicketDetail(@Path("id") id: Long): TicketDetailDto
     @POST("api/help") suspend fun createHelpTicket(@Body body: CreateTicketReq): IdRespDto

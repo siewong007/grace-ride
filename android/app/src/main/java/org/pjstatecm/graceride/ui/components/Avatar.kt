@@ -2,7 +2,6 @@ package org.pjstatecm.graceride.ui.components
 
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -26,25 +25,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -124,8 +123,10 @@ object AvatarStyle {
         else -> "hexagon"
     }
 
+    private val SHAPEABLE_ICONS = setOf("grok", "muse")
+
     fun isShapeableAvatar(icon: String?): Boolean =
-        parseAvatarIcon(icon).icon in listOf("grok", "muse")
+        parseAvatarIcon(icon).icon in SHAPEABLE_ICONS
 
     fun encodeAvatarIcon(icon: String?, shape: String? = null, fgColor: String? = null): String {
         val base = icon?.trim().orEmpty()
@@ -134,7 +135,7 @@ object AvatarStyle {
             return if (fg != null) "initials::$fg" else ""
         }
         if (base !in ALL_ICONS) return ""
-        val validShape = shape?.trim()?.takeIf { it in AVATAR_SHAPES && base in listOf("grok", "muse") }
+        val validShape = shape?.trim()?.takeIf { it in AVATAR_SHAPES && base in SHAPEABLE_ICONS }
         val includeShape = validShape != null && validShape != defaultAvatarShape(base)
         return when {
             includeShape && fg != null -> "$base:$validShape:$fg"
@@ -207,51 +208,59 @@ object AvatarStyle {
         else -> Color(0xFFECE3FC) to Color(0xFF5B2DB8) // "purple" & default
     }
 
+    private val LIGHT_BG_KEYS = setOf("purple", "teal", "coral", "pink", "blue", "green", "amber", "gray", "white", "")
+
     fun resolveFgColor(fgKey: String?, bgKey: String, fallbackFg: Color): Color = when (fgKey) {
         null -> fallbackFg
-        "white" -> if (bgKey == "white") colorPair("white").second else Color.White
+        "white" -> if (bgKey in LIGHT_BG_KEYS) colorPair(bgKey).second else Color.White
         else -> colorPair(fgKey).second
     }
 
+    private val SQUIRCLE_SHAPE = RoundedCornerShape(percent = 30)
+    private val ROUNDED_SHAPE = RoundedCornerShape(percent = 20)
+    private val PEBBLE_SHAPE = RoundedCornerShape(
+        topStartPercent = 48,
+        topEndPercent = 56,
+        bottomEndPercent = 42,
+        bottomStartPercent = 52,
+    )
+    private val HEXAGON_SHAPE = GenericShape { sz, _ ->
+        val sx = sz.width / 48f
+        val sy = sz.height / 48f
+        moveTo(17.5f * sx, 2.4f * sy)
+        lineTo(30.5f * sx, 2.4f * sy)
+        quadraticTo(36.2f * sx, 2.4f * sy, 39.1f * sx, 7.4f * sy)
+        lineTo(44.8f * sx, 17.3f * sy)
+        quadraticTo(47.6f * sx, 24f * sy, 44.8f * sx, 30.7f * sy)
+        lineTo(39.1f * sx, 40.6f * sy)
+        quadraticTo(36.2f * sx, 45.6f * sy, 30.5f * sx, 45.6f * sy)
+        lineTo(17.5f * sx, 45.6f * sy)
+        quadraticTo(11.8f * sx, 45.6f * sy, 8.9f * sx, 40.6f * sy)
+        lineTo(3.2f * sx, 30.7f * sy)
+        quadraticTo(0.4f * sx, 24f * sy, 3.2f * sx, 17.3f * sy)
+        lineTo(8.9f * sx, 7.4f * sy)
+        quadraticTo(11.8f * sx, 2.4f * sy, 17.5f * sx, 2.4f * sy)
+        close()
+    }
+    private val CLOUD_SHAPE = GenericShape { sz, _ ->
+        val sx = sz.width / 48f
+        val sy = sz.height / 48f
+        moveTo(24f * sx, 5.5f * sy)
+        cubicTo(28f * sx, 2f * sy, 36.4f * sx, 3.5f * sy, 38.6f * sx, 9.4f * sy)
+        cubicTo(45.8f * sx, 11.8f * sy, 47.4f * sx, 21f * sy, 45.4f * sx, 29f * sy)
+        cubicTo(43.6f * sx, 38.5f * sy, 37f * sx, 45f * sy, 24f * sx, 45f * sy)
+        cubicTo(11f * sx, 45f * sy, 4.4f * sx, 38.5f * sy, 2.6f * sx, 29f * sy)
+        cubicTo(0.6f * sx, 21f * sy, 2.2f * sx, 11.8f * sy, 9.4f * sx, 9.4f * sy)
+        cubicTo(11.6f * sx, 3.5f * sy, 20f * sx, 2f * sy, 24f * sx, 5.5f * sy)
+        close()
+    }
+
     fun bgComposeShape(bgShape: String?): Shape = when (bgShape) {
-        "squircle" -> RoundedCornerShape(percent = 30)
-        "rounded" -> RoundedCornerShape(percent = 20)
-        "pebble" -> RoundedCornerShape(
-            topStartPercent = 48,
-            topEndPercent = 56,
-            bottomEndPercent = 42,
-            bottomStartPercent = 52,
-        )
-        "hexagon" -> GenericShape { sz, _ ->
-            val sx = sz.width / 48f
-            val sy = sz.height / 48f
-            moveTo(17.5f * sx, 2.4f * sy)
-            lineTo(30.5f * sx, 2.4f * sy)
-            quadraticTo(36.2f * sx, 2.4f * sy, 39.1f * sx, 7.4f * sy)
-            lineTo(44.8f * sx, 17.3f * sy)
-            quadraticTo(47.6f * sx, 24f * sy, 44.8f * sx, 30.7f * sy)
-            lineTo(39.1f * sx, 40.6f * sy)
-            quadraticTo(36.2f * sx, 45.6f * sy, 30.5f * sx, 45.6f * sy)
-            lineTo(17.5f * sx, 45.6f * sy)
-            quadraticTo(11.8f * sx, 45.6f * sy, 8.9f * sx, 40.6f * sy)
-            lineTo(3.2f * sx, 30.7f * sy)
-            quadraticTo(0.4f * sx, 24f * sy, 3.2f * sx, 17.3f * sy)
-            lineTo(8.9f * sx, 7.4f * sy)
-            quadraticTo(11.8f * sx, 2.4f * sy, 17.5f * sx, 2.4f * sy)
-            close()
-        }
-        "cloud" -> GenericShape { sz, _ ->
-            val sx = sz.width / 48f
-            val sy = sz.height / 48f
-            moveTo(24f * sx, 5.5f * sy)
-            cubicTo(28f * sx, 2f * sy, 36.4f * sx, 3.5f * sy, 38.6f * sx, 9.4f * sy)
-            cubicTo(45.8f * sx, 11.8f * sy, 47.4f * sx, 21f * sy, 45.4f * sx, 29f * sy)
-            cubicTo(43.6f * sx, 38.5f * sy, 37f * sx, 45f * sy, 24f * sx, 45f * sy)
-            cubicTo(11f * sx, 45f * sy, 4.4f * sx, 38.5f * sy, 2.6f * sx, 29f * sy)
-            cubicTo(0.6f * sx, 21f * sy, 2.2f * sx, 11.8f * sy, 9.4f * sx, 9.4f * sy)
-            cubicTo(11.6f * sx, 3.5f * sy, 20f * sx, 2f * sy, 24f * sx, 5.5f * sy)
-            close()
-        }
+        "squircle" -> SQUIRCLE_SHAPE
+        "rounded" -> ROUNDED_SHAPE
+        "pebble" -> PEBBLE_SHAPE
+        "hexagon" -> HEXAGON_SHAPE
+        "cloud" -> CLOUD_SHAPE
         else -> CircleShape
     }
 
@@ -330,6 +339,7 @@ fun AnimatedMemberAvatar(
     modifier: Modifier = Modifier,
     avatarColor: String? = null,
     avatarShape: String? = null,
+    animated: Boolean = true,
 ) {
     val parsedIcon = remember(icon) { AvatarStyle.parseAvatarIcon(icon) }
     val baseIcon = parsedIcon.icon
@@ -342,11 +352,13 @@ fun AnimatedMemberAvatar(
             modifier = modifier,
             avatarColor = resolvedFgColor,
             shape = resolvedShape ?: "hexagon",
+            animated = animated,
         )
         baseIcon == "muse" -> MuseBotShapeAvatar(
             modifier = modifier,
             avatarColor = resolvedFgColor,
             shape = resolvedShape ?: "cloud",
+            animated = animated,
         )
         else -> {
             val uri = remember(icon, avatarColor) {
@@ -378,6 +390,7 @@ fun MemberAvatar(
     avatarColor: String? = null,
     avatarIcon: String? = null,
     size: Dp = 48.dp,
+    animated: Boolean = size > 28.dp,
 ) {
     val parsedColor = remember(avatarColor) { AvatarStyle.parseAvatarColor(avatarColor) }
     val grokBotSpec = remember(avatarIcon) { GrokBotSpec.parse(avatarIcon) }
@@ -393,6 +406,13 @@ fun MemberAvatar(
     }
     val hasAnimatedAvatar = grokBotSpec == null &&
         (parsedIcon.icon == "grok" || parsedIcon.icon == "muse" || assetUri != null)
+    var photoFailed by remember(photoUrl) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val initialFontSize = remember(size, density.density, density.fontScale) {
+        with(density) { (size * 0.44f).coerceAtLeast(10.dp).toSp() }
+    }
+    val initial = name.trim().firstOrNull()?.uppercase() ?: "?"
+
     Surface(
         color = if (grokBotSpec != null && parsedColor.bgColor.isBlank()) MaterialTheme.colorScheme.surfaceVariant else bg,
         contentColor = fg,
@@ -402,20 +422,28 @@ fun MemberAvatar(
         } else {
             null
         },
-        modifier = modifier.size(size),
+        modifier = modifier
+            .size(size)
+            .semantics {
+                if (name.isNotBlank()) contentDescription = name
+            },
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             when {
-                photoUrl != null -> AsyncImage(
-                    model = photoUrl,
-                    contentDescription = name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(containerShape),
-                )
+                photoUrl != null && !photoFailed -> {
+                    AsyncImage(
+                        model = photoUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        onError = { photoFailed = true },
+                        modifier = Modifier.fillMaxSize().clip(containerShape),
+                    )
+                }
                 grokBotSpec != null -> GrokBotCanvas(
                     spec = grokBotSpec,
                     move = "idle",
-                    variant = "avatar",
+                    variant = if (animated) "avatar" else "tile",
+                    staticMovePreview = !animated,
                     modifier = Modifier.size(size * 0.88f),
                 )
                 hasAnimatedAvatar -> AnimatedMemberAvatar(
@@ -424,16 +452,16 @@ fun MemberAvatar(
                     modifier = Modifier.size(size * 0.84f),
                     avatarColor = avatarColor,
                     avatarShape = parsedIcon.shape,
+                    animated = animated,
                 )
-                else -> {
-                    val initial = name.trim().firstOrNull()?.uppercase() ?: "?"
-                    Text(
-                        initial,
-                        style = if (size >= 56.dp) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = fg,
-                    )
-                }
+                else -> Text(
+                    initial,
+                    fontSize = initialFontSize,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                    maxLines = 1,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
             }
         }
     }

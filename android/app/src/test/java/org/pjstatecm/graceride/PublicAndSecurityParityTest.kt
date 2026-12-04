@@ -33,6 +33,7 @@ class PublicAndSecurityParityTest {
     private lateinit var server: MockWebServer
     private lateinit var store: InMemoryStore
     private lateinit var container: AppContainer
+    private val extraContainers = mutableListOf<AppContainer>()
 
     @Before
     fun setup() {
@@ -45,7 +46,9 @@ class PublicAndSecurityParityTest {
 
     @After
     fun teardown() {
-        runCatching { server.shutdown() }
+        extraContainers.forEach { it.shutdownForTest() }
+        extraContainers.clear()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 
@@ -149,7 +152,7 @@ class PublicAndSecurityParityTest {
                 if (request.path == "/api/auth/me") MockResponse().setBody(Fixtures.ME_MEMBER)
                 else MockResponse().setBody("""{"ok":true}""")
         }
-        val restarted = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+        val restarted = AppContainer(null, store, defaultBaseUrl = server.url("/").toString()).also { extraContainers += it }
         restarted.auth.refresh()
         restarted.offlineQueue.flush(restarted.rides)
         assertEquals(1, server.requestCount) // Only the new member's /me request.
@@ -174,7 +177,7 @@ class PublicAndSecurityParityTest {
         val pickup = queue.enqueue(10L, OfflineActionQueue.KIND_PICKUP)
         val complete = queue.enqueue(10L, OfflineActionQueue.KIND_COMPLETE)
         if (status == 423) {
-            val restarted = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+            val restarted = AppContainer(null, store, defaultBaseUrl = server.url("/").toString()).also { extraContainers += it }
             restarted.auth.refresh()
             withTimeout(3000) { restarted.auth.state.first { it is AuthState.Locked } }
             assertEquals(listOf(pickup, complete), OfflineActionQueue(store).pending.value)

@@ -414,6 +414,8 @@ pub fn apple_app_site_association_json(app_ids: &[String]) -> Value {
                     { "/": "/events/new", "exclude": true },
                     { "/": "/events/*/edit", "exclude": true },
                     { "/": "/events/*/settle", "exclude": true },
+                    { "/": "/invite" },
+                    { "/": "/invite/*" },
                     { "/": "/rides" },
                     { "/": "/rides/*" },
                     { "/": "/ride-new" },
@@ -442,6 +444,7 @@ async fn apple_app_site_association(State(st): State<AppState>) -> Json<Value> {
 pub fn router(state: AppState) -> Router {
     let api = routes::api()
         .route("/stream", get(stream::handler))
+        .route("/theme", get(routes::admin::get_public_theme))
         .route("/health", get(health))
         .fallback(api_not_found)
         .layer(from_fn_with_state(
@@ -595,5 +598,10 @@ mod history_tests {
             populated["applinks"]["details"][0]["appIDs"],
             serde_json::json!(["ABCDE12345.org.pjstatecm.graceride"])
         );
+        let components = populated["applinks"]["details"][0]["components"]
+            .as_array()
+            .unwrap();
+        assert!(components.iter().any(|c| c["/"] == "/invite"));
+        assert!(components.iter().any(|c| c["/"] == "/invite/*"));
     }
 }

@@ -163,4 +163,21 @@ describe('Settings forms', () => {
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/admin/settings/alerts/test-webhook'));
     expect(await screen.findByText(/HTTP 200 in 42 ms/i)).toBeInTheDocument();
   });
+
+  it('hot-swaps seasonal theme via PUT /admin/settings/theme and disables tiles without update permission', async () => {
+    show('/admin/settings?tab=rates');
+    const christmasRadio = screen.getByRole('radio', { name: /christmas/i });
+    expect(christmasRadio).toBeEnabled();
+    fireEvent.click(christmasRadio);
+    await waitFor(() =>
+      expect(mocks.put).toHaveBeenCalledWith('/admin/settings/theme', {
+        seasonal_theme: 'christmas',
+      }),
+    );
+
+    mocks.can = (page, act) => page === 'admin_settings' && act !== 'update';
+    show('/admin/settings?tab=rates');
+    const rayaRadios = screen.getAllByRole('radio', { name: /hari raya/i });
+    expect(rayaRadios.at(-1)).toBeDisabled();
+  });
 });

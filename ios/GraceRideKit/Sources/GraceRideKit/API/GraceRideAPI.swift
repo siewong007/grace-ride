@@ -12,6 +12,8 @@ public protocol GraceRideAPIProtocol: Sendable {
     func unlock(_ body: UnlockReq) async throws -> OkResponse
     func acceptTerms(_ body: TermsReq) async throws -> OkResponse
     func turnstileConfig() async throws -> TurnstileConfigDto
+    func invitePreview(token: String) async throws -> InvitePreviewDto
+    func inviteAccept(token: String, _ body: InviteAcceptReq) async throws -> OkResponse
     func passwordLogin(_ body: PasswordLoginReq) async throws -> OkResponse
     func passkeyLoginStart(_ body: PasskeyStartReq) async throws -> PasskeyStart
     func passkeyLoginFinish(_ body: PasskeyFinishReq) async throws -> OkResponse
@@ -21,6 +23,7 @@ public protocol GraceRideAPIProtocol: Sendable {
     func passkeyRegisterFinish(_ body: PasskeyFinishReq) async throws -> OkResponse
     func passkeys() async throws -> [PasskeyInfo]
     func deletePasskey(id: Int64) async throws -> OkResponse
+    func getTheme() async throws -> ThemeConfigDto
 
     // Profile & Community
     func updateProfile(_ body: ProfileUpdateReq) async throws -> OkResponse
@@ -120,6 +123,17 @@ public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
     public func unlock(_ body: UnlockReq) async throws -> OkResponse { try await client.post("api/auth/unlock", body: body) }
     public func acceptTerms(_ body: TermsReq) async throws -> OkResponse { try await client.post("api/auth/terms", body: body) }
     public func turnstileConfig() async throws -> TurnstileConfigDto { try await client.get("api/auth/turnstile") }
+    public func invitePreview(token: String) async throws -> InvitePreviewDto {
+        try await client.get(Self.invitePath(token))
+    }
+    public func inviteAccept(token: String, _ body: InviteAcceptReq) async throws -> OkResponse {
+        try await client.post(Self.invitePath(token) + "/accept", body: body)
+    }
+
+    private static func invitePath(_ token: String) -> String {
+        let enc = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? token
+        return "api/invites/\(enc)"
+    }
     public func passwordLogin(_ body: PasswordLoginReq) async throws -> OkResponse {
         try await client.post("api/auth/login", body: body)
     }
@@ -334,5 +348,14 @@ public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
     }
     public func upload(data: Data, filename: String, mime: String) async throws -> FileRef {
         try await client.uploadMultipart("api/files", filename: filename, mime: mime, fileData: data)
+    }
+    public func getTheme() async throws -> ThemeConfigDto {
+        try await client.get("api/theme")
+    }
+}
+
+public extension GraceRideAPIProtocol {
+    func getTheme() async throws -> ThemeConfigDto {
+        ThemeConfigDto(seasonalTheme: "normal", available: nil)
     }
 }

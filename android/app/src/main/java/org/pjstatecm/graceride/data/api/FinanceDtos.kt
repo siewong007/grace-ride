@@ -75,6 +75,7 @@ data class SettlementDetailDto(
     val items: List<SettlementItemDto> = emptyList(),
     val shares: List<SettlementShareDto> = emptyList(),
     @SerialName("can_manage") val canManage: Boolean = false,
+    @SerialName("can_delete") val canDelete: Boolean = false,
 )
 
 @Serializable
@@ -150,7 +151,11 @@ data class ReimbursementDto(
     @SerialName("requested_by") val requestedBy: UserRefDto? = null,
     @SerialName("reviewer_id") val reviewerId: Long? = null,
     @SerialName("batch_id") val batchId: Long? = null,
-)
+) {
+    /** Separation-of-duties (maker-checker) block for reviewing/paying own, requested, or self-reviewed claims. */
+    fun needsMakerCheckerBlock(me: Me?): Boolean =
+        me == null || user.id == me.id || requestedBy?.id == me.id || reviewerId == me.id
+}
 
 @Serializable
 data class ReimbursementsPageDto(

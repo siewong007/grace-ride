@@ -27,6 +27,10 @@ public struct HomeScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 headerSection(me: me, lang: lang)
 
+                SeasonalGreetingBanner(season: container.effectiveSeasonalTheme, lang: lang) {
+                    container.triggerSeasonalBurst()
+                }
+
                 if vm.offline {
                     let cachedLabel = vm.offlineSnapshotAt.map { KlTime.formatEpochMillis($0) } ?? ""
                     CalloutBanner(
@@ -74,7 +78,7 @@ public struct HomeScreen: View {
             }
             .padding()
         }
-        .background(GrColors.bg.ignoresSafeArea())
+        .seasonalCanvasBackground(season: container.effectiveSeasonalTheme, burstDate: container.seasonalBurstDate)
         .navigationTitle(L10n.tr("nav_home", lang: lang))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

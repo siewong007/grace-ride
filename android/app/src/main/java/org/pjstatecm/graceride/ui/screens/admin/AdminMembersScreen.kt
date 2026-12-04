@@ -91,6 +91,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
@@ -116,8 +117,10 @@ import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.domain.RoleLabels
 import org.pjstatecm.graceride.platform.CsvBuilder
 import org.pjstatecm.graceride.platform.ExportShare
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AdaptiveTabRow
 import org.pjstatecm.graceride.ui.components.CalloutBanner
@@ -234,7 +237,9 @@ fun AdminMembersScreen(
         label = "members_snackbar_bottom",
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = {
             SnackbarHost(
@@ -245,6 +250,7 @@ fun AdminMembersScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                scrollBehavior = scrollBehavior,
                 title = {
                     Text(
                         stringResource(R.string.members_title),
@@ -557,6 +563,7 @@ private fun MembersTab(
         }
         AlertDialog(
             onDismissRequest = close,
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.members_passkey_reset)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -596,7 +603,7 @@ private fun MembersTab(
 
     val users = state.usersPage.items
     val editableOnPage = remember(users, me) {
-        users.filter { MemberAdminRules.isEditable(me, it) }
+        users.filter { it.status != "disabled" && MemberAdminRules.isEditable(me, it) }
     }
     val hasFilters = state.query.isNotBlank() || state.statusFilter.isNotBlank() || state.roleFilter.isNotBlank()
 
@@ -826,6 +833,7 @@ private fun MembersTab(
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -903,6 +911,7 @@ private fun MembersTab(
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -1380,6 +1389,7 @@ private fun InvitesTab(
         val label = target.email.ifBlank { stringResource(R.string.members_open_invite) }
         AlertDialog(
             onDismissRequest = { revokingTarget = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.members_revoke_btn)) },
             text = { Text(stringResource(R.string.members_revoke_confirm, label)) },
             confirmButton = {
@@ -1584,6 +1594,7 @@ private fun RecoveryTab(
         val second = req.status == "awaiting_second"
         AlertDialog(
             onDismissRequest = { approvingTarget = null },
+            properties = secureDialogProperties(),
             title = {
                 Text(
                     stringResource(
@@ -1625,6 +1636,7 @@ private fun RecoveryTab(
         val who = "${req.name ?: req.email} (${req.email})"
         AlertDialog(
             onDismissRequest = { rejectingTarget = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.members_recovery_reject)) },
             text = { Text(stringResource(R.string.members_recovery_reject_confirm, who)) },
             confirmButton = {

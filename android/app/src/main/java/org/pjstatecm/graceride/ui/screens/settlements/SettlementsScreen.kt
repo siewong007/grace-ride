@@ -32,12 +32,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +79,7 @@ internal fun settlementStatusLabel(status: String): String = when (status) {
     "published" -> stringResource(R.string.settlement_status_published)
     "closed" -> stringResource(R.string.settlement_status_closed)
     "confirmed" -> stringResource(R.string.costs_status_confirmed)
-    "pending" -> stringResource(R.string.costs_status_pending)
+    "pending" -> stringResource(R.string.costs_status_submitted)
     "needs_info" -> stringResource(R.string.settlement_status_needs_info)
     "unpaid" -> stringResource(R.string.settlement_status_unpaid)
     else -> status
@@ -86,12 +88,14 @@ internal fun settlementStatusLabel(status: String): String = when (status) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettlementsScreen(container: AppContainer, nav: NavHostController) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: SettlementsViewModel = viewModel(factory = SettlementsViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val me = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
     val canCreate = me?.can("settlements", "create") == true
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     DisposableEffect(lifecycleOwner) {
         var firstResume = true
@@ -105,9 +109,11 @@ fun SettlementsScreen(container: AppContainer, nav: NavHostController) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.settlements_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))

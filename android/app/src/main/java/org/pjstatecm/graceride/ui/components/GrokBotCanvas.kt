@@ -109,6 +109,7 @@ private fun DrawScope.drawMoveFrame(
     leftEyePath: AndroidPath,
     leftEyeComposePath: ComposePath,
     rightEyePath: AndroidPath,
+    rightEyeComposePath: ComposePath,
     scratchPath: AndroidPath,
     scratchComposePath: ComposePath,
     scratchRect: RectF,
@@ -118,31 +119,20 @@ private fun DrawScope.drawMoveFrame(
     drawStrokes(f.backStrokes, scale, cx, cy, scratchPath, scratchComposePath)
     drawDots(f.dotsBack, scale, cx, cy)
 
-    fillBezierPath(f.body, backingPath, scale, cx, cy)
-    drawPath(backingComposePath, color = eyeBackingColor)
     fillBezierPath(f.body, bodyPath, scale, cx, cy)
-    val (le, re) = f.eyes
-    fillEyeAndroidPath(
-        le.pill, GrokBotGeometry.buildEyeTransform(le), scale, cx, cy,
-        leftEyePath, scratchRect, scratchMatrixValues, scratchMatrix,
-    )
-    fillEyeAndroidPath(
-        re.pill, GrokBotGeometry.buildEyeTransform(re), scale, cx, cy,
-        rightEyePath, scratchRect, scratchMatrixValues, scratchMatrix,
-    )
-    if (f.eyeOpacity >= 0.999f) {
-        bodyPath.op(leftEyePath, AndroidPath.Op.DIFFERENCE)
-        bodyPath.op(rightEyePath, AndroidPath.Op.DIFFERENCE)
-        drawPath(bodyComposePath, brush = bodyBrush)
-    } else {
-        // Fading eyes: lower eye cutout opacity in the body mask shows the backing through the body
-        // without double-blending overlapping eyes.
-        drawPath(bodyComposePath, brush = bodyBrush)
-        if (f.eyeOpacity > 0.01f) {
-            leftEyePath.op(rightEyePath, AndroidPath.Op.UNION)
-            leftEyePath.op(bodyPath, AndroidPath.Op.INTERSECT)
-            drawPath(leftEyeComposePath, color = eyeBackingColor, alpha = f.eyeOpacity)
-        }
+    drawPath(bodyComposePath, brush = bodyBrush)
+    if (f.eyeOpacity > 0.01f) {
+        val (le, re) = f.eyes
+        fillEyeAndroidPath(
+            le.pill, GrokBotGeometry.buildEyeTransform(le), scale, cx, cy,
+            leftEyePath, scratchRect, scratchMatrixValues, scratchMatrix,
+        )
+        fillEyeAndroidPath(
+            re.pill, GrokBotGeometry.buildEyeTransform(re), scale, cx, cy,
+            rightEyePath, scratchRect, scratchMatrixValues, scratchMatrix,
+        )
+        drawPath(leftEyeComposePath, color = eyeBackingColor, alpha = f.eyeOpacity.coerceIn(0f, 1f))
+        drawPath(rightEyeComposePath, color = eyeBackingColor, alpha = f.eyeOpacity.coerceIn(0f, 1f))
     }
 
     drawStrokes(f.frontStrokes, scale, cx, cy, scratchPath, scratchComposePath)
@@ -182,21 +172,19 @@ fun GrokBotCanvas(
     // Complex moves run once on their own clock from the tap, then the bot settles back to idle.
     val oneShot = move in GrokBotMotion.ONE_SHOT_MOVES
     val tileStill = staticMovePreview && variant == "tile"
-    var moveT by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    val moveTState = remember { mutableFloatStateOf(Float.MAX_VALUE) }
     LaunchedEffect(move, playKey, oneShot, tileStill, animOn) {
-        moveT = Float.MAX_VALUE
+        moveTState.floatValue = Float.MAX_VALUE
         if (!oneShot || tileStill || !animOn) return@LaunchedEffect
         val dur = GrokBotMotion.duration(move)
         val start = withFrameNanos { it }
-        moveT = 0f
+        moveTState.floatValue = 0f
         while (true) {
             val t = (withFrameNanos { it } - start) / 1_000_000_000f
-            moveT = t
+            moveTState.floatValue = t
             if (t >= dur) break
         }
     }
-    val motionT = if (tileStill) GrokBotMotion.previewTime(move) else moveT
-    val motionActive = oneShot && (tileStill || (animOn && motionT < GrokBotMotion.duration(move)))
     // The looped previews below never see a complex move; once one has finished the bot idles.
     val loopMove = if (oneShot) "idle" else move
 
@@ -218,13 +206,20 @@ fun GrokBotCanvas(
     val shapeMorphState = shapeMorphAnim.asState()
 
     val isAnimated = animOn && !(variant == "tile" && (loopMove == "idle" || staticMovePreview))
+    val loopPeriodSec = when (loopMove) {
+        "wink", "wide_eyes" -> 2.4f
+        "notification" -> 2.8f
+        "egg", "play" -> 2.6f
+        "hexagon" -> 3.0f
+        else -> 120f
+    }
     val cycleSecState: State<Float>? = if (isAnimated) {
         val inf = rememberInfiniteTransition(label = "grokMove")
         inf.animateFloat(
             initialValue = 0f,
-            targetValue = 12f,
+            targetValue = loopPeriodSec,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12000, easing = LinearEasing),
+                animation = tween(durationMillis = (loopPeriodSec * 1000f).toInt(), easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "grokSec",
@@ -258,13 +253,15 @@ fun GrokBotCanvas(
     val eyeBackingColor = when (spec.color) {
         "cream" -> Color(0xFF22211E)
         "ink" -> Color(0xFFF2F2F5)
-        else -> if (isDark) Color(0xFF131519) else Color(0xFFFAF9F6)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 
     Canvas(modifier = modifier) {
         if (size.minDimension <= 0f) return@Canvas
         val useStaticPose = staticMovePreview || !isAnimated
         val cycleSec = cycleSecState?.value ?: 1.1f
+        val motionT = if (tileStill) GrokBotMotion.previewTime(move) else moveTState.floatValue
+        val motionActive = oneShot && (tileStill || (animOn && motionT < GrokBotMotion.duration(move)))
         val shapeMorphT = shapeMorphState.value
         val span = if (variant == "stage") 316f else 250f
         val scale = size.minDimension / span
@@ -330,6 +327,7 @@ fun GrokBotCanvas(
                     leftEyePath = leftEyeAndroidPath,
                     leftEyeComposePath = leftEyeComposePath,
                     rightEyePath = rightEyeAndroidPath,
+                    rightEyeComposePath = rightEyeComposePath,
                     scratchPath = scratchPath,
                     scratchComposePath = scratchComposePath,
                     scratchRect = scratchRect,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -414,6 +415,9 @@ fun EventCard(
     ridesNeeded: Int = 0,
     quickRsvpLabel: String? = null,
     onQuickRsvp: (() -> Unit)? = null,
+    transportSummary: String? = null,
+    transportActionLabel: String? = null,
+    onTransportAction: (() -> Unit)? = null,
 ) {
     val c = LocalStatusColors.current
     OutlinedCard(onClick = onClick, modifier = modifier.fillMaxWidth()) {
@@ -539,10 +543,50 @@ fun EventCard(
                             onClick = onQuickRsvp,
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                 horizontal = Spacing.sm,
-                                vertical = 2.dp,
+                                vertical = 6.dp,
                             ),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text(quickRsvpLabel, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            if (!transportSummary.isNullOrBlank() || (transportActionLabel != null && onTransportAction != null)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Icon(
+                            Icons.Outlined.DirectionsCar,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = transportSummary.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (transportActionLabel != null && onTransportAction != null) {
+                            TextButton(
+                                onClick = onTransportAction,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text(transportActionLabel)
+                            }
                         }
                     }
                 }
@@ -557,6 +601,7 @@ fun ShareCard(
     onPay: () -> Unit,
     modifier: Modifier = Modifier,
     canPay: Boolean = true,
+    onInspectProof: (() -> Unit)? = null,
 ) {
     val c = LocalStatusColors.current
     OutlinedCard(modifier = modifier.fillMaxWidth()) {
@@ -616,7 +661,7 @@ fun ShareCard(
             if (canPay && (share.status == "unpaid" || share.status == "needs_info")) {
                 FilledTonalButton(
                     onClick = onPay,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                 ) {
                     Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(Spacing.xs))
@@ -625,6 +670,13 @@ fun ShareCard(
                             if (share.status == "needs_info") R.string.costs_resubmit else R.string.costs_pay,
                         ),
                     )
+                }
+            } else if (onInspectProof != null && share.proofFileId != null) {
+                TextButton(
+                    onClick = onInspectProof,
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(stringResource(R.string.settlement_view_receipt))
                 }
             }
         }

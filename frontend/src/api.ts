@@ -244,6 +244,14 @@ function openStream() {
     const data = (e as MessageEvent<string>).data;
     listeners.forEach((fn) => fn(`unread:${data}`));
   });
+  es.addEventListener('theme', (e) => {
+    streamOpen = true;
+    const data = (e as MessageEvent<string>).data;
+    listeners.forEach((fn) => fn(`theme:${data}`));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gr:theme', { detail: data }));
+    }
+  });
   stream = es;
 }
 

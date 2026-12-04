@@ -1,0 +1,4 @@
+source "https://rubygems.org"
+
+# Fastlane 2.242.0 and newer require Ruby >= 3.2. CI installs Ruby 3.3.
+gem "fastlane", "~> 2.242"

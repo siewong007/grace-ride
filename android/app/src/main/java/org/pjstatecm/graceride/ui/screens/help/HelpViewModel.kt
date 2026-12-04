@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -22,6 +23,7 @@ import org.pjstatecm.graceride.data.api.GuideSummaryDto
 import org.pjstatecm.graceride.data.api.HelpCountsDto
 import org.pjstatecm.graceride.data.api.HelpMemberDto
 import org.pjstatecm.graceride.data.api.TicketSummaryDto
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.data.media.prepareImageUpload
 import org.pjstatecm.graceride.di.AppContainer
 
@@ -42,6 +44,7 @@ data class HelpUiState(
     val uploadedFileId: Long? = null,
     val submitting: Boolean = false,
     val createdTicketId: Long? = null,
+    val sheetError: String? = null,
     val error: String? = null,
     val message: String? = null,
 )
@@ -62,6 +65,7 @@ class HelpViewModel(
     )
     val state: StateFlow<HelpUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var searchJob: Job? = null
     private var memberSearchJob: Job? = null
 
     init {
@@ -75,6 +79,11 @@ class HelpViewModel(
 
     fun setQuery(q: String) {
         _state.value = _state.value.copy(query = q)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(300)
+            load(first = false)
+        }
     }
 
     fun setGuideAudience(audience: String) {
@@ -111,7 +120,7 @@ class HelpViewModel(
             try {
                 val (guides, tickets, counts) = coroutineScope {
                     val gDef = async {
-                        runCatching { container.help.guides(includeDrafts = includeDrafts, full = true) }
+                        runSuspendCatching { container.help.guides(includeDrafts = includeDrafts, full = true) }
                             .getOrDefault(emptyList())
                     }
                     val tDef = async {
@@ -123,7 +132,7 @@ class HelpViewModel(
                         )
                     }
                     val cDef = async {
-                        runCatching { container.help.counts() }.getOrDefault(HelpCountsDto())
+                        runSuspendCatching { container.help.counts(all = isStaff) }.getOrDefault(HelpCountsDto())
                     }
                     Triple(gDef.await(), tDef.await(), cDef.await())
                 }
@@ -170,13 +179,13 @@ class HelpViewModel(
         }
         memberSearchJob = viewModelScope.launch {
             delay(250)
-            val list = runCatching { container.help.members(query.trim()) }.getOrDefault(emptyList())
+            val list = runSuspendCatching { container.help.members(query.trim()) }.getOrDefault(emptyList())
             _state.value = _state.value.copy(memberResults = list)
         }
     }
 
     fun uploadAttachment(context: Context, uri: Uri) {
-        _state.value = _state.value.copy(uploadingAttachment = true, error = null)
+        _state.value = _state.value.copy(uploadingAttachment = true, sheetError = null)
         viewModelScope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
@@ -184,14 +193,21 @@ class HelpViewModel(
                 }
                 val fileRef = container.help.uploadFile(prepared.bytes, prepared.filename, prepared.mime)
                 _state.value = _state.value.copy(uploadingAttachment = false, uploadedFileId = fileRef.id)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(uploadingAttachment = false)
+                throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(uploadingAttachment = false, message = e.message)
+                _state.value = _state.value.copy(uploadingAttachment = false, sheetError = e.message)
             }
         }
     }
 
     fun clearAttachment() {
-        _state.value = _state.value.copy(uploadedFileId = null)
+        _state.value = _state.value.copy(uploadedFileId = null, sheetError = null)
+    }
+
+    fun clearSheetError() {
+        _state.value = _state.value.copy(sheetError = null)
     }
 
     fun createTicket(
@@ -201,7 +217,7 @@ class HelpViewModel(
         forUserId: Long?,
     ) {
         if (_state.value.submitting || subject.isBlank() || body.isBlank()) return
-        _state.value = _state.value.copy(submitting = true, message = null)
+        _state.value = _state.value.copy(submitting = true, sheetError = null)
         viewModelScope.launch {
             try {
                 val res = container.help.createTicket(
@@ -216,10 +232,14 @@ class HelpViewModel(
                 _state.value = _state.value.copy(
                     submitting = false,
                     uploadedFileId = null,
+                    sheetError = null,
                     createdTicketId = res.id,
                 )
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(submitting = false)
+                throw e
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(submitting = false, message = e.message)
+                _state.value = _state.value.copy(submitting = false, sheetError = e.message)
             }
         }
     }

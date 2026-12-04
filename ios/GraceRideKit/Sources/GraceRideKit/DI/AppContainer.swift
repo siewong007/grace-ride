@@ -78,6 +78,45 @@ public final class AppContainer {
         }
     }
 
+    public var serverSeasonalTheme: SeasonalTheme {
+        didSet {
+            uiDefaults?.set(serverSeasonalTheme.rawValue, forKey: "gr_server_seasonal_theme")
+            secureStore.putString("server_seasonal_theme", serverSeasonalTheme.rawValue)
+        }
+    }
+
+    public var seasonalEffectsEnabled: Bool {
+        didSet {
+            uiDefaults?.set(seasonalEffectsEnabled ? "1" : "0", forKey: "gr_seasonal_effects")
+            secureStore.putString("seasonal_effects", seasonalEffectsEnabled ? "1" : "0")
+        }
+    }
+
+    public var seasonalBurstDate: Date?
+
+    public func triggerSeasonalBurst() {
+        seasonalBurstDate = Date()
+    }
+
+    public var effectiveSeasonalTheme: SeasonalTheme {
+        seasonalEffectsEnabled ? serverSeasonalTheme : .normal
+    }
+
+    public func applyServerSeasonalTheme(_ raw: String) {
+        let parsed = SeasonalTheme.parse(raw)
+        let changed = serverSeasonalTheme != parsed
+        serverSeasonalTheme = parsed
+        if changed && parsed != .normal {
+            triggerSeasonalBurst()
+        }
+    }
+
+    public func refreshSeasonalTheme() async {
+        if let dto = try? await api.getTheme() {
+            applyServerSeasonalTheme(dto.seasonalTheme)
+        }
+    }
+
     public private(set) var baseURLString: String
 
     public var baseURL: URL {
@@ -129,6 +168,12 @@ public final class AppContainer {
 
         let savedThemeRaw = uiDefaults?.string(forKey: "gr_theme_mode") ?? store.getString("theme_mode") ?? "system"
         self.themeMode = ThemeMode(rawValue: savedThemeRaw) ?? .system
+
+        let savedSeasonRaw = uiDefaults?.string(forKey: "gr_server_seasonal_theme") ?? store.getString("server_seasonal_theme")
+        self.serverSeasonalTheme = SeasonalTheme.parse(savedSeasonRaw)
+
+        let savedEffectsRaw = uiDefaults?.string(forKey: "gr_seasonal_effects") ?? store.getString("seasonal_effects")
+        self.seasonalEffectsEnabled = savedEffectsRaw != "0"
 
         let savedBase = (uiDefaults?.string(forKey: "gr_base_url_override") ?? store.getString("base_url_override"))
         let defaultUrl = isDebug ? Self.debugDefaultBaseURLString : Self.productionBaseURLString
@@ -224,6 +269,9 @@ public final class AppContainer {
             store: store,
             onNotifySurfaced: { items in
                 weakBox.container?.onNotifySurfaced?(items)
+            },
+            onThemeChanged: { raw in
+                weakBox.container?.applyServerSeasonalTheme(raw)
             }
         )
 

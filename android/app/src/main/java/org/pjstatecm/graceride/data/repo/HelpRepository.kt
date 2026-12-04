@@ -52,7 +52,8 @@ class HelpRepository(private val apiProvider: ApiProvider, private val bus: Auth
         )
     }
 
-    suspend fun counts(): HelpCountsDto = apiCall(bus) { api.helpCounts() }
+    suspend fun counts(all: Boolean = false): HelpCountsDto =
+        apiCall(bus) { api.helpCounts(all = if (all) true else null) }
 
     suspend fun members(q: String): List<HelpMemberDto> = apiCall(bus) { api.helpMembers(q) }
 

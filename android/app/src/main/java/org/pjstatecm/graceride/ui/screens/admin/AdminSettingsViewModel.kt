@@ -34,6 +34,7 @@ data class AdminSettingsUiState(
     val chatDaysText: String = "",
     val maxDriversText: String = "",
     val sessionTimeoutText: String = "",
+    val seasonalTheme: String = "normal",
 
     // Alerts tab
     val alertSettings: AlertSettingsDto? = null,
@@ -99,6 +100,7 @@ class AdminSettingsViewModel(
                         chatDaysText = sys?.chatRetentionDays?.toString() ?: cur.chatDaysText,
                         maxDriversText = sys?.maxLiveDrivers?.toString() ?: cur.maxDriversText,
                         sessionTimeoutText = sys?.sessionTimeoutMins?.toString() ?: cur.sessionTimeoutText,
+                        seasonalTheme = sys?.seasonalTheme ?: container.serverSeasonalTheme.value,
                         alertSettings = alerts ?: cur.alertSettings,
                         tgUsernameInput = alerts?.telegramBotUsername ?: cur.tgUsernameInput,
                         vapidPubInput = alerts?.vapidPublicKey ?: cur.vapidPubInput,
@@ -113,6 +115,22 @@ class AdminSettingsViewModel(
     fun setChatDays(v: String) = _state.update { it.copy(chatDaysText = v) }
     fun setMaxDrivers(v: String) = _state.update { it.copy(maxDriversText = v) }
     fun setSessionTimeout(v: String) = _state.update { it.copy(sessionTimeoutText = v) }
+
+    fun updateSeasonalTheme(themeKey: String, savedMsg: String) {
+        val cur = _state.value
+        if (cur.busy) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            container.admin.updateSeasonalTheme(themeKey)
+                .onSuccess {
+                    container.setServerSeasonalTheme(themeKey)
+                    _state.update { it.copy(busy = false, seasonalTheme = themeKey, message = savedMsg) }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(busy = false, error = err.message) }
+                }
+        }
+    }
 
     fun saveSystemSettings(savedMsg: String) {
         val cur = _state.value
@@ -253,10 +271,38 @@ class AdminSettingsViewModel(
             coroutineScope {
                 val membersDef = async { container.admin.groupMembers(group.id) }
                 val usersDef = if (_state.value.activeUsers.isEmpty()) {
-                    async { container.admin.users(status = "active", limit = 200) }
+                    async {
+                        val collected = mutableListOf<AdminUserDto>()
+                        var page = 1
+                        var fetchErr: Throwable? = null
+                        while (page <= 20) {
+                            val res = container.admin.users(status = "active", page = page, limit = 100)
+                            val body = res.getOrElse { err ->
+                                fetchErr = err
+                                break
+                            }
+                            collected.addAll(body.items)
+                            if (page >= body.totalPages || body.items.isEmpty()) break
+                            page++
+                        }
+                        if (collected.isEmpty() && fetchErr != null) Result.failure(fetchErr!!)
+                        else Result.success(collected.toList())
+                    }
                 } else null
-                val members = membersDef.await().getOrNull() ?: emptyList()
-                val users = usersDef?.await()?.getOrNull()?.items ?: _state.value.activeUsers
+                val membersRes = membersDef.await()
+                val usersRes = usersDef?.await()
+                membersRes.onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            groupMembersTarget = null,
+                            groupMembersLoading = false,
+                            error = err.message,
+                        )
+                    }
+                    return@coroutineScope
+                }
+                val members = membersRes.getOrDefault(emptyList())
+                val users = usersRes?.getOrNull() ?: _state.value.activeUsers
                 _state.update {
                     it.copy(
                         groupMembersLoading = false,

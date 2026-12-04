@@ -5,37 +5,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.DirectionsBike
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Church
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Eco
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.LocalCafe
-import androidx.compose.material.icons.outlined.LocalFlorist
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.SentimentSatisfied
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -43,18 +18,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 
 internal fun fillBloubShapePath(shape: String, sx: Float, sy: Float, outPath: Path) {
     outPath.rewind()
@@ -142,8 +107,9 @@ internal fun GrokBotShapeAvatar(
     modifier: Modifier = Modifier,
     avatarColor: String? = null,
     shape: String = "hexagon",
+    animated: Boolean = true,
 ) {
-    val animOn = animatorsEnabled()
+    val animOn = animated && animatorsEnabled()
     val transition = if (animOn) rememberInfiniteTransition(label = "grok_bot") else null
     val bodyTiltState: State<Float> = transition?.animateFloat(
         initialValue = 0f,
@@ -293,8 +259,9 @@ internal fun GrokBotShapeAvatar(
                 drawPath(body, color = ring, style = drawCache.strokeFor(1.2f * unit))
             }
 
+            val minBlinkPx = 1.dp.toPx()
             val lw = 5.2f * sx
-            val lh = (8.8f * sy * leftScaleY).coerceAtLeast(1.4f)
+            val lh = (8.8f * sy * leftScaleY).coerceAtLeast(minBlinkPx)
             val lCenter = Offset((19.2f + lookX) * sx, (24f + lookY) * sy)
             drawRoundRect(
                 color = eyeColor,
@@ -304,7 +271,7 @@ internal fun GrokBotShapeAvatar(
             )
 
             val rw = 5.2f * sx
-            val rh = (8.8f * sy * rightScaleY).coerceAtLeast(1.4f)
+            val rh = (8.8f * sy * rightScaleY).coerceAtLeast(minBlinkPx)
             val rCenter = Offset((28.8f + lookX) * sx, (24f + lookY) * sy)
             rotate(degrees = rightRot, pivot = rCenter) {
                 drawRoundRect(
@@ -323,8 +290,9 @@ internal fun MuseBotShapeAvatar(
     modifier: Modifier = Modifier,
     avatarColor: String? = null,
     shape: String = "cloud",
+    animated: Boolean = true,
 ) {
-    val animOn = animatorsEnabled()
+    val animOn = animated && animatorsEnabled()
     val transition = if (animOn) rememberInfiniteTransition(label = "muse_bot") else null
     val bodyTiltState: State<Float> = transition?.animateFloat(
         initialValue = 0f,
@@ -456,7 +424,7 @@ internal fun MuseBotShapeAvatar(
             drawPath(body, color = outline, style = drawCache.strokeFor(1.2f * unit))
 
             val ew = 4.4f * sx
-            val eh = (7.6f * sy * eyeScaleY).coerceAtLeast(1.3f)
+            val eh = (7.6f * sy * eyeScaleY).coerceAtLeast(1.dp.toPx())
             val lEyeCenter = Offset((19.0f + faceX) * sx, (24.2f + faceY) * sy)
             rotate(degrees = happyTilt, pivot = lEyeCenter) {
                 drawRoundRect(

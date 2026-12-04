@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,18 +43,10 @@ class VisitViewModel(
 
     init {
         load()
-        viewModelScope.launch {
-            while (true) {
-                delay(15_000L)
-                if (_state.value.ride != null) {
-                    refreshClaimed(silent = true)
-                }
-            }
-        }
     }
 
-    fun load() {
-        _state.value = VisitUiState(loading = true)
+    fun load(preserveError: String? = null) {
+        _state.value = VisitUiState(loading = true, error = preserveError)
         viewModelScope.launch {
             try {
                 val cfg = runCatching { container.publicFlow.turnstileConfig() }.getOrNull()
@@ -64,12 +55,15 @@ class VisitViewModel(
                 _state.value = _state.value.copy(
                     loading = false,
                     preview = preview,
+                    error = preserveError,
                     turnstileEnabled = cfg?.enabled == true && validKey != null,
                     turnstileSiteKey = validKey,
                 )
                 if (preview.state == "mine") {
                     refreshClaimed(silent = false)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ApiException) {
                 _state.value = VisitUiState(loading = false, loadError = e.message)
             } catch (e: Exception) {
@@ -109,7 +103,7 @@ class VisitViewModel(
                     }
                 }
                 _state.value = _state.value.copy(claiming = false, error = e.message)
-                load()
+                load(preserveError = e.message)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -127,8 +121,10 @@ class VisitViewModel(
                     loading = false,
                     claiming = false,
                     ride = ride,
-                    location = loc ?: _state.value.location,
+                    location = loc,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ApiException) {
                 if (e.status == 401 || e.status == 403 || e.status == 410) {
                     _state.value = _state.value.copy(ride = null, location = null)
@@ -141,7 +137,7 @@ class VisitViewModel(
         }
     }
 
-    fun sendReadiness(status: String, notes: String? = null) {
+    fun sendReadiness(status: String, notes: String? = null, onSuccess: () -> Unit = {}) {
         if (_state.value.updatingReadiness) return
         _state.value = _state.value.copy(updatingReadiness = true, error = null)
         viewModelScope.launch {
@@ -158,6 +154,7 @@ class VisitViewModel(
                     ride = ride,
                     readinessToastRes = toastRes,
                 )
+                onSuccess()
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(updatingReadiness = false, error = e.message)
             } catch (e: CancellationException) {

@@ -116,9 +116,64 @@ bash ../scripts/test_android_release.sh
 From the repository root, `Makefile` also exposes `make lint-android` and `make test-android` (unit tests + compiling `debugAndroidTest` Kotlin).
 
 - **Dev vs. Release API Target:** Debug builds point at `http://10.0.2.2:8080/` (`make db-up`, then run backend with `DEV_MODE=true`) and expose the dev quick-login + LAN server override. Release builds target `https://graceride.saliminn.my/` (override via `-Pgraceride.apiBaseUrl=…`).
-- **Signing:** `keystore.properties` (gitignored) or `GR_STORE_FILE` / `GR_STORE_PASSWORD` / `GR_KEY_ALIAS` / `GR_KEY_PASSWORD` env vars configure release signing outside the repository. Replace any local verification upload key with the ministry's own upload key and enroll in Play App Signing before Play Store upload. Never commit keystores.
+- **Signing:** `keystore.properties` (gitignored) or `GR_STORE_FILE` / `GR_STORE_PASSWORD` / `GR_KEY_ALIAS` / `GR_KEY_PASSWORD` env vars configure release signing outside the repository. Replace any local verification upload key with the ministry's own upload key and enroll in Play App Signing before Play Store upload. Never commit keystores. Fastlane Play lanes call this same Gradle signing and do not keep a second keystore.
 - **Passkeys and App Links** use the SHA-256 fingerprint under **App signing key certificate** in Play Console for `com.graceride`. Play signs the APKs delivered on its internal track. Configure this public fingerprint in `ANDROID_CERT_SHA256_FINGERPRINTS` in the production backend environment and recreate the API container so it reads the setting. The backend uses the same list for its Digital Asset Links document and allowed WebAuthn origins. The upload certificate identifies the AAB submitted to Play.
 - **Internal-track sign-in check**. Confirm `https://graceride.saliminn.my/.well-known/assetlinks.json` serves the package name, Play fingerprint, and both `common.handle_all_urls` and `common.get_login_creds` relations. On a Play-installed phone, run `adb shell pm get-app-links com.graceride`, confirm the production domain is verified, tap a test invite, then enroll a passkey and sign in again. The local release smoke test checks startup and the APK's declared routes.
+
+### Play releases with Fastlane
+
+Later Play uploads go through Fastlane in `android/fastlane`. Gradle still builds and signs the bundle. Fastlane uploads that AAB. It leaves `versionCode`, `versionName`, and the Play listing alone. The short lane card is `android/fastlane/README.md`.
+
+Internal test v0.1.5 (versionCode 6) is on the internal track (4 December 2026). v0.1.4 (versionCode 5) was the previous internal build. Raise both numbers in `android/app/build.gradle.kts` before another upload. Play rejects a versionCode it has already accepted. Internal testers install from https://play.google.com/apps/internaltest/4701727591201398851.
+
+Ruby 3.3 is required (Fastlane 2.242 and newer need Ruby 3.2 or newer). GitHub Actions installs Ruby 3.3. From `android/`:
+
+```bash
+bundle install
+bundle exec fastlane test        # :app:testDebugUnitTest
+bundle exec fastlane build       # signed app-release.aab, no upload
+PLAY_SERVICE_ACCOUNT_JSON_PATH=/path/to/play-account.json bundle exec fastlane internal
+PLAY_CONFIRM=upload PLAY_TRACK=alpha bundle exec fastlane upload
+PLAY_TRACK=internal bundle exec fastlane validate   # contacts Google, does not publish
+```
+
+| Lane | Result |
+|---|---|
+| `test` | Debug unit tests |
+| `build` | Signed release AAB. Prints the version from Gradle. |
+| `internal` | Builds and uploads to the internal testing track with status `completed` |
+| `upload` | Track from `track:` or `PLAY_TRACK` (default `internal`). `alpha`, `beta`, and `production` stop unless `PLAY_CONFIRM=upload` |
+| `validate` | Same bundle checks, then Google `validate_only`. Nothing is published |
+
+`internal`, `alpha`, and `beta` use release status `completed`, so testers on that track can install. `production` is uploaded as `draft`. Rolling that draft out is a Play Console action. These lanes do not set a production rollout percentage.
+
+Every upload skips metadata, changelogs, images, and screenshots, so a run cannot replace the store listing. Do not run `fastlane supply init`.
+
+Signing stays in Gradle: `android/keystore.properties` or `GR_STORE_FILE`, `GR_STORE_PASSWORD`, `GR_KEY_ALIAS`, and `GR_KEY_PASSWORD`. The CI Android job's disposable key (`ci-smoke-only` in `.github/workflows/ci.yml`) is not an upload key.
+
+`.github/workflows/android-play.yml` runs only from **Actions → Android Play → Run workflow**. A push, including a push to master, does not start it. The website deploy workflow does not publish an AAB. The workflow's track input defaults to `internal`. `validate_only` asks Google to check the bundle and does not publish. `alpha`, `beta`, and `production` stop unless the confirm field is `upload`.
+
+Set these repository secrets before the first run. Do not commit them.
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the upload keystore named by `storeFile` in `keystore.properties` |
+| `GR_STORE_PASSWORD` | Keystore password |
+| `GR_KEY_ALIAS` | Key alias |
+| `GR_KEY_PASSWORD` | Key password |
+| `PLAY_SERVICE_ACCOUNT_JSON` | Play Console service-account JSON allowed to release to the chosen track |
+
+Create the service account in Google Cloud, invite it under Play Console → Users and permissions, and grant release access for the tracks you intend to use. Leave production release permission off until a production draft is intended. Fastlane's setup notes: https://docs.fastlane.tools/actions/upload_to_play_store/
+
+```bash
+base64 -i /path/to/upload-keystore.jks | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set GR_STORE_PASSWORD
+gh secret set GR_KEY_ALIAS
+gh secret set GR_KEY_PASSWORD
+gh secret set PLAY_SERVICE_ACCOUNT_JSON < /path/to/play-account.json
+```
+
+Delete the JSON from disk after the secret is stored. `android/.gitignore` ignores keystores, `keystore.properties`, `play-account.json`, Fastlane `.env` files, and Fastlane report, screenshot, and metadata directories. `Gemfile.lock` stays in git so CI installs the pinned Fastlane version.
 
 ---
 

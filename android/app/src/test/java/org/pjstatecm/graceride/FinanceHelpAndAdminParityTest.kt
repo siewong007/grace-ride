@@ -93,7 +93,7 @@ class FinanceHelpAndAdminParityTest {
 
     @After
     fun teardown() {
-        runCatching { server.shutdown() }
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 
@@ -420,6 +420,48 @@ class FinanceHelpAndAdminParityTest {
 
         assertEquals(listOf("REF-100", "REF-200"), vm.fetchOcrCandidates(10L))
         assertEquals(emptyList<String>(), vm.fetchOcrCandidates(99L))
+    }
+
+    @Test
+    fun newReimbursementUsesRegisteredEventsAndRequiresAReceipt() = runBlocking {
+        var eventsBody =
+            """[{"id":6,"title":"Sunday","starts_at":"2026-12-06T10:00"},{"id":17,"title":"Test","starts_at":"2027-03-17T09:30"}]"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                return when {
+                    p.startsWith("/api/events") -> {
+                        check(p.contains("scope=registered")) { p }
+                        MockResponse().setBody(eventsBody)
+                    }
+                    p.contains("scope=upcoming") -> MockResponse().setBody("[]")
+                    p.startsWith("/api/rides") -> MockResponse().setBody("""{"items":[],"next_before":null}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val several = ReimbursementFormViewModel(container, editId = null)
+        val loaded = several.state.awaitUntil { !it.loading }
+        assertEquals(listOf(6L, 17L), loaded.events.map { it.id })
+        assertEquals(null, loaded.selectedEventId)
+
+        several.update {
+            it.copy(
+                amountText = "12.00",
+                payeeName = "Play Admin",
+                payeePhone = "60123450002",
+                selectedEventId = 17L,
+            )
+        }
+        several.submit("missing")
+        assertEquals("missing", several.state.value.error)
+        assertEquals(null, several.state.value.savedId)
+
+        eventsBody = """[{"id":17,"title":"Test","starts_at":"2027-03-17T09:30"}]"""
+        val one = ReimbursementFormViewModel(container, editId = null)
+        val only = one.state.awaitUntil { !it.loading && it.events.singleOrNull()?.id == 17L }
+        assertEquals(17L, only.selectedEventId)
     }
 
     @Test

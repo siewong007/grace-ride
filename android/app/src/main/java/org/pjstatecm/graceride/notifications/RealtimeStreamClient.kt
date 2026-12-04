@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -67,20 +68,30 @@ class RealtimeStreamClient(
     private val hideLockDetailsProvider: (() -> Boolean)? = null,
     private val store: SecureStore? = null,
     private val biometric: org.pjstatecm.graceride.platform.BiometricAuthManager? = null,
+    private val networkMonitor: org.pjstatecm.graceride.platform.NetworkMonitor? = null,
+    private val onThemeChanged: ((String) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
     private val isForeground = MutableStateFlow(false)
     private val syncMutex = Mutex()
-    private val _refreshEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    private val _refreshEvents = MutableSharedFlow<String>(
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     val refreshEvents: SharedFlow<String> = _refreshEvents.asSharedFlow()
-    private val _events = MutableSharedFlow<RealtimeEvent>(extraBufferCapacity = 16)
+    private val _events = MutableSharedFlow<RealtimeEvent>(
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     val events: SharedFlow<RealtimeEvent> = _events.asSharedFlow()
 
     @Volatile
     private var activeSource: EventSource? = null
     @Volatile
     private var supervisorJob: Job? = null
+    @Volatile
+    private var syncJob: Job? = null
     @Volatile
     private var lastSeenNotifId: Long = 0L
     @Volatile
@@ -122,7 +133,8 @@ class RealtimeStreamClient(
             val bioEnrollment = biometric?.enrollment
                 ?: MutableStateFlow<org.pjstatecm.graceride.data.api.BiometricEnrollment?>(null)
             val bioUnlocked = biometric?.appUnlocked ?: MutableStateFlow(true)
-            combine(auth.state, isForeground, bioEnrollment, bioUnlocked) { st, fg, enrollment, unlocked ->
+            val onlineFlow = networkMonitor?.isOnline ?: MutableStateFlow(true)
+            combine(auth.state, isForeground, bioEnrollment, bioUnlocked, onlineFlow) { st, fg, enrollment, unlocked, online ->
                 val uid = (st as? AuthState.SignedIn)?.me?.id
                 if (uid != lastUserId) {
                     lastUserId = uid
@@ -139,11 +151,12 @@ class RealtimeStreamClient(
                     }
                 }
                 val gateBlocked = uid != null && enrollment?.userId == uid && !unlocked
-                st is AuthState.SignedIn && st.me.termsAccepted && fg && !gateBlocked
-            }.distinctUntilChanged().collectLatest { shouldConnect ->
+                val shouldConnect = st is AuthState.SignedIn && st.me.termsAccepted && fg && !gateBlocked && online
+                uid.takeIf { shouldConnect }
+            }.distinctUntilChanged().collectLatest { connectedUid ->
                 activeSource?.cancel()
                 activeSource = null
-                if (shouldConnect) {
+                if (connectedUid != null) {
                     runSseLoop()
                 }
             }
@@ -153,6 +166,8 @@ class RealtimeStreamClient(
     fun stop() {
         activeSource?.cancel()
         activeSource = null
+        syncJob?.cancel()
+        syncJob = null
         supervisorJob?.cancel()
         supervisorJob = null
         if (started.compareAndSet(true, false) && appContext != null) {
@@ -176,7 +191,7 @@ class RealtimeStreamClient(
                 object : EventSourceListener() {
                     override fun onOpen(eventSource: EventSource, response: Response) {
                         backoffMs = 2_000L
-                        scope.launch { syncLatestAndNotify(surfaceNew = false) }
+                        syncJob = scope.launch { syncLatestAndNotify(surfaceNew = false) }
                     }
 
                     override fun onEvent(
@@ -190,11 +205,15 @@ class RealtimeStreamClient(
                             trimmed.toIntOrNull()?.let { auth.updateUnread(it) }
                             return
                         }
+                        if (type == "theme") {
+                            if (trimmed.isNotEmpty()) onThemeChanged?.invoke(trimmed)
+                            return
+                        }
                         if (trimmed.isNotEmpty()) {
                             _refreshEvents.tryEmit(trimmed)
                             _events.tryEmit(RealtimeEvent.parse(trimmed))
                             if (trimmed == "notify") {
-                                scope.launch { syncLatestAndNotify(surfaceNew = true) }
+                                syncJob = scope.launch { syncLatestAndNotify(surfaceNew = true) }
                             }
                         }
                     }
@@ -262,6 +281,9 @@ class RealtimeStreamClient(
                 )
                 lastSeenNotifId = result.newWatermark
                 baselineInitialized = true
+                if (!surfaceNew && (prevId == null || result.newWatermark > prevId)) {
+                    _events.tryEmit(RealtimeEvent.Notify)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {

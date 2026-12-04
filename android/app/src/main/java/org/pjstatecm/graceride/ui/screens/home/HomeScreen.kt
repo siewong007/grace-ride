@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -57,16 +60,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,6 +93,7 @@ import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.LocalBottomBarClearance
+import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AdaptiveTwoColumnRow
 import org.pjstatecm.graceride.ui.components.AnimatedOfflineBanner
@@ -107,6 +117,7 @@ import org.pjstatecm.graceride.ui.components.friendlyTime
 import org.pjstatecm.graceride.ui.dialPhone
 import org.pjstatecm.graceride.ui.navigateTab
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
+import org.pjstatecm.graceride.ui.theme.SeasonalGreetingBanner
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.tabular
 
@@ -127,13 +138,38 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
     val me = (authState as? AuthState.SignedIn)?.me ?: state.me
     val unreadCount = me?.unread ?: 0
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
-    var expandedAnnIds by remember { mutableStateOf(emptySet<Long>()) }
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val bottomClearance = LocalBottomBarClearance.current
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
+    var showQuickJump by rememberSaveable { mutableStateOf(false) }
+    var expandedAnnIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
+
+    LaunchedEffect(me?.id, me?.onboardingDismissed, me?.status, state.onboardingDismissedLocal) {
+        if (me != null && me.status == "active" && !me.onboardingDismissed && !state.onboardingDismissedLocal) {
+            vm.loadOnboardingChecks()
+        }
+    }
+
+    if (showQuickJump) {
+        QuickJumpSheet(
+            me = me,
+            onNavigate = { route -> nav.navigate(route) },
+            onDismiss = { showQuickJump = false },
+        )
+    }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                if (resumedOnce) vm.refresh() else resumedOnce = true
+                if (resumedOnce) {
+                    vm.refresh()
+                    // Signup and withdrawal happen on other screens. Re-read the checklist
+                    // or a cancelled signup stays marked done for the rest of this session.
+                    vm.loadOnboardingChecks()
+                } else {
+                    resumedOnce = true
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -154,22 +190,25 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
 
     Crossfade(targetState = viewMode, animationSpec = tween(200), label = "home_state") { mode ->
         when (mode) {
-            "loading" -> HomeSkeleton()
-            "error" -> ErrorView(state.error ?: "", onRetry = vm::refresh)
+            "loading" -> HomeSkeleton(Modifier.padding(bottom = bottomClearance))
+            "error" -> ErrorView(
+                message = state.error ?: "",
+                bottomClearance = bottomClearance,
+                onRetry = vm::refresh,
+            )
             else -> Column(Modifier.fillMaxSize()) {
                 AnimatedOfflineBanner(
                     visible = state.offline,
                     modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
                 )
                 PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.weight(1f)) {
-                    val bottomClearance = LocalBottomBarClearance.current
                     AdaptiveContentFrame(maxWidth = 920.dp, compactHorizontalPadding = 0.dp) {
                         LazyColumn(
                             Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
                             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
                             contentPadding = PaddingValues(top = Spacing.sm, bottom = Spacing.sm + bottomClearance),
                         ) {
-                        item {
+                        item(key = "home_header") {
                             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -188,25 +227,12 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                                     }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
                                     ) {
                                         val unreadState = if (unreadCount > 0) {
                                             stringResource(R.string.notif_a11y_unread_count, unreadCount)
                                         } else {
                                             null
-                                        }
-                                        var showQuickJump by remember { mutableStateOf(false) }
-                                        LaunchedEffect(me?.id, me?.onboardingDismissed, me?.status) {
-                                            if (me != null && me.status == "active" && !me.onboardingDismissed) {
-                                                vm.loadOnboardingChecks()
-                                            }
-                                        }
-                                        if (showQuickJump) {
-                                            QuickJumpSheet(
-                                                me = me,
-                                                onNavigate = { route -> nav.navigate(route) },
-                                                onDismiss = { showQuickJump = false },
-                                            )
                                         }
                                         IconButton(onClick = { showQuickJump = true }) {
                                             Icon(
@@ -222,7 +248,23 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                                                 if (unreadState != null) stateDescription = unreadState
                                             },
                                         )
-                                        Box(Modifier.clickable { nav.navigateTab(AppRoute.Profile) }) {
+                                        val profileLabel = stringResource(R.string.nav_profile)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = profileLabel,
+                                                ) {
+                                                    UiHaptics.tick(view)
+                                                    nav.navigateTab(AppRoute.Profile)
+                                                }
+                                                .semantics(mergeDescendants = true) {
+                                                    contentDescription = profileLabel
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
                                             MemberAvatar(
                                                 name = me?.name ?: "",
                                                 photoUrl = me?.photoFileId?.let(container::fileUrl),
@@ -251,9 +293,15 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         }
 
                         val canTraffic = me != null && Routes.canTrafficHub(me)
+                        item(key = "home_seasonal_banner") {
+                            SeasonalGreetingBanner(onCelebrate = {
+                                UiHaptics.tick(view)
+                                container.triggerSeasonalBurst()
+                            })
+                        }
                         val canShowQuick = me?.can("rides") == true || me?.can("costs") == true || me?.can("drive") == true || canTraffic
                         if (canShowQuick) {
-                            item {
+                            item(key = "home_quick_actions") {
                                 val quickActions = buildList {
                                     if (me?.can("rides") == true) {
                                         add(
@@ -309,15 +357,36 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                                         )
                                     }
                                 }
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                                ) {
-                                    quickActions.forEach { action ->
-                                        QuickActionTile(
-                                            item = action,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                val useGrid = density.fontScale >= 1.15f && quickActions.size >= 3
+                                if (useGrid) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                        quickActions.chunked(2).forEach { rowItems ->
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                            ) {
+                                                rowItems.forEach { action ->
+                                                    QuickActionTile(
+                                                        item = action,
+                                                        maxLines = 2,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                    ) {
+                                        quickActions.forEach { action ->
+                                            QuickActionTile(
+                                                item = action,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -325,7 +394,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
 
                         state.offlineSnapshotAt?.let { savedAt ->
                             val cachedTime = KlTime.formatEpochMillis(savedAt)
-                            item {
+                            item(key = "home_offline_snapshot") {
                                 CalloutBanner(
                                     icon = Icons.Outlined.Schedule,
                                     text = stringResource(R.string.drive_offline_snapshot, cachedTime),
@@ -336,11 +405,10 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         }
 
                         if (canTraffic) {
-                            item {
+                            item(key = "home_traffic_card") {
                                 val stats = state.trafficStats
                                 val statusColors = LocalStatusColors.current
                                 OutlinedCard(
-                                    onClick = { nav.navigateTab(AppRoute.TrafficHub()) },
                                     modifier = Modifier.fillMaxWidth(),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 ) {
@@ -364,12 +432,12 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f),
                                             )
-                                            Icon(
-                                                Icons.Outlined.TouchApp,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
-                                            )
+                                            TextButton(
+                                                onClick = { nav.navigateTab(AppRoute.TrafficHub()) },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                            ) {
+                                                Text(stringResource(R.string.home_view_all))
+                                            }
                                         }
                                         if (stats != null) {
                                             val pendingDrafts = stats.pendingPlanDrafts + stats.pendingRideDrafts
@@ -462,7 +530,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         val canAdminMembers = me != null && Routes.canAdminMembers(me)
                         val canManageAnn = me != null && Routes.canManageAnnouncements(me)
                         if (canAdminMembers || canManageAnn) {
-                            item {
+                            item(key = "home_admin_card") {
                                 val stats = state.trafficStats
                                 val statusColors = LocalStatusColors.current
                                 OutlinedCard(
@@ -568,7 +636,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                             }
                         }
 
-                        if (me != null && me.status == "active" && !me.onboardingDismissed && state.onboardingLoaded) {
+                        if (me != null && me.status == "active" && !me.onboardingDismissed && !state.onboardingDismissedLocal && state.onboardingLoaded) {
                             item(key = "onboarding_checklist") {
                                 OnboardingChecklistCard(
                                     me = me,
@@ -586,7 +654,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         val nextRideItem = state.nextRide
                         if (nextRideItem != null && state.unpaidShares.isNotEmpty()) {
                             val ride = nextRideItem
-                            item {
+                            item(key = "home_next_ride_and_shares") {
                                 AdaptiveTwoColumnRow(
                                     twoColumnBreakpoint = 680.dp,
                                     first = {
@@ -615,8 +683,8 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                             }
                         } else {
                             state.nextRide?.let { ride ->
-                                item { SectionHeader(stringResource(R.string.home_next_ride)) }
-                                item {
+                                item(key = "home_next_ride_header") { SectionHeader(stringResource(R.string.home_next_ride)) }
+                                item(key = "home_next_ride_${ride.id}") {
                                     NextRideHeroCard(
                                         ride = ride,
                                         container = container,
@@ -626,7 +694,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                             }
 
                             if (state.unpaidShares.isNotEmpty()) {
-                                item {
+                                item(key = "home_unpaid_header") {
                                     SectionHeader(
                                         title = stringResource(R.string.home_unpaid_shares),
                                         actionText = stringResource(R.string.home_view_all),
@@ -645,7 +713,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         }
 
                         if (me?.can("drive") == true && (state.drivingToday.isNotEmpty() || state.nextUpcomingDrive != null)) {
-                            item { SectionHeader(stringResource(R.string.home_today_driving)) }
+                            item(key = "home_driving_header") { SectionHeader(stringResource(R.string.home_today_driving)) }
                             if (state.drivingToday.isNotEmpty()) {
                                 items(state.drivingToday, key = { "drive-${it.id}" }) { ride ->
                                     RideCard(
@@ -657,7 +725,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                                 }
                             } else if (state.nextUpcomingDrive != null) {
                                 val upcoming = state.nextUpcomingDrive!!
-                                item {
+                                item(key = "home_next_upcoming_drive_${upcoming.id}") {
                                     OutlinedCard(
                                         onClick = { nav.navigate(AppRoute.RideDetail(upcoming.id)) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -718,7 +786,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         }
 
                         if (state.events.isNotEmpty()) {
-                            item {
+                            item(key = "home_events_header") {
                                 SectionHeader(
                                     title = stringResource(R.string.home_upcoming_events),
                                     actionText = stringResource(R.string.home_view_all),
@@ -734,7 +802,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         }
 
                         if (state.announcements.isNotEmpty()) {
-                            item {
+                            item(key = "home_ann_header") {
                                 SectionHeader(
                                     title = stringResource(R.string.home_announcements),
                                     actionText = stringResource(R.string.home_view_all),
@@ -742,15 +810,13 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                             }
                             items(state.announcements, key = { "ann-${it.id}" }) { ann ->
                                 val expanded = ann.id in expandedAnnIds
-                                val isLong = ann.body.length > 140 || ann.body.count { it == '\n' } >= 3
-                                OutlinedCard(
-                                    onClick = {
-                                        if (isLong) {
-                                            expandedAnnIds = if (expanded) expandedAnnIds - ann.id else expandedAnnIds + ann.id
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().animateItem(),
-                                ) {
+                                var hasOverflow by remember(ann.id, ann.body) {
+                                    mutableStateOf(ann.body.length > 140 || ann.body.count { it == '\n' } >= 3)
+                                }
+                                val toggleExpand = {
+                                    expandedAnnIds = if (expanded) expandedAnnIds - ann.id else expandedAnnIds + ann.id
+                                }
+                                val cardContent: @Composable () -> Unit = {
                                     Column(
                                         Modifier.padding(Spacing.sm).animateContentSize(tween(200)),
                                         verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
@@ -780,17 +846,32 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = if (expanded) Int.MAX_VALUE else 3,
                                                 overflow = TextOverflow.Ellipsis,
+                                                onTextLayout = { res ->
+                                                    if (!expanded && res.hasVisualOverflow) {
+                                                        hasOverflow = true
+                                                    }
+                                                },
                                             )
                                         }
-                                        if (isLong) {
+                                        if (hasOverflow) {
                                             Text(
                                                 stringResource(if (expanded) R.string.common_show_less else R.string.common_read_more),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(top = 2.dp),
+                                                modifier = Modifier.padding(top = 4.dp),
                                             )
                                         }
                                     }
+                                }
+                                if (hasOverflow || expanded) {
+                                    OutlinedCard(
+                                        onClick = toggleExpand,
+                                        modifier = Modifier.fillMaxWidth().animateItem(),
+                                    ) { cardContent() }
+                                } else {
+                                    OutlinedCard(
+                                        modifier = Modifier.fillMaxWidth().animateItem(),
+                                    ) { cardContent() }
                                 }
                             }
                         }
@@ -805,7 +886,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                             state.events.isEmpty() &&
                             state.announcements.isEmpty()
                         ) {
-                            item {
+                            item(key = "home_empty") {
                                 EmptyView(
                                     text = stringResource(R.string.home_no_ride),
                                     icon = Icons.Outlined.DirectionsCar,
@@ -826,6 +907,7 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
 private fun QuickActionTile(
     item: QuickActionItem,
     modifier: Modifier = Modifier,
+    maxLines: Int = 1,
 ) {
     Surface(
         onClick = item.onClick,
@@ -842,7 +924,7 @@ private fun QuickActionTile(
             BadgedBox(
                 badge = {
                     if (item.badgeCount > 0) {
-                        Badge { Text(item.badgeCount.toString()) }
+                        Badge { Text(if (item.badgeCount > 99) "99+" else item.badgeCount.toString()) }
                     }
                 },
             ) {
@@ -857,7 +939,8 @@ private fun QuickActionTile(
                 item.label,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -933,10 +1016,13 @@ private fun NextRideHeroCard(
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
                 // Visual route connector
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(top = 6.dp).width(16.dp),
+                        modifier = Modifier.fillMaxHeight().padding(top = 6.dp, bottom = 4.dp).width(16.dp),
                     ) {
                         Box(
                             Modifier
@@ -948,7 +1034,7 @@ private fun NextRideHeroCard(
                             Modifier
                                 .padding(vertical = 3.dp)
                                 .width(2.dp)
-                                .height(20.dp)
+                                .weight(1f)
                                 .background(MaterialTheme.colorScheme.outlineVariant),
                         )
                         Icon(
@@ -979,7 +1065,7 @@ private fun NextRideHeroCard(
                     }
                 }
 
-                if (ride.delayMinutes > 0) {
+                if (ride.delayMinutes > 0 && ride.pickedUpAt == null) {
                     CalloutBanner(
                         icon = Icons.Outlined.Schedule,
                         text = stringResource(R.string.ride_driver_delay, ride.delayMinutes),
@@ -987,13 +1073,15 @@ private fun NextRideHeroCard(
                         contentColor = c.warning,
                     )
                 }
-                ride.arrivedAtGateAt?.takeIf { it.isNotBlank() }?.let { arrived ->
-                    CalloutBanner(
-                        icon = Icons.Outlined.DirectionsCar,
-                        text = stringResource(R.string.ride_arrived_gate, KlTime.time(arrived)),
-                        containerColor = c.infoSoft,
-                        contentColor = c.info,
-                    )
+                if (ride.pickedUpAt == null) {
+                    ride.arrivedAtGateAt?.takeIf { it.isNotBlank() }?.let { arrived ->
+                        CalloutBanner(
+                            icon = Icons.Outlined.DirectionsCar,
+                            text = stringResource(R.string.ride_arrived_gate, KlTime.time(arrived)),
+                            containerColor = c.infoSoft,
+                            contentColor = c.info,
+                        )
+                    }
                 }
                 if (ride.needsAttention) {
                     CalloutBanner(

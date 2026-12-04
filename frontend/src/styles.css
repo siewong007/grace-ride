@@ -1,5 +1,6 @@
 /* 恩典同行 Grace Ride — ordered stylesheet entry point */
 @import './styles/tokens.css';
+@import './styles/seasonal.css';
 @import './styles/reset.css';
 @import './styles/shell.css';
 @import './styles/primitives.css';

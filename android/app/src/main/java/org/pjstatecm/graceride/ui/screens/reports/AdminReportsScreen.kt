@@ -8,14 +8,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -26,13 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.PersonSearch
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +52,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -61,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -79,6 +86,7 @@ import org.pjstatecm.graceride.domain.Money
 import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.platform.CsvBuilder
 import org.pjstatecm.graceride.platform.ExportShare
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.BadgeIcon
@@ -108,8 +116,9 @@ fun AdminReportsScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val isZh = Locale.getDefault().language == "zh"
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
-    var memberExpanded by remember { mutableStateOf(false) }
+    var showMemberPicker by remember { mutableStateOf(false) }
     var editingBadge by remember { mutableStateOf<Badge?>(null) }
 
     LaunchedEffect(state.message) {
@@ -128,9 +137,11 @@ fun AdminReportsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.admin_reports_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -158,7 +169,7 @@ fun AdminReportsScreen(
                                                     it.total.toString(),
                                                     it.fulfilled.toString(),
                                                     it.unfilled.toString(),
-                                                    "%.1f".format(it.fulfillmentRatePct),
+                                                    String.format(Locale.US, "%.1f", it.fulfillmentRatePct),
                                                 )
                                             },
                                         )
@@ -274,7 +285,7 @@ fun AdminReportsScreen(
                                             SectionHeader(stringResource(R.string.report_events_section))
                                             KpiLine(stringResource(R.string.admin_reports_events_count), e.eventsCount.toString())
                                             KpiLine(stringResource(R.string.admin_reports_going_attended), "${e.totalAttended} / ${e.totalGoing}")
-                                            KpiLine(stringResource(R.string.admin_reports_attendance_rate), "%.1f%%".format(e.attendanceRatePct))
+                                            KpiLine(stringResource(R.string.admin_reports_attendance_rate), "${String.format(Locale.US, "%.1f", e.attendanceRatePct)}%")
                                         }
                                     }
                                 }
@@ -294,7 +305,7 @@ fun AdminReportsScreen(
                                     Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                         KpiLine(stringResource(R.string.admin_reports_events_count), er.totals.eventsCount.toString())
                                         KpiLine(stringResource(R.string.admin_reports_going_attended), "${er.totals.totalAttended} / ${er.totals.totalGoing}")
-                                        KpiLine(stringResource(R.string.admin_reports_attendance_rate), "%.1f%%".format(er.totals.attendanceRatePct))
+                                        KpiLine(stringResource(R.string.admin_reports_attendance_rate), "${String.format(Locale.US, "%.1f", er.totals.attendanceRatePct)}%")
                                         KpiLine(stringResource(R.string.admin_reports_need_ride), er.totals.needRideCount.toString())
                                     }
                                 }
@@ -314,7 +325,7 @@ fun AdminReportsScreen(
                             "demand" -> state.demandReport?.let { dr ->
                                 FulfillmentDonutCard(
                                     title = stringResource(R.string.admin_reports_tab_demand),
-                                    completed = dr.totals.completed,
+                                    completed = dr.totals.fulfilled,
                                     unfilled = dr.totals.unfilled,
                                     total = dr.totals.totalRequests,
                                     pct = dr.totals.fulfillmentRatePct,
@@ -356,7 +367,7 @@ fun AdminReportsScreen(
                                             }
                                             KpiLine(
                                                 "${row.fulfilled}/${row.total}",
-                                                "${"%.0f".format(row.fulfillmentRatePct)}%",
+                                                "${String.format(Locale.US, "%.0f", row.fulfillmentRatePct)}%",
                                             )
                                             LinearProgressIndicator(
                                                 progress = { frac },
@@ -397,34 +408,46 @@ fun AdminReportsScreen(
                                             KpiLine(stringResource(R.string.settlement_gross), Money.rm(bt.grossCents))
                                             KpiLine(stringResource(R.string.settlement_subsidy), Money.rm(bt.subsidyCents))
                                             KpiLine(stringResource(R.string.admin_reports_collected), Money.rm(bt.collectedCents))
-                                            KpiLine(stringResource(R.string.admin_reports_collection_rate), "%.1f%%".format(bt.collectionRatePct))
+                                            KpiLine(stringResource(R.string.admin_reports_collection_rate), "${String.format(Locale.US, "%.1f", bt.collectionRatePct)}%")
                                         }
                                     }
                                 }
                             }
                             else -> {
-                                if (state.caps.memberReportsGlobal && state.members.isNotEmpty()) {
-                                    ExposedDropdownMenuBox(expanded = memberExpanded, onExpandedChange = { memberExpanded = it }) {
-                                        val chosenName = state.members.firstOrNull { it.id == state.selectedUserId }?.name
-                                            ?: state.memberReport?.user?.name ?: ""
-                                        OutlinedTextField(
-                                            value = chosenName,
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            label = { Text(stringResource(R.string.admin_reports_select_member)) },
-                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = memberExpanded) },
-                                            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                                        )
-                                        ExposedDropdownMenu(expanded = memberExpanded, onDismissRequest = { memberExpanded = false }) {
-                                            state.members.forEach { m ->
-                                                DropdownMenuItem(
-                                                    text = { Text(m.name) },
-                                                    onClick = {
-                                                        memberExpanded = false
-                                                        vm.selectMember(m.id)
-                                                    },
+                                if (state.caps.memberReportsGlobal) {
+                                    val chosenName = (state.members + state.searchedMembers)
+                                        .firstOrNull { it.id == state.selectedUserId }?.name
+                                        ?: state.memberReport?.user?.name ?: ""
+                                    OutlinedCard(
+                                        onClick = {
+                                            UiHaptics.tick(view)
+                                            vm.searchMembers(state.memberQuery)
+                                            showMemberPicker = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    stringResource(R.string.admin_reports_select_member),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    chosenName.ifBlank { stringResource(R.string.admin_reports_select_member) },
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
+                                            Icon(Icons.Outlined.PersonSearch, contentDescription = null)
                                         }
                                     }
                                 }
@@ -444,14 +467,107 @@ fun AdminReportsScreen(
         }
     }
 
+    if (showMemberPicker) {
+        val memberSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val candidates = if (state.memberQuery.isNotBlank() || state.searchedMembers.isNotEmpty()) {
+            state.searchedMembers
+        } else {
+            state.members
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showMemberPicker = false },
+            sheetState = memberSheetState,
+        ) {
+            SecureModalSheetEffect()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = Spacing.sm)
+                    .padding(bottom = Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Text(stringResource(R.string.admin_reports_select_member), style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = state.memberQuery,
+                    onValueChange = vm::searchMembers,
+                    placeholder = { Text(stringResource(R.string.admin_reports_search_member)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = if (state.memberQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { vm.searchMembers("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.a11y_clear))
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (state.searchingMembers) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = Spacing.md), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else if (candidates.isEmpty()) {
+                    Text(
+                        stringResource(R.string.admin_reports_no_members),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = Spacing.sm),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                    ) {
+                        items(candidates, key = { it.id }) { m ->
+                            val isSelected = m.id == state.selectedUserId
+                            Surface(
+                                onClick = {
+                                    UiHaptics.tick(view)
+                                    showMemberPicker = false
+                                    vm.selectMember(m.id)
+                                },
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        m.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     editingBadge?.let { badge ->
         val targetUserId = state.memberReport?.user?.id ?: return@let
+        val badgeTitle = if (isZh) badge.nameZh ?: badge.name else badge.name
         val options = remember { BadgeIcons.allAssetKeys.toList().sorted() }
         val badgeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { editingBadge = null },
             sheetState = badgeSheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -460,7 +576,7 @@ fun AdminReportsScreen(
                     .padding(bottom = Spacing.md),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
-                Text(badge.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(badgeTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
                     stringResource(R.string.admin_reports_pick_badge_icon),
                     style = MaterialTheme.typography.bodySmall,
@@ -493,7 +609,11 @@ fun AdminReportsScreen(
                                 ),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                BadgeIcon(icon = key, size = 28.dp)
+                                BadgeIcon(
+                                    icon = key,
+                                    size = 28.dp,
+                                    contentDescription = BadgeIcons.readableName(key),
+                                )
                             }
                         }
                     }
@@ -532,32 +652,38 @@ private fun FulfillmentDonutCard(
     extraValue: String? = null,
 ) {
     val statusColors = LocalStatusColors.current
+    val hasData = total > 0L
     val activeColor = when {
+        !hasData -> MaterialTheme.colorScheme.outline
         pct >= 85.0 -> statusColors.success
         pct >= 65.0 -> statusColors.warning
         else -> statusColors.danger
     }
     val pillKind = when {
+        !hasData -> RideStatusKind.PENDING
         pct >= 85.0 -> RideStatusKind.DONE
         pct >= 65.0 -> RideStatusKind.PENDING
         else -> RideStatusKind.CANCELLED
     }
     val healthRes = when {
+        !hasData -> R.string.report_na
         pct >= 85.0 -> R.string.admin_reports_health_good
         pct >= 65.0 -> R.string.admin_reports_health_watch
         else -> R.string.admin_reports_health_low
     }
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val sweepAngle = ((pct / 100.0).toFloat().coerceIn(0f, 1f)) * 360f
+    val sweepAngle = if (hasData) ((pct / 100.0).toFloat().coerceIn(0f, 1f)) * 360f else 0f
 
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SectionHeader(title)
+                Box(Modifier.weight(1f)) {
+                    SectionHeader(title)
+                }
                 StatusPill(text = stringResource(healthRes), kind = pillKind)
             }
             Row(
@@ -586,10 +712,10 @@ private fun FulfillmentDonutCard(
                         }
                     }
                     Text(
-                        "${"%.0f".format(pct)}%",
+                        text = if (hasData) "${String.format(Locale.US, "%.0f", pct)}%" else stringResource(R.string.report_na),
                         style = MaterialTheme.typography.titleMedium.tabular(),
                         fontWeight = FontWeight.Bold,
-                        color = activeColor,
+                        color = if (hasData) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {

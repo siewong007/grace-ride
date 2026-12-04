@@ -46,6 +46,15 @@ object Money {
         return List(count) { i -> base + if (i < rem) 1L else 0L }
     }
 
+    /** Locale-independent plain decimal RM string (e.g. "12.50") for form inputs & bank CSVs. */
+    fun plainDecimal(cents: Long): String {
+        val neg = cents < 0
+        val abs: ULong = if (neg) (-(cents + 1L)).toULong() + 1uL else cents.toULong()
+        val ringgit = abs / 100uL
+        val sen = (abs % 100uL).toInt()
+        return (if (neg) "-" else "") + ringgit.toString() + "." + sen.toString().padStart(2, '0')
+    }
+
     /** Parses a non-negative decimal MYR amount string (e.g. "12.50" or "RM 15") to integer cents without float drift. */
     fun parseCents(raw: String): Long? {
         var clean = raw.trim()
@@ -62,6 +71,28 @@ object Money {
             bd.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
         }.getOrNull()
     }
+
+    /**
+     * Strict MYR parser for user-entered currency amounts: rejects scientific notation,
+     * >2 fractional digits, negative values, overflow, and optional [maxCents] ceiling.
+     */
+    fun parseCentsStrict(raw: String, maxCents: Long? = null): Long? {
+        var clean = raw.trim()
+        val upper = clean.uppercase(Locale.US)
+        when {
+            upper.startsWith("MYR") -> clean = clean.substring(3).trim()
+            upper.startsWith("RM") -> clean = clean.substring(2).trim()
+        }
+        clean = clean.replace(",", "")
+        if (!STRICT_DECIMAL_RE.matches(clean)) return null
+        val bd = clean.toBigDecimalOrNull() ?: return null
+        val cents = runCatching { bd.movePointRight(2).longValueExact() }.getOrNull() ?: return null
+        if (cents < 0L) return null
+        if (maxCents != null && cents > maxCents) return null
+        return cents
+    }
+
+    private val STRICT_DECIMAL_RE = Regex("^\\d+(?:\\.\\d{1,2})?$")
 }
 
 /** Backend timestamps are KL-local text: "yyyy-MM-dd HH:mm:ss" (sometimes minute precision). */
@@ -216,6 +247,13 @@ object KlTime {
     /** API pickup_at format from date + hour/minute. */
     fun apiStamp(date: LocalDate, hour: Int, minute: Int): String =
         date.atTime(hour, minute).format(minuteFmt)
+
+    /** Shift a date ("yyyy-MM-dd") and time ("HH:mm") by [deltaMinutes], rolling across midnight cleanly. */
+    fun shiftMinutes(date: String, time: String, deltaMinutes: Long): Pair<String, String>? {
+        val dt = parse("$date $time") ?: return null
+        val shifted = dt.plusMinutes(deltaMinutes)
+        return shifted.format(dateOnly) to shifted.format(time24)
+    }
 }
 
 /** Material 3 DatePicker operates on UTC midnight timestamps, regardless of device timezone. */

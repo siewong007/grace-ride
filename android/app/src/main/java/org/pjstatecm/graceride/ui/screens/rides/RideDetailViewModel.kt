@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -174,13 +175,15 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
                         queuedOfflineNotice = saved != null,
                         message = if (saved == null) e.message else null,
                     )
-                } else if (e.code == "RIDE_STATUS_CHANGED") {
-                    // Optimistic concurrency: someone else moved the ride. Re-fetch.
+                } else if (e.status == 409 || e.code == "RIDE_STATUS_CHANGED") {
+                    // Optimistic concurrency: someone else claimed or moved the ride. Re-fetch.
                     _state.value = _state.value.copy(staleReload = true)
                     reloadRide()
                 } else {
                     _state.value = _state.value.copy(message = e.message)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _state.value = _state.value.copy(busy = false)
             }
@@ -199,9 +202,8 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
         if (loadedAreaPhotoId == areaId && _state.value.areaPhotos.isNotEmpty()) return
         loadedAreaPhotoId = areaId
         viewModelScope.launch {
-            container.traffic.areaPhotos(areaId).onSuccess { dto ->
-                _state.value = _state.value.copy(areaPhotos = dto.photos)
-            }
+            runSuspendCatching { container.traffic.areaPhotos(areaId).getOrThrow() }
+                .onSuccess { dto -> _state.value = _state.value.copy(areaPhotos = dto.photos) }
         }
     }
 
@@ -214,6 +216,9 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
                 _state.value = _state.value.copy(careBusy = false, careLink = resp)
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(careBusy = false, message = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(careBusy = false)
+                throw e
             }
         }
     }
@@ -227,6 +232,9 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
                 _state.value = _state.value.copy(careBusy = false, careLink = null)
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(careBusy = false, message = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(careBusy = false)
+                throw e
             }
         }
     }

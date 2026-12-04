@@ -15,6 +15,7 @@ import { canApprovePlan } from '../perms';
 import { useStaffNav, type AdminCounts } from '../staffNav';
 import type { EventItem } from './Events';
 import { GettingStarted } from '../components/Onboarding';
+import { SeasonalGreetingBanner } from '../components/SeasonalTheme';
 
 interface Share {
   id: number;
@@ -189,6 +190,8 @@ export default function Home() {
             <p className="muted">{formattedToday}</p>
           </div>
         </div>
+
+        <SeasonalGreetingBanner />
 
         {offlineSnap && (
           <Notice tone="warning">

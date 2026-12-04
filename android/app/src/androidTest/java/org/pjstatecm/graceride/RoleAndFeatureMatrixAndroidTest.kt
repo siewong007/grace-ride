@@ -427,8 +427,10 @@ class RoleAndFeatureMatrixAndroidTest {
         // Leader sees organiser scanner button + self check-in button and wrong-event QR validation works
         compose.runOnIdle { screen = 4 }
         waitForText(res(R.string.event_pass_label))
-        compose.onNodeWithText(res(R.string.event_scan_member_btn)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(res(R.string.event_checkin_btn)).performScrollTo().performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(res(R.string.event_scan_member_btn)))
+        compose.onNodeWithText(res(R.string.event_scan_member_btn)).assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(res(R.string.event_checkin_btn)))
+        compose.onNodeWithText(res(R.string.event_checkin_btn)).performClick()
         waitForText(res(R.string.event_code_hint))
         compose.onNodeWithText(res(R.string.event_code_hint)).performTextInput("/events/999/checkin?code=ABC123")
         compose.onNodeWithText(res(R.string.common_confirm)).performClick()

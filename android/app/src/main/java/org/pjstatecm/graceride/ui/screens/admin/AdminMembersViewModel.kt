@@ -372,7 +372,7 @@ class AdminMembersViewModel(
         _state.update { cur ->
             val me = cur.me ?: container.auth.me
             val ids = cur.usersPage.items
-                .filter { MemberAdminRules.isEditable(me, it) }
+                .filter { it.status != "disabled" && MemberAdminRules.isEditable(me, it) }
                 .map { it.id }
                 .toSet()
             cur.copy(selectedUserIds = ids)
@@ -447,14 +447,21 @@ class AdminMembersViewModel(
         val groupsLoaded = _state.value.groupsLoaded
         viewModelScope.launch {
             _state.update { it.copy(batchBusy = true, saveError = null) }
-            val payloadRoles = if (roleKey == "member") emptyList() else listOf(roleKey)
             var okCount = 0
             var failCount = 0
             var firstError: String? = null
             val succeededIds = HashSet<Long>()
             for (u in users) {
-                val targetRoles = if (canAssign) payloadRoles else u.roles
-                val promotingAdmin = canAssign && MemberAdminRules.promotingToAdmin(u.roles, targetRoles, rolesCatalog)
+                if (u.status == "disabled") continue
+                val targetRoles = when {
+                    !canAssign -> u.roles
+                    roleKey == "__keep__" -> u.roles
+                    roleKey == "member" -> emptyList()
+                    else -> listOf(roleKey)
+                }
+                val promotingAdmin = canAssign &&
+                    roleKey != "__keep__" &&
+                    MemberAdminRules.promotingToAdmin(u.roles, targetRoles, rolesCatalog)
                 val res = container.admin.updateUser(
                     id = u.id,
                     req = UpdateAdminUserReq(

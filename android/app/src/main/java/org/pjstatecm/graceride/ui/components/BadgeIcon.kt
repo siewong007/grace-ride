@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WorkspacePremium
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,7 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -50,11 +53,15 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.Badge
 
 object BadgeIcons {
@@ -95,6 +102,12 @@ object BadgeIcons {
 
     val allAssetKeys: Set<String> = animatedKeys + registered.keys
 
+    fun readableName(key: String): String = key
+        .removePrefix("badge_")
+        .replace('_', ' ')
+        .trim()
+        .replaceFirstChar { it.uppercase() }
+
     fun assetUri(key: String?): String? =
         key?.trim()?.takeIf { it in allAssetKeys }?.let { "file:///android_asset/icons/badges/$it.webp" }
 
@@ -130,31 +143,53 @@ fun BadgeIcon(
     fallbackChar: String? = null,
     size: Dp = 24.dp,
     tint: Color = LocalContentColor.current,
+    contentDescription: String? = null,
 ) {
     val resolved = remember(badge, icon, fallbackChar) {
         BadgeIcons.resolve(badge, icon, fallbackChar)
     }
+    val density = LocalDensity.current
+    val textFontSize = remember(size, density.density, density.fontScale) {
+        with(density) { (size * 0.68f).coerceAtLeast(12.dp).toSp() }
+    }
     when (resolved) {
         is BadgeIcons.ResolvedBadgeIcon.AnimatedAsset -> {
             val context = LocalContext.current
-            val request = remember(context, resolved.assetUri) {
-                ImageRequest.Builder(context)
-                    .data(resolved.assetUri)
-                    .crossfade(false)
-                    .build()
+            var assetFailed by remember(resolved.assetUri) { mutableStateOf(false) }
+            val fallbackVec = BadgeIcons.registered[resolved.key]
+            val a11yDesc = contentDescription ?: BadgeIcons.readableName(resolved.key)
+            if (assetFailed && fallbackVec != null) {
+                Icon(
+                    imageVector = fallbackVec,
+                    contentDescription = a11yDesc,
+                    tint = tint,
+                    modifier = modifier.size(size),
+                )
+            } else {
+                val request = remember(context, resolved.assetUri) {
+                    ImageRequest.Builder(context)
+                        .data(resolved.assetUri)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = a11yDesc,
+                    contentScale = ContentScale.Fit,
+                    onError = { assetFailed = true },
+                    modifier = modifier.size(size),
+                )
             }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = modifier.size(size),
-            )
         }
         is BadgeIcons.ResolvedBadgeIcon.Text -> Text(
             text = resolved.text,
             color = tint,
-            fontSize = (size.value * 0.85f).sp,
-            modifier = modifier,
+            fontSize = textFontSize,
+            maxLines = 1,
+            modifier = modifier.then(
+                if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription }
+                else Modifier,
+            ),
         )
     }
 }
@@ -261,6 +296,14 @@ fun TieredBadgeMedallion(
         null
     }
     val strokeWidth = if (tier == "none") 1.5.dp else 2.dp
+    val tierA11y = when (tier) {
+        "bronze" -> stringResource(R.string.badge_tier_bronze)
+        "silver" -> stringResource(R.string.badge_tier_silver)
+        "gold" -> stringResource(R.string.badge_tier_gold)
+        "platinum" -> stringResource(R.string.badge_tier_platinum)
+        else -> stringResource(R.string.badge_tier_locked)
+    }
+    val medallionDesc = badge?.name?.takeIf { it.isNotBlank() }?.let { "$it · $tierA11y" } ?: tierA11y
 
     Surface(
         color = palette.bg,
@@ -269,6 +312,7 @@ fun TieredBadgeMedallion(
         border = null,
         modifier = modifier
             .size(size)
+            .semantics { contentDescription = medallionDesc }
             .drawWithContent {
                 drawContent()
                 val sw = strokeWidth.toPx()
@@ -285,6 +329,14 @@ fun TieredBadgeMedallion(
                     cornerRadius = CornerRadius(cornerPx, cornerPx),
                     style = Stroke(width = sw),
                 )
+                palette.spark?.let { sparkColor ->
+                    val r = 2.6.dp.toPx()
+                    drawCircle(
+                        color = sparkColor.copy(alpha = alpha),
+                        radius = r,
+                        center = Offset(this.size.width - 7.dp.toPx(), 7.dp.toPx()),
+                    )
+                }
             },
     ) {
         Box(

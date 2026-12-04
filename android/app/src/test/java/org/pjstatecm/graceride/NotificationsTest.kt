@@ -1,8 +1,11 @@
 package org.pjstatecm.graceride
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import app.cash.turbine.test
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -43,6 +46,11 @@ class NotificationsTest {
 
     private lateinit var server: MockWebServer
     private lateinit var container: AppContainer
+    private val trackedViewModels = mutableListOf<ViewModel>()
+    private val extraContainers = mutableListOf<AppContainer>()
+
+    private fun <T : ViewModel> trackVm(vm: T): T = vm.also { trackedViewModels += it }
+    private fun trackContainer(c: AppContainer): AppContainer = c.also { extraContainers += it }
 
     @Before fun setup() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -52,7 +60,11 @@ class NotificationsTest {
     }
 
     @After fun teardown() {
-        server.shutdown()
+        trackedViewModels.forEach { runCatching { it.viewModelScope.cancel() } }
+        trackedViewModels.clear()
+        extraContainers.forEach { it.shutdownForTest() }
+        extraContainers.clear()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 
@@ -193,7 +205,7 @@ class NotificationsTest {
             }
         """.trimIndent()
         server.enqueue(json(page1))
-        val vm = NotificationsViewModel(container)
+        val vm = trackVm(NotificationsViewModel(container))
         kotlinx.coroutines.withTimeout(5.seconds) {
             vm.state.test {
                 var st = awaitItem()
@@ -257,7 +269,7 @@ class NotificationsTest {
         container.auth.refresh()
         server.takeRequest()
         server.enqueue(json("[]"))
-        val vm = ProfileViewModel(container)
+        val vm = trackVm(ProfileViewModel(container))
         server.takeRequest()
 
         server.enqueue(json("""{"ok":true}"""))
@@ -281,7 +293,7 @@ class NotificationsTest {
 
     @Test fun syncNotificationsPersistsPerUserWatermarkAndDeduplicates() = runBlocking {
         val store = InMemoryStore()
-        val syncContainer = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+        val syncContainer = trackContainer(AppContainer(null, store, defaultBaseUrl = server.url("/").toString()))
 
         // Initial baseline establishes watermark at 10 without surfacing old items.
         val initialPage = """
@@ -457,7 +469,7 @@ class NotificationsTest {
             }
         """.trimIndent()
         server.enqueue(json(page))
-        val vm = NotificationsViewModel(container)
+        val vm = trackVm(NotificationsViewModel(container))
         kotlinx.coroutines.withTimeout(5.seconds) {
             vm.state.test {
                 var st = awaitItem()
@@ -607,7 +619,7 @@ class NotificationsTest {
 
     @Test fun appContainerTracksPendingLanguageSync() {
         val store = InMemoryStore()
-        val langContainer = AppContainer(null, store)
+        val langContainer = trackContainer(AppContainer(null, store))
         assertFalse(langContainer.isLangPendingSync())
         langContainer.markLangPendingSync(true)
         assertTrue(langContainer.isLangPendingSync())
@@ -617,7 +629,7 @@ class NotificationsTest {
 
     @Test fun syncNotificationsSurfacesBurstAboveFiveItemsWithoutDropping() = runBlocking {
         val store = InMemoryStore()
-        val syncContainer = AppContainer(null, store, defaultBaseUrl = server.url("/").toString())
+        val syncContainer = trackContainer(AppContainer(null, store, defaultBaseUrl = server.url("/").toString()))
 
         server.enqueue(
             json("""{"items":[{"id":100,"title":"Old","body":"b","link":"/rides/1","read":true,"created_at":"2026-11-25 08:00:00","category":"ride"}],"next_before":null,"unread":0}"""),

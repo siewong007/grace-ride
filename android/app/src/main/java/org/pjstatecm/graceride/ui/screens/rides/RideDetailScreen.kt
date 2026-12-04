@@ -123,6 +123,8 @@ import org.pjstatecm.graceride.domain.Readiness
 import org.pjstatecm.graceride.domain.RideStatus
 import org.pjstatecm.graceride.service.LiveTripLocationService
 import org.pjstatecm.graceride.ui.AppRoute
+import androidx.compose.runtime.saveable.rememberSaveable
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.DetailSkeleton
@@ -134,6 +136,7 @@ import org.pjstatecm.graceride.ui.components.SectionHeader
 import org.pjstatecm.graceride.ui.components.animatorsEnabled
 import org.pjstatecm.graceride.ui.dialPhone
 import org.pjstatecm.graceride.ui.openInMaps
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
@@ -165,12 +168,13 @@ fun RideDetailScreen(
     var withdrawReason by remember { mutableStateOf("") }
     var confirmDecline by remember { mutableStateOf(false) }
     var confirmNoShow by remember { mutableStateOf(false) }
+    var confirmCompleteEarly by remember { mutableStateOf(false) }
     var unableNotes by remember { mutableStateOf("") }
-    val staleMsg = stringResource(R.string.error_ride_changed)
+    val staleMsg = stringResource(R.string.rides_already_claimed)
     val bookedMsg = stringResource(R.string.ride_new_success)
     val queuedMsg = stringResource(R.string.offline_queue_saved)
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -1049,8 +1053,9 @@ fun RideDetailScreen(
                                                             Text(stringResource(R.string.ride_status_no_show))
                                                         }
                                                         OutlinedButton(
-                                                            onClick = { UiHaptics.confirm(view); vm.complete() },
+                                                            onClick = { UiHaptics.tick(view); confirmCompleteEarly = true },
                                                             enabled = !state.busy,
+                                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                                         ) {
                                                             Icon(Icons.Outlined.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
                                                             Spacer(Modifier.width(4.dp))
@@ -1201,6 +1206,7 @@ fun RideDetailScreen(
         val photo = zoomedAreaPhoto!!
         AlertDialog(
             onDismissRequest = { zoomedAreaPhoto = null },
+            properties = secureDialogProperties(),
             title = { Text(photo.caption.ifBlank { state.ride?.area?.name ?: "" }) },
             text = {
                 AsyncImage(
@@ -1231,6 +1237,7 @@ fun RideDetailScreen(
             },
             sheetState = sheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -1295,7 +1302,16 @@ fun RideDetailScreen(
                                     Text(stringResource(R.string.care_link_copy))
                                 }
                                 Button(
-                                    onClick = { shareText(context, context.getString(R.string.care_link_share_text), fullUrl) },
+                                    onClick = {
+                                        val shareIntro = context.getString(R.string.care_link_share_text)
+                                        val subjectTitle = state.ride?.event?.title
+                                            ?: context.getString(R.string.care_link_title)
+                                        shareText(
+                                            context = context,
+                                            text = "$shareIntro\n$fullUrl",
+                                            subject = subjectTitle,
+                                        )
+                                    },
                                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1323,6 +1339,7 @@ fun RideDetailScreen(
     if (confirmUnable) {
         AlertDialog(
             onDismissRequest = { confirmUnable = false; unableNotes = "" },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.ride_unable_confirm_title)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -1355,6 +1372,7 @@ fun RideDetailScreen(
     if (confirmCancel) {
         AlertDialog(
             onDismissRequest = { confirmCancel = false; cancelReason = "" },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.ride_cancel)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -1387,6 +1405,7 @@ fun RideDetailScreen(
     if (confirmDecline) {
         AlertDialog(
             onDismissRequest = { confirmDecline = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.ride_decline_confirm_title)) },
             text = { Text(stringResource(R.string.ride_decline_confirm_body)) },
             confirmButton = {
@@ -1404,6 +1423,7 @@ fun RideDetailScreen(
     if (confirmNoShow) {
         AlertDialog(
             onDismissRequest = { confirmNoShow = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.ride_noshow_confirm_title)) },
             text = { Text(stringResource(R.string.ride_noshow_confirm_body)) },
             confirmButton = {
@@ -1421,6 +1441,7 @@ fun RideDetailScreen(
     if (confirmWithdraw) {
         AlertDialog(
             onDismissRequest = { confirmWithdraw = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.driver_withdraw)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -1450,9 +1471,32 @@ fun RideDetailScreen(
         )
     }
 
+    if (confirmCompleteEarly) {
+        AlertDialog(
+            onDismissRequest = { confirmCompleteEarly = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.ride_complete_early_confirm_title)) },
+            text = { Text(stringResource(R.string.ride_complete_early_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        UiHaptics.confirm(view)
+                        vm.complete()
+                        confirmCompleteEarly = false
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.common_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCompleteEarly = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
+
     if (showStartTripLocDialog) {
         AlertDialog(
             onDismissRequest = { showStartTripLocDialog = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.start_trip_loc_title)) },
             text = { Text(stringResource(R.string.start_trip_loc_body)) },
             confirmButton = {

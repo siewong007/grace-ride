@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,7 @@ import org.pjstatecm.graceride.data.api.PostEventReimbursementsReq
 import org.pjstatecm.graceride.data.api.Ride
 import org.pjstatecm.graceride.data.api.ScanMemberResp
 import org.pjstatecm.graceride.data.api.VisitorPassDto
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.notifications.RealtimeEvent
@@ -44,7 +47,9 @@ data class EventDetailUiState(
     val walkInCandidates: List<AdminUserDto> = emptyList(),
     val postEventDrivers: PostEventDriversDto? = null,
     val postEventOpen: Boolean = false,
+    val postEventError: String? = null,
     val visitorSharePair: Pair<String, String>? = null,
+    val visitorError: String? = null,
     val error: String? = null,
     val busy: Boolean = false,
     val message: String? = null,
@@ -58,6 +63,7 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
     private val _state = MutableStateFlow(EventDetailUiState())
     val state: StateFlow<EventDetailUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var walkInJob: Job? = null
 
     init {
         load()
@@ -133,7 +139,8 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
                             emptyList()
                         } else {
                             try {
-                                container.rides.drivingToday(day, day).filter { it.event?.id == event.id }
+                                container.rides.drivingToday(day, day)
+                                    .filter { it.event?.id == event.id && it.status != "cancelled" }
                             } catch (_: ApiException) {
                                 emptyList()
                             }
@@ -373,12 +380,16 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
     }
 
     fun searchWalkInMembers(query: String) {
-        viewModelScope.launch {
-            val res = container.admin.users(
-                q = query.trim().takeIf { it.isNotEmpty() },
-                status = "active",
-                limit = 15,
-            )
+        walkInJob?.cancel()
+        walkInJob = viewModelScope.launch {
+            if (query.isNotBlank()) delay(250)
+            val res = runSuspendCatching {
+                container.admin.users(
+                    q = query.trim().takeIf { it.isNotEmpty() },
+                    status = "active",
+                    limit = 15,
+                ).getOrThrow()
+            }
             res.onSuccess { page ->
                 _state.value = _state.value.copy(walkInCandidates = page.items)
             }
@@ -387,42 +398,48 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
 
     fun loadVisitorsAndAreas() {
         viewModelScope.launch {
-            refreshVisitorsAndAreas()
+            val (visitorsList, areasList) = fetchVisitorsAndAreas()
+            _state.value = _state.value.copy(visitors = visitorsList, areas = areasList)
         }
     }
 
-    private suspend fun refreshVisitorsAndAreas() {
-        val (visitorsList, areasList) = coroutineScope {
-            val vDef = async {
-                try {
-                    container.events.visitors(id)
-                } catch (_: ApiException) {
-                    _state.value.visitors
-                }
+    private suspend fun fetchVisitorsAndAreas(): Pair<List<VisitorPassDto>, List<Area>> = coroutineScope {
+        val vDef = async {
+            try {
+                container.events.visitors(id)
+            } catch (_: ApiException) {
+                _state.value.visitors
             }
-            val aDef = async {
-                try {
-                    container.rides.areas()
-                } catch (_: ApiException) {
-                    _state.value.areas
-                }
-            }
-            vDef.await() to aDef.await()
         }
-        _state.value = _state.value.copy(visitors = visitorsList, areas = areasList)
+        val aDef = async {
+            try {
+                container.rides.areas()
+            } catch (_: ApiException) {
+                _state.value.areas
+            }
+        }
+        vDef.await() to aDef.await()
     }
 
-    fun createVisitor(req: CreateVisitorPassReq) {
+    fun clearVisitorError() {
+        _state.value = _state.value.copy(visitorError = null)
+    }
+
+    fun createVisitor(req: CreateVisitorPassReq, onSuccess: () -> Unit = {}) {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, message = null)
+        _state.value = _state.value.copy(busy = true, message = null, visitorError = null)
         viewModelScope.launch {
             try {
                 val res = container.events.createVisitor(id, req)
-                refreshVisitorsAndAreas()
+                val (vList, aList) = fetchVisitorsAndAreas()
+                _state.value = _state.value.copy(visitors = vList, areas = aList)
                 reloadDetail()
                 _state.value = _state.value.copy(visitorSharePair = req.name to container.webUrl(res.url))
+                onSuccess()
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(message = e.message)
+                _state.value = _state.value.copy(visitorError = e.message)
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _state.value = _state.value.copy(busy = false)
             }
@@ -435,7 +452,8 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
         viewModelScope.launch {
             try {
                 val res = container.events.reissueVisitor(pass.id)
-                refreshVisitorsAndAreas()
+                val (vList, aList) = fetchVisitorsAndAreas()
+                _state.value = _state.value.copy(visitors = vList, areas = aList)
                 reloadDetail()
                 _state.value = _state.value.copy(visitorSharePair = pass.name to container.webUrl(res.url))
             } catch (e: ApiException) {
@@ -452,7 +470,8 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
         viewModelScope.launch {
             try {
                 container.events.revokeVisitor(passId)
-                refreshVisitorsAndAreas()
+                val (vList, aList) = fetchVisitorsAndAreas()
+                _state.value = _state.value.copy(visitors = vList, areas = aList)
                 reloadDetail()
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(message = e.message)
@@ -484,7 +503,13 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
                 reloadDetail()
                 _state.value = _state.value.copy(driveRequests = list, message = doneMsg)
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(message = e.message)
+                val fresh = runSuspendCatching { container.rides.driverRequests(eventId = id) }.getOrNull()
+                _state.value = _state.value.copy(
+                    driveRequests = fresh ?: _state.value.driveRequests,
+                    message = e.message,
+                )
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _state.value = _state.value.copy(busy = false)
             }
@@ -493,7 +518,7 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
 
     fun openPostEventReimb() {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, message = null)
+        _state.value = _state.value.copy(busy = true, message = null, postEventError = null)
         viewModelScope.launch {
             try {
                 val resp = container.events.postEventDrivers(id)
@@ -507,22 +532,25 @@ class EventDetailViewModel(private val container: AppContainer, private val id: 
     }
 
     fun closePostEventReimb() {
-        _state.value = _state.value.copy(postEventOpen = false)
+        _state.value = _state.value.copy(postEventOpen = false, postEventError = null)
     }
 
     fun submitPostEventReimb(req: PostEventReimbursementsReq, formatDone: (Int, Long) -> String) {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, message = null)
+        _state.value = _state.value.copy(busy = true, message = null, postEventError = null)
         viewModelScope.launch {
             try {
                 val resp = container.events.createPostEventReimbursements(id, req)
                 reloadDetail()
                 _state.value = _state.value.copy(
                     postEventOpen = false,
+                    postEventError = null,
                     message = formatDone(resp.createdCount, resp.totalCents),
                 )
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(message = e.message)
+                _state.value = _state.value.copy(postEventError = e.message)
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _state.value = _state.value.copy(busy = false)
             }

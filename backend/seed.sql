@@ -19,7 +19,8 @@ VALUES
     ('audit_retention_days', '730'),
     ('chat_retention_days', '180'),
     ('max_live_drivers', '10'),
-    ('session_timeout_mins', '15')
+    ('session_timeout_mins', '15'),
+    ('seasonal_theme', 'normal')
 ON CONFLICT (key) DO NOTHING;
 
 -- 2. Canonical pickup & service areas (IDs 1..=5 default fare areas, 6..=13 PJ/KL areas)

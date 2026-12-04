@@ -1,8 +1,11 @@
 package org.pjstatecm.graceride
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import app.cash.turbine.test
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -41,6 +44,11 @@ class PerformanceRegressionTest {
     private lateinit var server: MockWebServer
     private lateinit var store: InMemoryStore
     private lateinit var container: AppContainer
+    private val trackedViewModels = mutableListOf<ViewModel>()
+    private val extraContainers = mutableListOf<AppContainer>()
+
+    private fun <T : ViewModel> trackVm(vm: T): T = vm.also { trackedViewModels += it }
+    private fun trackContainer(c: AppContainer): AppContainer = c.also { extraContainers += it }
 
     @Before fun setup() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -51,7 +59,11 @@ class PerformanceRegressionTest {
     }
 
     @After fun teardown() {
-        runCatching { server.shutdown() }
+        trackedViewModels.forEach { runCatching { it.viewModelScope.cancel() } }
+        trackedViewModels.clear()
+        extraContainers.forEach { it.shutdownForTest() }
+        extraContainers.clear()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 
@@ -94,7 +106,7 @@ class PerformanceRegressionTest {
 
     @Test fun appContainerCachesLangAndSendsUpdatedAcceptLanguageHeader() = runBlocking {
         val countingStore = CountingSecureStore(InMemoryStore())
-        val appContainer = AppContainer(null, countingStore, defaultBaseUrl = server.url("/").toString())
+        val appContainer = trackContainer(AppContainer(null, countingStore, defaultBaseUrl = server.url("/").toString()))
 
         val readsBefore = countingStore.getCalls.get()
         appContainer.lang = "zh"
@@ -150,7 +162,7 @@ class PerformanceRegressionTest {
             }
         }
 
-        val rideNewVm = RideNewViewModel(container, 20L, initialProxy = false)
+        val rideNewVm = trackVm(RideNewViewModel(container, 20L, initialProxy = false))
         val state = rideNewVm.state.awaitUntil { !it.loading && it.event != null }
         assertEquals(1, state.areas.size)
         assertTrue("Expected concurrent init fetches on RideNewViewModel, saw max=${maxConcurrent.get()}", maxConcurrent.get() >= 2)
@@ -179,7 +191,7 @@ class PerformanceRegressionTest {
             }
         }
 
-        val savedVm = SavedAddressesViewModel(container)
+        val savedVm = trackVm(SavedAddressesViewModel(container))
         val savedState = savedVm.state.awaitUntil { !it.loading }
         assertEquals(1, savedState.places.size)
         assertTrue("Expected concurrent fetches on SavedAddressesViewModel, saw max=${maxConcurrent.get()}", maxConcurrent.get() >= 2)
@@ -222,7 +234,7 @@ class PerformanceRegressionTest {
             }
         }
 
-        val vm = HomeViewModel(container)
+        val vm = trackVm(HomeViewModel(container))
         assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
         // Overlapping refresh must cancel the stale init job before releasing the slow first call.
         vm.refresh()
@@ -241,7 +253,7 @@ class PerformanceRegressionTest {
         val secondServer = MockWebServer()
         secondServer.start()
         try {
-            val container = AppContainer(null, InMemoryStore(), defaultBaseUrl = server.url("/").toString())
+            val container = trackContainer(AppContainer(null, InMemoryStore(), defaultBaseUrl = server.url("/").toString()))
             val ridesRepo = container.rides
             val authRepo = container.auth
 
@@ -294,7 +306,7 @@ class PerformanceRegressionTest {
 
         val closedUrl = server.url("/").toString()
         server.shutdown()
-        val coldContainer = AppContainer(null, store, defaultBaseUrl = closedUrl)
+        val coldContainer = trackContainer(AppContainer(null, store, defaultBaseUrl = closedUrl))
         coldContainer.auth.refresh()
         val coldState = coldContainer.auth.state.value
         assertTrue(coldState is org.pjstatecm.graceride.data.repo.AuthState.Locked)

@@ -129,6 +129,58 @@ class AppContainer internal constructor(
         _themeMode.value = normalized
     }
 
+    private val _serverSeasonalTheme = MutableStateFlow(
+        (uiPrefs?.getString("server_seasonal_theme", null) ?: storeOverride?.getString("server_seasonal_theme"))
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it in SEASONAL_THEMES }
+            ?: "normal",
+    )
+    val serverSeasonalTheme: StateFlow<String> = _serverSeasonalTheme.asStateFlow()
+
+    fun setServerSeasonalTheme(raw: String?) {
+        val normalized = raw?.trim()?.lowercase()?.takeIf { it in SEASONAL_THEMES } ?: "normal"
+        val changed = _serverSeasonalTheme.value != normalized
+        if (uiPrefs != null) {
+            uiPrefs.edit { putString("server_seasonal_theme", normalized) }
+        } else {
+            secureStore.putString("server_seasonal_theme", normalized)
+        }
+        _serverSeasonalTheme.value = normalized
+        if (changed && normalized != "normal") {
+            triggerSeasonalBurst()
+        }
+    }
+
+    private val _seasonalEffects = MutableStateFlow(
+        uiPrefs?.getBoolean("seasonal_effects", true)
+            ?: (storeOverride?.getString("seasonal_effects") != "0"),
+    )
+    val seasonalEffects: StateFlow<Boolean> = _seasonalEffects.asStateFlow()
+
+    private val _seasonalBurstNonce = MutableStateFlow(0)
+    val seasonalBurstNonce: StateFlow<Int> = _seasonalBurstNonce.asStateFlow()
+
+    fun triggerSeasonalBurst() {
+        _seasonalBurstNonce.value += 1
+    }
+
+    fun setSeasonalEffects(enabled: Boolean) {
+        if (uiPrefs != null) {
+            uiPrefs.edit { putBoolean("seasonal_effects", enabled) }
+        } else {
+            secureStore.putString("seasonal_effects", if (enabled) "1" else "0")
+        }
+        _seasonalEffects.value = enabled
+    }
+
+    suspend fun refreshSeasonalTheme() {
+        runSuspendCatching { api.getTheme() }
+            .getOrNull()
+            ?.seasonalTheme
+            ?.let { setServerSeasonalTheme(it) }
+    }
+
     private val _textScale = MutableStateFlow(
         (uiPrefs?.getString("text_scale", null) ?: storeOverride?.getString("text_scale"))
             ?.takeIf { it in TEXT_SCALE_MODES }
@@ -258,6 +310,13 @@ class AppContainer internal constructor(
                     prefs.edit { putString("theme_mode", saved) }
                     _themeMode.value = saved
                 }
+            }
+            if (!prefs.contains("server_seasonal_theme")) {
+                secureStore.getString("server_seasonal_theme")?.trim()?.lowercase()
+                    ?.takeIf { it in SEASONAL_THEMES }?.let { saved ->
+                        prefs.edit { putString("server_seasonal_theme", saved) }
+                        _serverSeasonalTheme.value = saved
+                    }
             }
             if (BuildConfig.DEBUG && !prefs.contains("base_url_override")) {
                 secureStore.getString("base_url_override")?.let { saved ->
@@ -463,6 +522,8 @@ class AppContainer internal constructor(
         hideLockDetailsProvider = { secureStore.getString("notif_hide_lock_details") == "1" },
         store = secureStore,
         biometric = biometric,
+        networkMonitor = networkMonitor,
+        onThemeChanged = { setServerSeasonalTheme(it) },
     )
 
     private fun rebuildApi() {
@@ -480,6 +541,7 @@ class AppContainer internal constructor(
 
     companion object {
         private val THEME_MODES = setOf("system", "light", "dark")
+        private val SEASONAL_THEMES = setOf("normal", "christmas", "hari_raya", "chinese_new_year", "deepavali")
         private val TEXT_SCALE_MODES = setOf("normal", "large", "xl")
         private val NAV_APP_MODES = setOf("ask", "waze", "google")
         private val TRANSIENT_MEDIA_DIRS = listOf("image_cache", "shared_exports", "shared_plans", "shared_avatars")

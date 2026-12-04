@@ -209,7 +209,6 @@ class AdminMembersAndAnnouncementsAndroidTest {
             .performTextInput("Meet at 8am")
         compose.onAllNodesWithText(res(R.string.announcements_publish_fab))
             .onLast()
-            .performScrollTo()
             .performClick()
         waitForText(res(R.string.announcements_notify_all_confirm_title))
         compose.onAllNodesWithText(res(R.string.announcements_publish_fab)).onLast().performClick()

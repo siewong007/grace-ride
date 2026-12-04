@@ -34,6 +34,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalView
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
+import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Accessible
@@ -110,6 +114,7 @@ import org.pjstatecm.graceride.data.api.PlanVisitorDto
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.Assistance
+import org.pjstatecm.graceride.domain.DriverLoad
 import org.pjstatecm.graceride.domain.PlanDraftDiffSummary
 import org.pjstatecm.graceride.domain.EffectiveVisitor
 import org.pjstatecm.graceride.domain.KlTime
@@ -166,11 +171,12 @@ fun PlanTransportScreen(
         showExitGuard = true
     }
 
-    // 3-minute lease lock heartbeat while editing our draft and screen is STARTED.
+    // Renew lease lock immediately on foreground resume, then every 3 minutes while STARTED.
     val activeDraft = state.activeDraft
     LaunchedEffect(lifecycleOwner, activeDraft?.id, activeDraft?.lockIsMine) {
         if (activeDraft == null || !activeDraft.lockIsMine) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            vm.renewLock()
             while (true) {
                 delay(180_000L)
                 vm.renewLock()
@@ -209,11 +215,13 @@ fun PlanTransportScreen(
     }
 
     val plan = state.plan
-    val effectiveVisitors = remember(plan?.visitors, state.draftVisitors, state.activeDraftId) {
+    val driversById = remember(plan?.drivers) { plan?.drivers?.associateBy { it.id }.orEmpty() }
+    val effectiveVisitors = remember(plan?.visitors, state.draftVisitors, state.activeDraftId, driversById) {
         if (plan == null) emptyList()
-        else if (state.activeDraftId == null) PlanLogic.mergeEffectiveVisitors(plan.visitors, emptyList())
-        else PlanLogic.mergeEffectiveVisitors(plan.visitors, state.draftVisitors)
+        else if (state.activeDraftId == null) PlanLogic.mergeEffectiveVisitors(plan.visitors, emptyList(), driversById)
+        else PlanLogic.mergeEffectiveVisitors(plan.visitors, state.draftVisitors, driversById)
     }
+    val view = LocalView.current
     val isLead = plan?.canApprove == true || currentMe?.canApprovePlan() == true
     val changes = remember(plan?.rides, state.assign) {
         if (plan == null) emptyList() else PlanLogic.changesOf(plan.rides, state.assign)
@@ -295,7 +303,8 @@ fun PlanTransportScreen(
                                             returnLabel = exportReturn,
                                             unassignedLabel = exportUnassigned,
                                         )
-                                        PlanImageExporter.launchShareIntent(context, uri, exportTitle)
+                                        val shareLaunched = PlanImageExporter.launchShareIntent(context, uri, exportTitle)
+                                        if (!shareLaunched) vm.reportMessage(exportFailedText)
                                     }.onFailure {
                                         vm.reportMessage(exportFailedText)
                                     }
@@ -309,7 +318,7 @@ fun PlanTransportScreen(
                                 Icon(Icons.Outlined.Image, contentDescription = stringResource(R.string.plan_action_export_png))
                             }
                         }
-                        if (isLead) {
+                        if (isLead && plan.event.status in setOf("published", "finished")) {
                             IconButton(onClick = { vm.openPostEventSheet() }) {
                                 Icon(Icons.Outlined.Payments, contentDescription = stringResource(R.string.plan_action_post_event))
                             }
@@ -359,8 +368,11 @@ fun PlanTransportScreen(
                 val unassigned = remember(filteredRides, state.assign) {
                     filteredRides.filter { state.assign[it.id] == null }
                 }
-                val lastMatchCount = remember(plan.rides, state.assign, driversById) {
-                    val (_, count) = PlanLogic.applyLastTime(plan.rides, state.assign, driversById)
+                val ridesByDriverId = remember(filteredRides, state.assign) {
+                    filteredRides.filter { state.assign[it.id] != null }.groupBy { state.assign[it.id] }
+                }
+                val lastMatchCount = remember(plan.rides, state.assign, driversById, effectiveVisitors) {
+                    val (_, count) = PlanLogic.applyLastTime(plan.rides, state.assign, driversById, effectiveVisitors)
                     count
                 }
                 val canEditVisitorsLive = state.activeDraftId == null && (plan.visitors.any { it.canEdit } || isLead)
@@ -485,8 +497,10 @@ fun PlanTransportScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     modifier = Modifier.weight(1f),
                                                 )
-                                                TextButton(onClick = { vm.takeOverLock() }, enabled = !state.lockBusy) {
-                                                    Text(stringResource(R.string.plan_lock_takeover))
+                                                if (isLead) {
+                                                    TextButton(onClick = { vm.takeOverLock() }, enabled = !state.lockBusy) {
+                                                        Text(stringResource(R.string.plan_lock_takeover))
+                                                    }
                                                 }
                                             }
                                         }
@@ -581,7 +595,7 @@ fun PlanTransportScreen(
                                 )
                             }
                             items(plan.drivers, key = { "plan-drv-${it.id}" }) { driver ->
-                                val assignedHere = filteredRides.filter { state.assign[it.id] == driver.id }
+                                val assignedHere = ridesByDriverId[driver.id].orEmpty()
                                 val unassignFmt = stringResource(R.string.plan_unassigned_undo, "%s")
                                 PlanDriverCard(
                                     driver = driver,
@@ -589,19 +603,22 @@ fun PlanTransportScreen(
                                     allRides = plan.rides,
                                     assign = state.assign,
                                     driversById = driversById,
+                                    effectiveVisitors = effectiveVisitors,
                                     editable = state.isEditable,
                                     modifier = Modifier.animateItem(),
                                     onRideClick = { pickerRide = it },
                                     onUnassign = { ride ->
-                                        vm.assignRide(ride.id, null)
-                                        scope.launch {
-                                            val res = snackbar.showSnackbar(
-                                                message = String.format(unassignFmt, ride.passenger.name),
-                                                actionLabel = undoLabel,
-                                                duration = SnackbarDuration.Short,
-                                            )
-                                            if (res == SnackbarResult.ActionPerformed) {
-                                                vm.undo()
+                                        vm.assignRide(ride.id, null) {
+                                            UiHaptics.tick(view)
+                                            scope.launch {
+                                                val res = snackbar.showSnackbar(
+                                                    message = String.format(unassignFmt, ride.passenger.name),
+                                                    actionLabel = undoLabel,
+                                                    duration = SnackbarDuration.Short,
+                                                )
+                                                if (res == SnackbarResult.ActionPerformed) {
+                                                    vm.undo()
+                                                }
                                             }
                                         }
                                     },
@@ -610,7 +627,7 @@ fun PlanTransportScreen(
                         }
 
                         // Visitors (live or staged inside active draft)
-                        item {
+                        item(key = "visitors-header") {
                             PlanVisitorsHeader(
                                 count = effectiveVisitors.count { it.draftOp != "delete" },
                                 canEdit = canEditVisitorsLive || canEditVisitorsDraft,
@@ -636,6 +653,9 @@ fun PlanTransportScreen(
                                     } else if (visitor.liveVisitorId != null) {
                                         vm.deleteLiveVisitor(visitor.liveVisitorId)
                                     }
+                                },
+                                onRestore = visitor.liveVisitorId?.let { lid ->
+                                    { vm.restoreStagedVisitorDelete(lid) }
                                 },
                                 onSpecialReimb = {
                                     visitor.liveSource?.let { specialReimbTarget = it }
@@ -704,6 +724,7 @@ fun PlanTransportScreen(
             ride = currentPickerRide,
             plan = plan,
             assign = state.assign,
+            effectiveVisitors = effectiveVisitors,
             onSelect = { driverId ->
                 vm.assignRide(currentPickerRide.id, driverId)
                 pickerRide = null
@@ -729,6 +750,7 @@ fun PlanTransportScreen(
             loading = state.postEventLoading,
             busy = state.postEventBusy,
             data = state.postEventData,
+            errorMessage = state.postEventError,
             onSubmit = vm::submitPostEventClaims,
             onDismiss = vm::closePostEventSheet,
         )
@@ -763,17 +785,18 @@ fun PlanTransportScreen(
     }
 
     if (showApproveConfirm && plan != null) {
-        val diffCount = remember(plan.rides, state.assign, state.draftVisitors) {
+        val diffSummaryConfirm = remember(plan.rides, state.assign, state.draftVisitors) {
             PlanLogic.summarizeDraftDiff(
                 plan.rides,
                 PlanLogic.draftEntries(plan.rides, state.assign),
                 state.draftVisitors,
-            ).assignmentChanges
+            )
         }
         AlertDialog(
             onDismissRequest = { showApproveConfirm = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.plan_approve_confirm_title)) },
-            text = { Text(stringResource(R.string.plan_approve_confirm_body, diffCount)) },
+            text = { Text(stringResource(R.string.plan_approve_confirm_body, diffSummaryConfirm.totalChanges)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -814,6 +837,9 @@ fun PlanTransportScreen(
             initial = editingVisitor,
             areas = state.areas,
             drivers = plan.drivers,
+            allRides = plan.rides,
+            assign = state.assign,
+            effectiveVisitors = effectiveVisitors,
             onDismiss = { showVisitorDialog = false },
             onSave = { name, phone, notes, area, address, seats, leg, driver ->
                 val cur = editingVisitor
@@ -838,7 +864,9 @@ fun PlanTransportScreen(
             visitor = visitor,
             onDismiss = { specialReimbTarget = null },
             onSubmit = { amountCents, reason ->
-                vm.submitSpecialReimbursement(visitor.id, visitor.specialReimbursement?.id, amountCents, reason)
+                val existing = visitor.specialReimbursement
+                val existingId = if (existing?.status == "returned") existing.id else null
+                vm.submitSpecialReimbursement(visitor.id, existingId, amountCents, reason)
                 specialReimbTarget = null
             },
         )
@@ -867,8 +895,8 @@ private fun PlanBottomActionDock(
         activeDraft.status in setOf("draft", "returned") &&
         (isLead || activeDraft.createdBy?.id == currentUserId)
     val canEditDraft = activeDraft != null &&
-        activeDraft.status in setOf("draft", "returned") &&
-        !state.lockedByOther
+        !state.lockedByOther &&
+        (activeDraft.status in setOf("draft", "returned") || (isLead && activeDraft.status == "pending_approval"))
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1013,7 +1041,8 @@ private fun PlanRideCard(
     val c = LocalStatusColors.current
     val legLabel = stringResource(if (ride.leg == "return") R.string.plan_leg_return else R.string.plan_leg_outbound)
     OutlinedCard(
-        onClick = { if (editable) onClick() },
+        onClick = onClick,
+        enabled = editable,
         modifier = modifier.fillMaxWidth(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1151,17 +1180,22 @@ private fun PlanDriverCard(
     allRides: List<PlanRideDto>,
     assign: Map<Long, Long?>,
     driversById: Map<Long, PlanDriverDto>,
+    effectiveVisitors: List<EffectiveVisitor>,
     editable: Boolean,
     modifier: Modifier = Modifier,
     onRideClick: (PlanRideDto) -> Unit,
     onUnassign: (PlanRideDto) -> Unit,
 ) {
-    val outboundLoad = remember(driver.id, allRides, assign) {
-        PlanLogic.driverLoad(driver.id, "outbound", allRides, assign, driversById)
+    val outboundLoad = remember(driver.id, allRides, assign, effectiveVisitors) {
+        PlanLogic.driverLoad(driver.id, "outbound", allRides, assign, driversById, effectiveVisitors)
     }
-    val returnLoad = remember(driver.id, allRides, assign) {
-        PlanLogic.driverLoad(driver.id, "return", allRides, assign, driversById)
+    val returnLoad = remember(driver.id, allRides, assign, effectiveVisitors) {
+        PlanLogic.driverLoad(driver.id, "return", allRides, assign, driversById, effectiveVisitors)
     }
+    val externalEventsSeats = maxOf(
+        driver.otherOutboundSeats ?: driver.otherSeats ?: 0L,
+        driver.otherReturnSeats ?: 0L,
+    )
     OutlinedCard(
         modifier.fillMaxWidth(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1186,6 +1220,13 @@ private fun PlanDriverCard(
                             "$model${driver.vehicle.plate?.let { " · $it" }.orEmpty()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (externalEventsSeats > 0L) {
+                        Text(
+                            stringResource(R.string.traffic_plan_other_events_seats, externalEventsSeats.toInt()),
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = LocalStatusColors.current.warning,
                         )
                     }
                 }
@@ -1217,7 +1258,8 @@ private fun PlanDriverCard(
                 assignedRides.forEach { ride ->
                     val legTag = stringResource(if (ride.leg == "return") R.string.plan_leg_return else R.string.plan_leg_outbound)
                     Surface(
-                        onClick = { if (editable) onRideClick(ride) },
+                        onClick = { onRideClick(ride) },
+                        enabled = editable,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
@@ -1271,37 +1313,44 @@ private fun PlanDriverPickerSheet(
     ride: PlanRideDto,
     plan: PlanDataDto,
     assign: Map<Long, Long?>,
+    effectiveVisitors: List<EffectiveVisitor>,
     onSelect: (Long?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var fitsOnly by remember { mutableStateOf(false) }
     val driversById = remember(plan.drivers) { plan.drivers.associateBy { it.id } }
-    val ranked = remember(plan.drivers, ride, plan.rides, assign, query, fitsOnly) {
+    val fitsByDriver = remember(plan.drivers, ride, plan.rides, assign, effectiveVisitors) {
+        plan.drivers.associate { it.id to PlanLogic.fits(it, ride, plan.rides, assign, driversById, effectiveVisitors) }
+    }
+    val loadByDriver = remember(plan.drivers, ride.leg, plan.rides, assign, effectiveVisitors) {
+        plan.drivers.associate { it.id to PlanLogic.driverLoad(it.id, ride.leg, plan.rides, assign, driversById, effectiveVisitors) }
+    }
+    val ranked = remember(plan.drivers, ride, fitsByDriver, loadByDriver, query, fitsOnly) {
         val q = query.trim()
         plan.drivers
             .filter { d ->
                 val matchesQ = q.isEmpty() ||
                     d.name.contains(q, ignoreCase = true) ||
                     d.vehicle?.model?.contains(q, ignoreCase = true) == true
-                val matchesFits = !fitsOnly || PlanLogic.fits(d, ride, plan.rides, assign, driversById)
+                val matchesFits = !fitsOnly || fitsByDriver[d.id] == true
                 matchesQ && matchesFits
             }
             .sortedWith(
-                compareByDescending<PlanDriverDto> { PlanLogic.fits(it, ride, plan.rides, assign, driversById) }
+                compareByDescending<PlanDriverDto> { fitsByDriver[it.id] == true }
                     .thenByDescending { ride.last?.driverId == it.id }
                     .thenByDescending { PlanLogic.servesArea(ride, it) }
-                    .thenBy { PlanLogic.driverLoad(it.id, ride.leg, plan.rides, assign, driversById).seats },
+                    .thenBy { loadByDriver[it.id]?.seats ?: 0L },
             )
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val c = LocalStatusColors.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .navigationBarsPadding()
                 .padding(horizontal = Spacing.md)
                 .padding(bottom = Spacing.md)
                 .heightIn(max = 560.dp),
@@ -1359,11 +1408,11 @@ private fun PlanDriverPickerSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(ranked, key = { "pick-${it.id}" }) { d ->
-                        val fits = PlanLogic.fits(d, ride, plan.rides, assign, driversById)
+                        val fits = fitsByDriver[d.id] == true
                         val sameArea = PlanLogic.servesArea(ride, d)
                         val isLast = ride.last?.driverId == d.id
                         val isCurrent = assign[ride.id] == d.id
-                        val load = PlanLogic.driverLoad(d.id, ride.leg, plan.rides, assign, driversById)
+                        val load = loadByDriver[d.id] ?: DriverLoad(0L, 0L)
                         val mismatchReason = when {
                             !PlanLogic.inGroup(ride, d) -> stringResource(R.string.plan_driver_reason_group)
                             !PlanLogic.vehicleCompatible(ride, d) -> stringResource(R.string.plan_driver_reason_access)
@@ -1460,10 +1509,10 @@ private fun ArrangeDiagnosisSheet(
     val ridesById = remember(plan.rides) { plan.rides.associateBy { it.id } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.md)
                 .padding(bottom = Spacing.md),
@@ -1496,7 +1545,7 @@ private fun ArrangeDiagnosisSheet(
                     }
                 }
             }
-            if (diag.approximate) {
+            if (diag.approximate > 0) {
                 CalloutBanner(
                     icon = Icons.Outlined.WarningAmber,
                     text = stringResource(R.string.plan_arrange_approx),
@@ -1519,9 +1568,10 @@ private fun NewDraftDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = secureDialogProperties(),
         title = { Text(stringResource(R.string.plan_new_draft)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Column(Modifier.imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
@@ -1574,7 +1624,7 @@ private fun DraftBaseOptionCard(
                 .padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RadioButton(selected = selected, onClick = onClick)
+            RadioButton(selected = selected, onClick = null)
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         }
     }

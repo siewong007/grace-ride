@@ -65,7 +65,7 @@ class TrafficAdminAndDraftsTest {
 
     @After
     fun teardown() {
-        server.shutdown()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 

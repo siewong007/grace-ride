@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -16,12 +17,15 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
 import org.pjstatecm.graceride.data.api.Announcement
 import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.CreateAnnouncementReq
 import org.pjstatecm.graceride.data.api.GroupDto
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.UpdateAnnouncementReq
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.MemberAdminRules
 import org.pjstatecm.graceride.notifications.RealtimeEvent
@@ -43,6 +47,7 @@ data class AnnouncementsUiState(
     val pinnedOnly: Boolean = false,
     val loading: Boolean = true,
     val refreshing: Boolean = false,
+    val offline: Boolean = false,
     val error: String? = null,
     val busy: Boolean = false,
     val busyId: Long? = null,
@@ -63,6 +68,7 @@ class AnnouncementsViewModel(
     )
     val state: StateFlow<AnnouncementsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var previousManageMode: Boolean? = null
 
     init {
         load(silent = false)
@@ -91,12 +97,17 @@ class AnnouncementsViewModel(
         }
     }
 
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
     fun refresh() = load(silent = false)
 
     fun setManageMode(enabled: Boolean) {
         val me = _state.value.me ?: container.auth.me
         val next = enabled && (me?.can("admin_announcements") == true)
         if (next == _state.value.manageMode) return
+        previousManageMode = _state.value.manageMode
         _state.update { it.copy(manageMode = next) }
         load(silent = false)
     }
@@ -129,26 +140,66 @@ class AnnouncementsViewModel(
                         container.community.announcements(manage = if (manage) true else null)
                     }
                     val groupsDef = if (me?.can("admin_announcements", "create") == true) {
-                        async { runCatching { container.community.groups() }.getOrNull() }
+                        async { runSuspendCatching { container.community.groups() }.getOrNull() }
                     } else {
                         null
                     }
                     annDef.await() to groupsDef?.await()
                 }
+                if (me != null) {
+                    withContext(Dispatchers.IO) {
+                        container.offlineCache.write(
+                            me.id,
+                            "announcements_manage_$manage",
+                            list,
+                            ListSerializer(Announcement.serializer()),
+                        )
+                    }
+                }
+                previousManageMode = null
                 _state.update { cur ->
                     cur.copy(
                         items = list,
                         groups = groupsList ?: cur.groups,
                         loading = false,
                         refreshing = false,
+                        offline = false,
                         error = null,
                     )
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: ApiException) {
+                val isOffline = e.status == 0
+                val cached = if (isOffline && me != null && _state.value.items.isEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        container.offlineCache.read(
+                            me.id,
+                            "announcements_manage_$manage",
+                            ListSerializer(Announcement.serializer()),
+                        )?.data
+                    }
+                } else {
+                    null
+                }
+                val revertedManage = previousManageMode ?: _state.value.manageMode
+                previousManageMode = null
                 _state.update { cur ->
                     cur.copy(
+                        manageMode = revertedManage,
+                        items = cached ?: cur.items,
+                        loading = false,
+                        refreshing = false,
+                        offline = isOffline,
+                        error = if (!silent || cur.items.isEmpty()) e.message else null,
+                    )
+                }
+            } catch (e: Exception) {
+                val revertedManage = previousManageMode ?: _state.value.manageMode
+                previousManageMode = null
+                _state.update { cur ->
+                    cur.copy(
+                        manageMode = revertedManage,
                         loading = false,
                         refreshing = false,
                         error = if (!silent || cur.items.isEmpty()) e.message else null,

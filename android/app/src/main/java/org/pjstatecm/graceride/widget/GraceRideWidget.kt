@@ -5,15 +5,19 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.edit
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.Button
+import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionSendBroadcast
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
@@ -32,7 +36,6 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.color.ColorProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import org.pjstatecm.graceride.GraceRideApp
@@ -107,6 +110,7 @@ object WidgetSnapshotStore {
         nextEvent: EventItem?,
         hideLockDetails: Boolean = false,
         store: SecureStore? = null,
+        nextDrive: Ride? = null,
     ) {
         if (!signedIn) {
             clear(context, store)
@@ -119,27 +123,36 @@ object WidgetSnapshotStore {
             "en" -> Locale.ENGLISH
             else -> Locale.getDefault()
         }
+        val chosenRide = nextRide ?: nextDrive
         val summary = when {
-            nextRide != null -> {
-                val timeLabel = KlTime.display(nextRide.pickupAt, locale)
+            chosenRide != null -> {
+                val timeLabel = KlTime.display(chosenRide.pickupAt, locale)
+                val isDriverOnly = nextRide == null
                 val dest = if (hideLockDetails) {
                     ctx.getString(R.string.widget_next_ride)
                 } else {
-                    nextRide.event?.title ?: nextRide.destination.ifBlank { nextRide.area.name }
+                    chosenRide.event?.title ?: chosenRide.destination.ifBlank { chosenRide.area.name }
                 }
                 WidgetSummary(
                     signedIn = true,
                     isRide = true,
-                    rideId = nextRide.id,
-                    scheduledAt = nextRide.pickupAt,
+                    rideId = chosenRide.id,
+                    scheduledAt = chosenRide.pickupAt,
                     badge = ctx.getString(R.string.widget_next_ride),
                     title = dest,
-                    subtitle = if (hideLockDetails) timeLabel else "$timeLabel · ${nextRide.statusLabel(ctx)}",
+                    subtitle = if (hideLockDetails) {
+                        timeLabel
+                    } else if (isDriverOnly) {
+                        "$timeLabel · ${chosenRide.passenger.name} · ${chosenRide.statusLabel(ctx)}"
+                    } else {
+                        "$timeLabel · ${chosenRide.statusLabel(ctx)}"
+                    },
                     showReadyButton = !hideLockDetails &&
-                        nextRide.viewer.isPassenger &&
-                        nextRide.status == "confirmed" &&
-                        nextRide.readinessStatus != "ready",
-                    readiness = nextRide.readinessStatus,
+                        !isDriverOnly &&
+                        chosenRide.viewer.isPassenger &&
+                        chosenRide.status == "confirmed" &&
+                        chosenRide.readinessStatus != "ready",
+                    readiness = chosenRide.readinessStatus,
                 )
             }
             nextEvent != null -> {
@@ -165,7 +178,8 @@ object WidgetSnapshotStore {
     fun markReadyLocally(context: Context, rideId: Long, status: String, store: SecureStore? = null) {
         val cur = load(context, store)
         if (!cur.signedIn || cur.rideId != rideId) return
-        saveSummary(context, cur.copy(showReadyButton = false, readiness = status), store)
+        val nextShowReady = if (status == "ready") false else cur.showReadyButton
+        saveSummary(context, cur.copy(showReadyButton = nextShowReady, readiness = status), store)
     }
 
     fun freshForDisplay(summary: WidgetSummary): WidgetSummary {
@@ -174,7 +188,7 @@ object WidgetSnapshotStore {
         val now = KlTime.now()
         return when {
             summary.isRide && now.isAfter(dt.plusHours(6)) -> WidgetSummary(signedIn = true)
-            summary.isRide && now.isAfter(dt.plusHours(2)) -> summary.copy(showReadyButton = false)
+            summary.isRide && now.isAfter(dt.plusHours(3)) -> summary.copy(showReadyButton = false)
             !summary.isRide && now.isAfter(dt.plusHours(12)) -> WidgetSummary(signedIn = true)
             else -> summary
         }
@@ -199,10 +213,31 @@ object WidgetSnapshotStore {
 
 class GraceRideWidget : GlanceAppWidget() {
 
+    override val sizeMode: SizeMode = SizeMode.Responsive(
+        setOf(
+            DpSize(140.dp, 80.dp),
+            DpSize(240.dp, 110.dp),
+            DpSize(300.dp, 180.dp),
+        ),
+    )
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val summary = WidgetSnapshotStore.freshForDisplay(WidgetSnapshotStore.load(context))
-        val lang = (context.applicationContext as? GraceRideApp)?.container?.lang
+        val rawSummary = WidgetSnapshotStore.freshForDisplay(WidgetSnapshotStore.load(context))
+        val container = (context.applicationContext as? GraceRideApp)?.container
+        val lang = container?.lang
         val ctx = NotificationHelper.localizedContext(context, lang)
+        val hideLockDetails = runCatching {
+            container?.secureStore?.getString("notif_hide_lock_details") == "1"
+        }.getOrDefault(false)
+        val summary = if (hideLockDetails && rawSummary.signedIn && rawSummary.title.isNotBlank()) {
+            rawSummary.copy(
+                badge = ctx.getString(if (rawSummary.isRide) R.string.widget_next_ride else R.string.widget_next_event),
+                title = ctx.getString(if (rawSummary.isRide) R.string.widget_next_ride else R.string.widget_next_event),
+                showReadyButton = false,
+            )
+        } else {
+            rawSummary
+        }
         provideContent {
             GlanceTheme {
                 WidgetContent(context, ctx, summary)
@@ -212,6 +247,8 @@ class GraceRideWidget : GlanceAppWidget() {
 
     @Composable
     private fun WidgetContent(baseContext: Context, ctx: Context, summary: WidgetSummary) {
+        val widgetSize = LocalSize.current
+        val isCompact = widgetSize.height < 100.dp || widgetSize.width < 180.dp
         val openLink = when {
             !summary.signedIn -> null
             summary.rideId != null -> "/rides/${summary.rideId}"
@@ -225,77 +262,87 @@ class GraceRideWidget : GlanceAppWidget() {
                 putExtra(NotificationHelper.EXTRA_NOTIF_TOKEN, NotificationHelper.internalToken(baseContext))
             }
         }
-        val cardBg = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF141517))
-        val inkPrimary = ColorProvider(day = Color(0xFF1A1A1A), night = Color(0xFFEDEDED))
-        val inkSecondary = ColorProvider(day = Color(0xFF6B6B6B), night = Color(0xFFA3A3A3))
-        val badgeBg = ColorProvider(day = Color(0xFFEEF3FB), night = Color(0xFF1A2A44))
-        val badgeText = ColorProvider(day = Color(0xFF1F5DB4), night = Color(0xFF7AA7EE))
-        val ctaBg = ColorProvider(day = Color(0xFF1F5DB4), night = Color(0xFF1F5DB4))
-        val ctaText = ColorProvider(day = Color.White, night = Color.White)
+        val colors = GlanceTheme.colors
 
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(cardBg)
+                .background(colors.surface)
                 .cornerRadius(16.dp)
                 .clickable(actionStartActivity(launchIntent))
-                .padding(14.dp),
+                .padding(if (isCompact) 10.dp else 14.dp),
             verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
             if (!summary.signedIn) {
                 Text(
                     text = ctx.getString(R.string.app_name),
-                    style = TextStyle(color = inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(color = colors.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold),
                 )
                 Spacer(GlanceModifier.height(4.dp))
                 Text(
                     text = ctx.getString(R.string.widget_signed_out),
-                    style = TextStyle(color = inkSecondary, fontSize = 13.sp),
+                    style = TextStyle(color = colors.onSurfaceVariant, fontSize = 13.sp),
                 )
             } else if (summary.title.isBlank()) {
                 Text(
                     text = ctx.getString(R.string.widget_empty_title),
-                    style = TextStyle(color = inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(color = colors.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold),
                 )
                 Spacer(GlanceModifier.height(4.dp))
                 Text(
                     text = ctx.getString(R.string.widget_empty_sub),
-                    style = TextStyle(color = inkSecondary, fontSize = 13.sp),
+                    style = TextStyle(color = colors.onSurfaceVariant, fontSize = 13.sp),
                 )
             } else {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Vertical.CenterVertically,
-                ) {
-                    Text(
-                        text = summary.badge.uppercase(),
-                        style = TextStyle(color = badgeText, fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                        modifier = GlanceModifier
-                            .background(badgeBg)
-                            .cornerRadius(8.dp)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                    Spacer(GlanceModifier.width(8.dp))
-                    Text(
-                        text = ctx.getString(R.string.app_name),
-                        style = TextStyle(color = inkSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                    )
+                if (!isCompact) {
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Vertical.CenterVertically,
+                    ) {
+                        Text(
+                            text = summary.badge.uppercase(),
+                            style = TextStyle(color = colors.onPrimaryContainer, fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            modifier = GlanceModifier
+                                .background(colors.primaryContainer)
+                                .cornerRadius(8.dp)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                        Spacer(GlanceModifier.width(8.dp))
+                        Text(
+                            text = ctx.getString(R.string.app_name),
+                            style = TextStyle(color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                        )
+                    }
+                    Spacer(GlanceModifier.height(6.dp))
                 }
-                Spacer(GlanceModifier.height(6.dp))
                 Text(
                     text = summary.title,
-                    style = TextStyle(color = inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    style = TextStyle(
+                        color = colors.onSurface,
+                        fontSize = if (isCompact) 14.sp else 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
                     maxLines = 1,
                 )
                 if (summary.subtitle.isNotBlank()) {
                     Spacer(GlanceModifier.height(2.dp))
                     Text(
                         text = summary.subtitle,
-                        style = TextStyle(color = inkSecondary, fontSize = 13.sp),
-                        maxLines = 2,
+                        style = TextStyle(color = colors.onSurfaceVariant, fontSize = if (isCompact) 12.sp else 13.sp),
+                        maxLines = if (isCompact) 1 else 2,
                     )
                 }
-                if (summary.showReadyButton && summary.rideId != null) {
+                if (!isCompact && summary.readiness == "ready") {
+                    Spacer(GlanceModifier.height(8.dp))
+                    Text(
+                        text = ctx.getString(R.string.widget_ready_done),
+                        style = TextStyle(color = colors.onSecondaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        modifier = GlanceModifier
+                            .background(colors.secondaryContainer)
+                            .cornerRadius(10.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                } else if (summary.showReadyButton && summary.rideId != null) {
                     Spacer(GlanceModifier.height(8.dp))
                     val readyIntent = ReadinessActionReceiver.createIntent(
                         context = baseContext,
@@ -303,14 +350,14 @@ class GraceRideWidget : GlanceAppWidget() {
                         status = "ready",
                         notifId = 0,
                     )
-                    Text(
+                    Button(
                         text = ctx.getString(R.string.widget_action_ready),
-                        style = TextStyle(color = ctaText, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                        modifier = GlanceModifier
-                            .background(ctaBg)
-                            .cornerRadius(10.dp)
-                            .clickable(actionSendBroadcast(readyIntent))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        onClick = actionSendBroadcast(readyIntent),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = colors.primary,
+                            contentColor = colors.onPrimary,
+                        ),
+                        modifier = GlanceModifier.height(44.dp),
                     )
                 }
             }

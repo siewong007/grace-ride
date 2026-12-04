@@ -6,7 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,7 @@ import org.pjstatecm.graceride.data.api.EventItem
 import org.pjstatecm.graceride.data.api.SettlementInReq
 import org.pjstatecm.graceride.data.api.SettlementItemInReq
 import org.pjstatecm.graceride.data.api.SettlementParticipantInReq
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.data.media.prepareImageUpload
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.Money
@@ -40,6 +43,7 @@ data class SettlementParticipantOpt(
 
 data class SettlementFormUiState(
     val loading: Boolean = true,
+    val uploadingQr: Boolean = false,
     val submitting: Boolean = false,
     val editingId: Long? = null,
     val existingStatus: String = "draft",
@@ -58,14 +62,15 @@ data class SettlementFormUiState(
     val error: String? = null,
     val savedId: Long? = null,
 ) {
-    val grossCents: Long get() = items.sumOf { Money.parseCents(it.amountText) ?: 0L }
-    val subsidyCents: Long get() = Money.parseCents(subsidyText) ?: 0L
+    val grossCents: Long get() = items.sumOf { Money.parseCentsStrict(it.amountText) ?: 0L }
+    val subsidyCents: Long get() = Money.parseCentsStrict(subsidyText) ?: 0L
+    val subsidyExceedsGross: Boolean get() = grossCents > 0L && subsidyCents > grossCents
     val netTotalCents: Long get() = (grossCents - subsidyCents).coerceAtLeast(0L)
     val selectedParticipants: List<SettlementParticipantOpt> get() = participants.filter { it.selected }
     val equalShareAmounts: List<Long> get() = Money.equalSplit(netTotalCents, selectedParticipants.size)
-    val customTotalCents: Long get() = selectedParticipants.sumOf { Money.parseCents(it.customAmountText) ?: 0L }
+    val customTotalCents: Long get() = selectedParticipants.sumOf { Money.parseCentsStrict(it.customAmountText) ?: 0L }
     val customAmountsValid: Boolean
-        get() = splitMode != "custom" || selectedParticipants.all { Money.parseCents(it.customAmountText) != null }
+        get() = splitMode != "custom" || selectedParticipants.all { Money.parseCentsStrict(it.customAmountText) != null }
     val isCustomBalanced: Boolean
         get() = splitMode != "custom" || (customAmountsValid && netTotalCents > 0L && customTotalCents == netTotalCents)
 }
@@ -79,6 +84,7 @@ class SettlementFormViewModel(
     val state: StateFlow<SettlementFormUiState> = _state.asStateFlow()
     private var nextLineKey = 2L
     private var createdDraftId: Long? = initialSettlementId
+    private var selectEventJob: Job? = null
 
     init {
         load()
@@ -93,30 +99,43 @@ class SettlementFormViewModel(
                         val dDef = async { container.finance.settlementDetail(initialSettlementId) }
                         val detailRes = dDef.await()
                         val sDef = async {
-                            runCatching { container.events.signups(detailRes.event.id) }.getOrDefault(emptyList())
+                            runSuspendCatching { container.events.signups(detailRes.event.id) }.getOrDefault(emptyList())
                         }
                         detailRes to sDef.await()
                     }
                     val existingMap = detail.shares.associateBy { it.userId }
                     val signupList = signups.filter { it.status == "going" }
+                    val signupUserIds = signupList.map { it.userId }.toSet()
                     val participants = if (signupList.isNotEmpty()) {
-                        signupList.map { su ->
+                        val fromSignups = signupList.map { su ->
                             val ex = existingMap[su.userId]
                             SettlementParticipantOpt(
                                 userId = su.userId,
                                 name = su.name,
                                 attended = (su.attended ?: 0L) == 1L,
                                 selected = ex != null,
-                                customAmountText = ex?.let { "%.2f".format(it.amountCents / 100.0) } ?: "",
+                                customAmountText = ex?.let { Money.plainDecimal(it.amountCents) } ?: "",
                             )
                         }
+                        val missingExisting = detail.shares
+                            .filter { it.userId !in signupUserIds }
+                            .map { sh ->
+                                SettlementParticipantOpt(
+                                    userId = sh.userId,
+                                    name = sh.name,
+                                    attended = false,
+                                    selected = true,
+                                    customAmountText = Money.plainDecimal(sh.amountCents),
+                                )
+                            }
+                        fromSignups + missingExisting
                     } else {
                         detail.shares.map { sh ->
                             SettlementParticipantOpt(
                                 userId = sh.userId,
                                 name = sh.name,
                                 selected = true,
-                                customAmountText = "%.2f".format(sh.amountCents / 100.0),
+                                customAmountText = Money.plainDecimal(sh.amountCents),
                             )
                         }
                     }
@@ -124,7 +143,7 @@ class SettlementFormViewModel(
                         SettlementLineDraft(
                             key = (idx + 1).toLong(),
                             label = it.label,
-                            amountText = "%.2f".format(it.amountCents / 100.0),
+                            amountText = Money.plainDecimal(it.amountCents),
                             receiptFileId = it.receiptFileId,
                         )
                     }.ifEmpty { listOf(SettlementLineDraft(key = 1L)) }
@@ -137,7 +156,7 @@ class SettlementFormViewModel(
                         selectedEventId = detail.event.id,
                         title = detail.title,
                         splitMode = detail.splitMode,
-                        subsidyText = if (detail.subsidyCents > 0) "%.2f".format(detail.subsidyCents / 100.0) else "",
+                        subsidyText = if (detail.subsidyCents > 0) Money.plainDecimal(detail.subsidyCents) else "",
                         payeeName = detail.payeeName,
                         payeeAccount = detail.payeeAccount,
                         payeeQrFileId = detail.payeeQrFileId,
@@ -146,10 +165,17 @@ class SettlementFormViewModel(
                         participants = participants,
                     )
                 } else {
-                    val events = container.events.upcoming().sortedBy { it.startsAt }
-                    val evId = initialEventId ?: events.firstOrNull()?.id
+                    val (upcomingEvents, pastEvents) = coroutineScope {
+                        val uDef = async { container.events.upcoming() }
+                        val pDef = async { runSuspendCatching { container.events.past() }.getOrDefault(emptyList()) }
+                        uDef.await() to pDef.await()
+                    }
+                    val events = (upcomingEvents + pastEvents)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.startsAt }
+                    val evId = initialEventId ?: upcomingEvents.minByOrNull { it.startsAt }?.id ?: events.firstOrNull()?.id
                     val signups = if (evId != null) {
-                        runCatching { container.events.signups(evId) }.getOrDefault(emptyList())
+                        runSuspendCatching { container.events.signups(evId) }.getOrDefault(emptyList())
                     } else {
                         emptyList()
                     }
@@ -174,6 +200,8 @@ class SettlementFormViewModel(
                 }
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(loading = false, error = e.message)
+            } catch (e: CancellationException) {
+                throw e
             }
         }
     }
@@ -184,8 +212,10 @@ class SettlementFormViewModel(
             selectedEventId = eventId,
             title = if (_state.value.title.isBlank()) ev?.title.orEmpty() else _state.value.title,
         )
-        viewModelScope.launch {
-            val signups = runCatching { container.events.signups(eventId) }.getOrDefault(emptyList())
+        selectEventJob?.cancel()
+        selectEventJob = viewModelScope.launch {
+            val signups = runSuspendCatching { container.events.signups(eventId) }.getOrDefault(emptyList())
+            if (_state.value.selectedEventId != eventId) return@launch
             _state.value = _state.value.copy(
                 participants = signups.filter { it.status == "going" }.map { su ->
                     SettlementParticipantOpt(
@@ -255,40 +285,57 @@ class SettlementFormViewModel(
     }
 
     fun uploadQr(context: Context, uri: Uri) {
+        _state.value = _state.value.copy(uploadingQr = true, error = null)
         viewModelScope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
                     prepareImageUpload(context, uri, prefix = "payee-qr", maxDimensionPx = 1200, quality = 85)
                 }
                 val fileRef = container.finance.uploadFile(prepared.bytes, prepared.filename, prepared.mime)
-                _state.value = _state.value.copy(payeeQrFileId = fileRef.id)
+                _state.value = _state.value.copy(uploadingQr = false, payeeQrFileId = fileRef.id)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(uploadingQr = false)
+                throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(error = e.message)
+                _state.value = _state.value.copy(uploadingQr = false, error = e.message)
             }
         }
     }
 
     fun submit(publishAfterSave: Boolean, fallbackErr: String, unbalancedErr: String = fallbackErr) {
         val s = _state.value
-        if (s.submitting) return
-        val eventId = s.selectedEventId ?: return
-        val items = s.items.mapNotNull { line ->
-            val cents = Money.parseCents(line.amountText)
-            if (line.label.isBlank() || cents == null || cents <= 0L) null
-            else SettlementItemInReq(line.label.trim(), cents, line.receiptFileId)
-        }
-        val selected = s.selectedParticipants
-        if (s.title.isBlank() || items.isEmpty() || selected.isEmpty()) {
+        if (s.submitting || s.uploadingQr) return
+        val eventId = s.selectedEventId
+        if (eventId == null) {
             _state.value = s.copy(error = fallbackErr)
             return
         }
-        if ((publishAfterSave || s.existingStatus == "published") && !s.isCustomBalanced) {
+        val items = mutableListOf<SettlementItemInReq>()
+        for (line in s.items) {
+            val label = line.label.trim()
+            val rawAmt = line.amountText.trim()
+            if (label.isEmpty() && rawAmt.isEmpty()) continue
+            val cents = Money.parseCentsStrict(rawAmt)
+            if (label.isEmpty() || cents == null || cents <= 0L) {
+                _state.value = s.copy(error = fallbackErr)
+                return
+            }
+            items += SettlementItemInReq(label, cents, line.receiptFileId)
+        }
+        val selected = s.selectedParticipants
+        val gross = items.sumOf { it.amount_cents }
+        val subsidy = Money.parseCentsStrict(s.subsidyText) ?: 0L
+        if (s.title.isBlank() || items.isEmpty() || selected.isEmpty() || subsidy > gross) {
+            _state.value = s.copy(error = fallbackErr)
+            return
+        }
+        if (!s.isCustomBalanced) {
             _state.value = s.copy(error = unbalancedErr)
             return
         }
         val participantsReq = if (s.splitMode == "custom") {
             selected.map { p ->
-                SettlementParticipantInReq(p.userId, Money.parseCents(p.customAmountText) ?: 0L)
+                SettlementParticipantInReq(p.userId, Money.parseCentsStrict(p.customAmountText) ?: 0L)
             }
         } else {
             selected.map { SettlementParticipantInReq(it.userId) }
@@ -296,7 +343,7 @@ class SettlementFormViewModel(
         val req = SettlementInReq(
             title = s.title.trim(),
             items = items,
-            subsidy_cents = Money.parseCents(s.subsidyText)?.takeIf { it > 0L },
+            subsidy_cents = subsidy.takeIf { it > 0L },
             split_mode = s.splitMode,
             participants = participantsReq,
             payee_name = s.payeeName.trim(),
@@ -317,9 +364,12 @@ class SettlementFormViewModel(
                 if (publishAfterSave && s.existingStatus != "published") {
                     container.finance.publishSettlement(targetId)
                 }
-                _state.value = _state.value.copy(submitting = false, savedId = targetId)
+                _state.value = _state.value.copy(submitting = false, editingId = targetId, savedId = targetId)
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(submitting = false, error = e.message)
+                _state.value = _state.value.copy(submitting = false, editingId = createdDraftId ?: s.editingId, error = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(submitting = false, editingId = createdDraftId ?: s.editingId)
+                throw e
             }
         }
     }

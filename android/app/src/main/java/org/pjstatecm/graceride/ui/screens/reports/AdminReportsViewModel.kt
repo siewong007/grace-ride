@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +19,7 @@ import org.pjstatecm.graceride.data.api.FinanceReportDto
 import org.pjstatecm.graceride.data.api.MonthReportDto
 import org.pjstatecm.graceride.data.api.OverviewReportDto
 import org.pjstatecm.graceride.data.api.ReportCapabilitiesDto
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import java.time.YearMonth
@@ -30,6 +33,9 @@ data class AdminReportsUiState(
     val month: String = KlTime.today().take(7),
     val range: String = "monthly",
     val members: List<AdminUserDto> = emptyList(),
+    val memberQuery: String = "",
+    val searchingMembers: Boolean = false,
+    val searchedMembers: List<AdminUserDto> = emptyList(),
     val selectedUserId: Long? = null,
     val memberReport: MonthReportDto? = null,
     val overview: OverviewReportDto? = null,
@@ -53,6 +59,7 @@ class AdminReportsViewModel(
     )
     val state: StateFlow<AdminReportsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var memberSearchJob: Job? = null
 
     init {
         load(first = true)
@@ -84,6 +91,23 @@ class AdminReportsViewModel(
 
     fun refresh() = load(first = false)
 
+    fun searchMembers(query: String) {
+        _state.value = _state.value.copy(memberQuery = query)
+        memberSearchJob?.cancel()
+        memberSearchJob = viewModelScope.launch {
+            if (query.isNotBlank()) delay(250)
+            _state.value = _state.value.copy(searchingMembers = true)
+            val list = runSuspendCatching {
+                container.admin.users(
+                    q = query.trim().ifBlank { null },
+                    page = 1,
+                    limit = 50,
+                ).getOrNull()?.items ?: emptyList()
+            }.getOrDefault(_state.value.members)
+            _state.value = _state.value.copy(searchingMembers = false, searchedMembers = list)
+        }
+    }
+
     fun load(first: Boolean = false) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -94,7 +118,7 @@ class AdminReportsViewModel(
             )
             try {
                 val caps = if (first || !_state.value.caps.let { it.overview || it.events || it.demand || it.finance || it.memberReportsGlobal }) {
-                    runCatching { container.help.reportCapabilities() }.getOrDefault(_state.value.caps)
+                    runSuspendCatching { container.help.reportCapabilities() }.getOrDefault(_state.value.caps)
                 } else {
                     _state.value.caps
                 }
@@ -157,6 +181,9 @@ class AdminReportsViewModel(
                 }
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(loading = false, refreshing = false, error = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(loading = false, refreshing = false)
+                throw e
             }
         }
     }

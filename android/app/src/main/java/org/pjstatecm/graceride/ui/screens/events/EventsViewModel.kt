@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,8 +18,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import org.pjstatecm.graceride.data.api.ApiException
+import org.pjstatecm.graceride.data.api.CheckinResp
 import org.pjstatecm.graceride.data.api.EventItem
 import org.pjstatecm.graceride.data.api.Ride
+import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.notifications.RealtimeEvent
@@ -33,6 +38,8 @@ data class EventsUiState(
     val myRides: List<Ride> = emptyList(),
     val myDrives: List<Ride> = emptyList(),
     val selectedDay: String = "all",
+    val checkinEvents: List<EventItem> = emptyList(),
+    val checkinBusy: Boolean = false,
     val requestsByEvent: Map<Long, Int> = emptyMap(),
     val hideDrafts: Boolean = false,
     val draftCount: Int = 0,
@@ -41,6 +48,7 @@ data class EventsUiState(
     val actionNotice: EventActionNotice? = null,
     val quickRsvpTarget: EventItem? = null,
     val quickRsvpLoading: Boolean = false,
+    val quickRsvpLoadFailed: Boolean = false,
     val quickRsvpBusy: Boolean = false,
     val quickRsvpStep: String = "group",
     val quickRsvpError: String? = null,
@@ -50,6 +58,7 @@ class EventsViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(EventsUiState())
     val state: StateFlow<EventsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var quickRsvpJob: Job? = null
 
     init {
         load(first = true)
@@ -132,30 +141,80 @@ class EventsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun openQuickRsvp(event: EventItem) {
+        quickRsvpJob?.cancel()
         _state.value = _state.value.copy(
             quickRsvpTarget = event,
             quickRsvpLoading = true,
+            quickRsvpLoadFailed = false,
             quickRsvpBusy = false,
             quickRsvpStep = "group",
             quickRsvpError = null,
         )
-        viewModelScope.launch {
+        quickRsvpJob = viewModelScope.launch {
             try {
                 val full = container.events.detail(event.id)
-                _state.value = _state.value.copy(quickRsvpTarget = full, quickRsvpLoading = false)
+                if (_state.value.quickRsvpTarget?.id == event.id) {
+                    _state.value = _state.value.copy(
+                        quickRsvpTarget = full,
+                        quickRsvpLoading = false,
+                        quickRsvpLoadFailed = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(quickRsvpLoading = false, quickRsvpError = e.message)
+                if (_state.value.quickRsvpTarget?.id == event.id) {
+                    _state.value = _state.value.copy(
+                        quickRsvpLoading = false,
+                        quickRsvpLoadFailed = true,
+                        quickRsvpError = e.message,
+                    )
+                }
             }
         }
     }
 
     fun dismissQuickRsvp() {
+        quickRsvpJob?.cancel()
+        quickRsvpJob = null
         _state.value = _state.value.copy(
             quickRsvpTarget = null,
             quickRsvpLoading = false,
+            quickRsvpLoadFailed = false,
             quickRsvpBusy = false,
             quickRsvpError = null,
         )
+    }
+
+    fun checkinByCode(code: String, onSuccess: (CheckinResp) -> Unit) {
+        val clean = code.trim()
+        if (_state.value.checkinBusy || clean.isEmpty()) return
+        _state.value = _state.value.copy(checkinBusy = true, message = null)
+        viewModelScope.launch {
+            try {
+                val res = container.events.checkinByCode(clean)
+                reloadData(first = false)
+                loadActiveCheckins()
+                _state.value = _state.value.copy(checkinBusy = false)
+                onSuccess(res)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(checkinBusy = false, message = e.message)
+            }
+        }
+    }
+
+    fun loadActiveCheckins() {
+        val uid = container.auth.me?.id ?: return
+        viewModelScope.launch {
+            runSuspendCatching { container.events.checkinActive() }
+                .onSuccess { list ->
+                    if (container.auth.me?.id == uid) {
+                        _state.value = _state.value.copy(checkinEvents = list)
+                    }
+                }
+        }
     }
 
     fun confirmQuickRsvp(asGroupId: Long?, onWaitlistDone: (String) -> Unit, onJoinedNoTransport: () -> Unit) {
@@ -241,11 +300,60 @@ class EventsViewModel(private val container: AppContainer) : ViewModel() {
         }
         try {
             val hideDrafts = _state.value.hideDrafts
-            val events = when (tab) {
-                2 -> container.events.past()
-                3 -> container.events.managing(hideDrafts = hideDrafts)
-                else -> container.events.upcoming()
+            val eventsDeferred = coroutineScope {
+                val evDef = async {
+                    when (tab) {
+                        2 -> container.events.past()
+                        3 -> container.events.managing(hideDrafts = hideDrafts)
+                        else -> container.events.upcoming()
+                    }
+                }
+                val reqDef = async {
+                    if (tab == 0 && container.auth.me?.can("drive") == true) {
+                        try {
+                            container.rides.driverRequests(mineAreas = true)
+                                .mapNotNull { it.event?.id }
+                                .groupingBy { it }
+                                .eachCount()
+                        } catch (_: ApiException) {
+                            emptyMap()
+                        }
+                    } else {
+                        emptyMap()
+                    }
+                }
+                val ridesDef = async {
+                    if (tab == 1 && container.auth.me?.can("rides") == true) {
+                        try {
+                            container.rides.upcoming()
+                        } catch (_: ApiException) {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
+                val drivesDef = async {
+                    if (tab == 1 && container.auth.me?.can("drive") == true) {
+                        try {
+                            container.rides.drivingToday(KlTime.today(), KlTime.todayPlusDays(60))
+                        } catch (_: ApiException) {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
+                Triple(
+                    evDef.await(),
+                    reqDef.await(),
+                    ridesDef.await() to drivesDef.await(),
+                )
             }
+            val events = eventsDeferred.first
+            val requestsByEvent = eventsDeferred.second
+            val myRides = eventsDeferred.third.first
+            val myDrives = eventsDeferred.third.second
             if (uid != null && cacheKey != null) {
                 withContext(Dispatchers.IO) {
                     container.offlineCache.write(uid, cacheKey, events, ListSerializer(EventItem.serializer()))
@@ -255,36 +363,6 @@ class EventsViewModel(private val container: AppContainer) : ViewModel() {
                 events.count { it.status == "draft" }
             } else {
                 _state.value.draftCount
-            }
-            val requestsByEvent = if (tab == 0 && container.auth.me?.can("drive") == true) {
-                try {
-                    container.rides.driverRequests(mineAreas = true)
-                        .mapNotNull { it.event?.id }
-                        .groupingBy { it }
-                        .eachCount()
-                } catch (_: ApiException) {
-                    emptyMap()
-                }
-            } else {
-                emptyMap()
-            }
-            val myRides = if (tab == 1 && container.auth.me?.can("rides") == true) {
-                try {
-                    container.rides.upcoming()
-                } catch (_: ApiException) {
-                    emptyList()
-                }
-            } else {
-                emptyList()
-            }
-            val myDrives = if (tab == 1 && container.auth.me?.can("drive") == true) {
-                try {
-                    container.rides.drivingToday(KlTime.today(), KlTime.todayPlusDays(60))
-                } catch (_: ApiException) {
-                    emptyList()
-                }
-            } else {
-                emptyList()
             }
             if (_state.value.tab == tab) {
                 _state.value = _state.value.copy(
@@ -299,6 +377,8 @@ class EventsViewModel(private val container: AppContainer) : ViewModel() {
                     offline = false,
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ApiException) {
             if (_state.value.tab == tab) {
                 _state.value = _state.value.copy(

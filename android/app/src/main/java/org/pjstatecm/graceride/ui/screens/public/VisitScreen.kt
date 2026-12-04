@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,8 +60,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
@@ -97,8 +103,21 @@ fun VisitScreen(
     val view = LocalView.current
     val snackbar = remember { SnackbarHostState() }
     val statusColors = LocalStatusColors.current
-    var unableOpen by remember { mutableStateOf(false) }
-    var unableNotes by remember { mutableStateOf("") }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isOnline by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
+    val hasClaimedRide = state.ride != null
+    var unableOpen by rememberSaveable { mutableStateOf(false) }
+    var unableNotes by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(lifecycleOwner, isOnline, hasClaimedRide) {
+        if (!hasClaimedRide || !isOnline) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(15_000L)
+                vm.refreshClaimed(silent = true)
+            }
+        }
+    }
 
     val toastMsg = state.readinessToast ?: state.readinessToastRes?.let { stringResource(it) }
     LaunchedEffect(toastMsg) {
@@ -126,7 +145,7 @@ fun VisitScreen(
                 actions = {
                     if (state.ride != null) {
                         IconButton(onClick = { vm.refreshClaimed(silent = false) }) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_retry))
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_refresh))
                         }
                     }
                 },
@@ -448,7 +467,7 @@ fun VisitScreen(
                                             modifier = Modifier.fillMaxWidth().height(52.dp),
                                         ) {
                                             if (state.claiming) {
-                                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                                InlineButtonSpinner()
                                             } else {
                                                 Text(stringResource(R.string.visit_open_button))
                                             }
@@ -524,13 +543,15 @@ fun VisitScreen(
 
     if (unableOpen) {
         AlertDialog(
-            onDismissRequest = { unableOpen = false },
+            onDismissRequest = { if (!state.updatingReadiness) unableOpen = false },
+            modifier = Modifier.imePadding(),
             title = { Text(stringResource(R.string.visit_cant_make_it)) },
             text = {
                 OutlinedTextField(
                     value = unableNotes,
                     onValueChange = { unableNotes = it },
                     label = { Text(stringResource(R.string.login_recovery_reason_label)) },
+                    enabled = !state.updatingReadiness,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -538,17 +559,26 @@ fun VisitScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        vm.sendReadiness("unable", unableNotes)
-                        unableOpen = false
-                        unableNotes = ""
+                        vm.sendReadiness("unable", unableNotes) {
+                            unableOpen = false
+                            unableNotes = ""
+                        }
                     },
+                    enabled = !state.updatingReadiness,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text(stringResource(R.string.visit_cant_make_it))
+                    if (state.updatingReadiness) {
+                        InlineButtonSpinner()
+                    } else {
+                        Text(stringResource(R.string.visit_cant_make_it))
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { unableOpen = false }) {
+                TextButton(
+                    onClick = { unableOpen = false },
+                    enabled = !state.updatingReadiness,
+                ) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },

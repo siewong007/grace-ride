@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,7 @@ class ReimbursementDetailViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReimbursementDetailUiState())
     val state: StateFlow<ReimbursementDetailUiState> = _state.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         load(first = true)
@@ -33,7 +35,8 @@ class ReimbursementDetailViewModel(
     fun refresh() = load(first = false)
 
     fun load(first: Boolean = true) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _state.value = _state.value.copy(
                 loading = first && _state.value.claim == null,
                 refreshing = !first,

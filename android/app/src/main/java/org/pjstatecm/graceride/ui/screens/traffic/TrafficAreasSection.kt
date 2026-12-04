@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -113,6 +115,9 @@ import org.pjstatecm.graceride.data.media.prepareImageUpload
 import org.pjstatecm.graceride.domain.FareImportRowStatus
 import org.pjstatecm.graceride.domain.FareIssueKind
 import org.pjstatecm.graceride.domain.FareSheetCodec
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
+import org.pjstatecm.graceride.ui.components.ZoomableImageDialog
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.domain.FareSheetLayout
 import org.pjstatecm.graceride.domain.FareWorkbookParseResult
 import org.pjstatecm.graceride.domain.Money
@@ -223,14 +228,21 @@ private fun AreaPhotosPane(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingUpload by remember { mutableStateOf<Pair<Uri, PreparedUpload>?>(null) }
+    var pendingUpload by remember { mutableStateOf<Triple<Long?, Uri, PreparedUpload>?>(null) }
     var captionInput by remember { mutableStateOf("") }
     var editingPhoto by remember { mutableStateOf<AreaPhotoDto?>(null) }
     var deletingPhoto by remember { mutableStateOf<AreaPhotoDto?>(null) }
+    var zoomPhotoModel by remember { mutableStateOf<String?>(null) }
+    var uploadPreparing by remember { mutableStateOf(false) }
+
+    val photosDto = state.areaPhotos
+    val selectedAreaId = state.selectedAreaId ?: state.areas.firstOrNull()?.id
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val capturedAreaId = state.selectedAreaId ?: state.areas.firstOrNull()?.id
         scope.launch {
+            uploadPreparing = true
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     prepareImageUpload(
@@ -242,17 +254,15 @@ private fun AreaPhotosPane(
                     )
                 }
             }
+            uploadPreparing = false
             res.onSuccess { prepared ->
                 captionInput = ""
-                pendingUpload = uri to prepared
+                pendingUpload = Triple(capturedAreaId, uri, prepared)
             }.onFailure { err ->
                 err.message?.let(vm::reportMessage)
             }
         }
     }
-
-    val photosDto = state.areaPhotos
-    val selectedAreaId = state.selectedAreaId ?: state.areas.firstOrNull()?.id
 
     PullToRefreshBox(
         isRefreshing = state.refreshing,
@@ -292,26 +302,40 @@ private fun AreaPhotosPane(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            "${photosDto.area.name} · ${photosDto.photos.size}/${photosDto.max}",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        if (photosDto.canAdd) {
-                            Button(
-                                onClick = {
-                                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                enabled = !state.areasBusy && photosDto.photos.size < photosDto.max,
-                            ) {
-                                if (state.areasBusy) {
-                                    InlineButtonSpinner()
-                                } else {
-                                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                                }
-                                Spacer(Modifier.width(Spacing.xxs))
-                                Text(stringResource(R.string.traffic_area_photo_add))
+                            if (photosDto.photos.size > 0) {
+                                Text(
+                                    "${photosDto.area.name} · ${photosDto.photos.size}/${photosDto.max}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text(
+                                    "${photosDto.area.name} · ${photosDto.photos.size}/${photosDto.max}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                        }
+                            if (photosDto.canAdd) {
+                                Button(
+                                    onClick = {
+                                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    enabled = !state.areasBusy && !uploadPreparing && photosDto.photos.size < photosDto.max,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                ) {
+                                    if (state.areasBusy || uploadPreparing) {
+                                        InlineButtonSpinner()
+                                    } else {
+                                        Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(Modifier.width(Spacing.xxs))
+                                    Text(stringResource(R.string.traffic_area_photo_add), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                     }
                     if (photosDto.photos.size >= photosDto.max) {
                         Text(
@@ -354,18 +378,24 @@ private fun AreaPhotosPane(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
                             Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(fileUrlFor(photo.fileId))
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = photo.caption.ifBlank { photosDto?.area?.name },
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
+                                Box(
+                                    Modifier
                                         .fillMaxWidth()
-                                        .height(180.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                )
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { zoomPhotoModel = fileUrlFor(photo.fileId) },
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(fileUrlFor(photo.fileId))
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = photo.caption.ifBlank { photosDto?.area?.name },
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(180.dp),
+                                    )
+                                }
                                 if (photo.caption.isNotBlank()) {
                                     Text(photo.caption, style = MaterialTheme.typography.bodyMedium)
                                 }
@@ -378,6 +408,9 @@ private fun AreaPhotosPane(
                                         photo.createdBy?.name.orEmpty(),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Row {
                                         if (photosDto?.canReorder == true && photos.size > 1) {
@@ -423,12 +456,13 @@ private fun AreaPhotosPane(
         }
     }
 
-    pendingUpload?.let { (uri, prepared) ->
+    pendingUpload?.let { (capturedAreaId, uri, prepared) ->
         AlertDialog(
             onDismissRequest = { pendingUpload = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.traffic_area_photo_add)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Column(Modifier.imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(uri)
@@ -452,7 +486,7 @@ private fun AreaPhotosPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        val areaId = selectedAreaId
+                        val areaId = capturedAreaId ?: selectedAreaId
                         if (areaId != null) {
                             vm.uploadAndAddPhoto(
                                 areaId = areaId,
@@ -475,14 +509,17 @@ private fun AreaPhotosPane(
     editingPhoto?.let { photo ->
         AlertDialog(
             onDismissRequest = { editingPhoto = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.traffic_area_photo_edit_caption)) },
             text = {
-                OutlinedTextField(
-                    value = captionInput,
-                    onValueChange = { captionInput = it },
-                    label = { Text(stringResource(R.string.traffic_area_photo_caption_hint)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(Modifier.imePadding().verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = captionInput,
+                        onValueChange = { captionInput = it },
+                        label = { Text(stringResource(R.string.traffic_area_photo_caption_hint)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -503,6 +540,7 @@ private fun AreaPhotosPane(
     deletingPhoto?.let { photo ->
         AlertDialog(
             onDismissRequest = { deletingPhoto = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.common_delete)) },
             text = { Text(stringResource(R.string.traffic_area_photo_delete_confirm)) },
             confirmButton = {
@@ -511,11 +549,24 @@ private fun AreaPhotosPane(
                         if (selectedAreaId != null) vm.deletePhoto(selectedAreaId, photo.id)
                         deletingPhoto = null
                     },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) { Text(stringResource(R.string.common_delete)) }
             },
             dismissButton = {
                 TextButton(onClick = { deletingPhoto = null }) { Text(stringResource(R.string.common_cancel)) }
             },
+        )
+    }
+
+    zoomPhotoModel?.let { url ->
+        ZoomableImageDialog(
+            model = url,
+            title = photosDto?.area?.name ?: stringResource(R.string.traffic_tab_areas),
+            onDismiss = { zoomPhotoModel = null },
+            secure = true,
         )
     }
 }
@@ -542,7 +593,9 @@ private fun AreaFaresPane(
     var importSheetIndex by remember { mutableStateOf(0) }
     var createMissingAreas by remember { mutableStateOf(false) }
     var parseError by remember { mutableStateOf<String?>(null) }
+    var importError by remember { mutableStateOf<String?>(null) }
     var importStatusBanner by remember { mutableStateOf<String?>(null) }
+    val view = LocalView.current
 
     val canUpdateFares = me?.can("admin_fares", "update") == true
     val canCreateAreas = me?.can("admin_areas", "create") == true
@@ -555,6 +608,7 @@ private fun AreaFaresPane(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             parseError = null
+            importError = null
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val cr = context.contentResolver
@@ -564,8 +618,22 @@ private fun AreaFaresPane(
                             c.getString(0)?.takeIf { it.isNotBlank() }?.let { fileName = it }
                         }
                     }
-                    val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("Unable to read selected file")
+                    val bytes = cr.openInputStream(uri)?.use { stream ->
+                        val maxCap = FareSheetCodec.MAX_FARE_FILE_BYTES + 1
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxCap) {
+                                throw XlsxException(XlsxErrorCode.TOO_LARGE, "Fare file exceeds 5 MiB limit")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: throw IllegalStateException("Unable to read selected file")
                     FareSheetCodec.readFareBytes(
                         bytes = bytes,
                         fileName = fileName,
@@ -646,19 +714,22 @@ private fun AreaFaresPane(
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
-                    Button(
-                        onClick = {
-                            isEditingFare = false
-                            areaAId = state.areas.firstOrNull()?.id
-                            areaBId = state.areas.getOrNull(1)?.id ?: areaAId
-                            amountText = ""
-                            showEditDialog = true
-                        },
-                        enabled = state.areas.size >= 2 && !state.areasBusy,
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.xxs))
-                        Text(stringResource(R.string.traffic_fare_add))
+                    if (canUpdateFares) {
+                        Button(
+                            onClick = {
+                                isEditingFare = false
+                                areaAId = state.areas.firstOrNull()?.id
+                                areaBId = state.areas.getOrNull(1)?.id ?: areaAId
+                                amountText = ""
+                                showEditDialog = true
+                            },
+                            enabled = state.areas.isNotEmpty() && !state.areasBusy,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(Spacing.xxs))
+                            Text(stringResource(R.string.traffic_fare_add))
+                        }
                     }
                 }
             }
@@ -773,12 +844,15 @@ private fun AreaFaresPane(
                 items(filteredFares, key = { "fare-${it.id}" }) { fare ->
                     OutlinedCard(
                         onClick = {
-                            isEditingFare = true
-                            areaAId = fare.areaA.id
-                            areaBId = fare.areaB.id
-                            amountText = BigDecimal(fare.amountCents).movePointLeft(2).stripTrailingZeros().toPlainString()
-                            showEditDialog = true
+                            if (canUpdateFares) {
+                                isEditingFare = true
+                                areaAId = fare.areaA.id
+                                areaBId = fare.areaB.id
+                                amountText = Money.plainDecimal(fare.amountCents)
+                                showEditDialog = true
+                            }
                         },
+                        enabled = canUpdateFares,
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem(),
@@ -797,8 +871,10 @@ private fun AreaFaresPane(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            IconButton(onClick = { deleteTarget = fare }, enabled = !state.areasBusy) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.common_delete))
+                            if (canUpdateFares) {
+                                IconButton(onClick = { deleteTarget = fare }, enabled = !state.areasBusy) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.common_delete))
+                                }
                             }
                         }
                     }
@@ -810,12 +886,13 @@ private fun AreaFaresPane(
     if (showEditDialog) {
         val areas = state.areas
         val parsedCents = parseRmToCents(amountText)
-        val sameArea = areaAId != null && areaAId == areaBId
+        val amountValid = parsedCents != null && parsedCents in 0L..FareSheetCodec.MAX_FARE_CENTS
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(if (isEditingFare) R.string.traffic_fare_edit else R.string.traffic_fare_add)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Column(Modifier.imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     AreaDropdownField(
                         label = stringResource(R.string.traffic_fare_area_a),
                         areas = areas,
@@ -828,17 +905,15 @@ private fun AreaFaresPane(
                         selectedId = areaBId,
                         onSelect = { areaBId = it },
                     )
-                    if (sameArea) {
-                        Text(
-                            stringResource(R.string.traffic_fare_same_area_error),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
                         label = { Text(stringResource(R.string.traffic_fare_amount_rm)) },
+                        prefix = { Text("RM ") },
+                        isError = amountText.isNotBlank() && !amountValid,
+                        supportingText = if (amountText.isNotBlank() && !amountValid) {
+                            { Text(stringResource(R.string.traffic_fare_invalid_amount)) }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -850,12 +925,13 @@ private fun AreaFaresPane(
                     onClick = {
                         val a = areaAId
                         val b = areaBId
-                        if (a != null && b != null && a != b && parsedCents != null && parsedCents >= 0L) {
+                        if (a != null && b != null && parsedCents != null && amountValid) {
+                            UiHaptics.confirm(view)
                             vm.putFare(a, b, parsedCents)
                             showEditDialog = false
                         }
                     },
-                    enabled = areaAId != null && areaBId != null && !sameArea && parsedCents != null && parsedCents >= 0L,
+                    enabled = areaAId != null && areaBId != null && amountValid,
                 ) { Text(stringResource(R.string.common_save)) }
             },
             dismissButton = {
@@ -867,6 +943,7 @@ private fun AreaFaresPane(
     deleteTarget?.let { fare ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.common_delete)) },
             text = { Text(stringResource(R.string.traffic_fare_delete_confirm, fare.areaA.name, fare.areaB.name)) },
             confirmButton = {
@@ -875,6 +952,10 @@ private fun AreaFaresPane(
                         vm.deleteFare(fare.id)
                         deleteTarget = null
                     },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) { Text(stringResource(R.string.common_delete)) }
             },
             dismissButton = {
@@ -908,20 +989,19 @@ private fun AreaFaresPane(
         } ?: 0
         val canApply = !state.areasBusy && parsed != null && parsed.issues.isEmpty() && applicable.isNotEmpty()
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val view = LocalView.current
         val statusColors = LocalStatusColors.current
         var importFilter by remember(importSheetIndex, showImportDialog) {
             mutableStateOf(if (parsed?.issues?.isNotEmpty() == true) "issues" else "changes")
         }
 
         ModalBottomSheet(
-            onDismissRequest = { showImportDialog = false },
+            onDismissRequest = { if (!state.areasBusy) showImportDialog = false },
             sheetState = sheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .padding(horizontal = Spacing.sm)
                     .padding(bottom = Spacing.md),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -930,7 +1010,7 @@ private fun AreaFaresPane(
                     stringResource(R.string.traffic_fare_import_title),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                parseError?.let { err ->
+                (importError ?: parseError)?.let { err ->
                     Surface(
                         color = statusColors.dangerSoft,
                         contentColor = statusColors.danger,
@@ -1125,6 +1205,7 @@ private fun AreaFaresPane(
                 ) {
                     OutlinedButton(
                         onClick = { showImportDialog = false },
+                        enabled = !state.areasBusy,
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(stringResource(R.string.common_cancel))
@@ -1132,6 +1213,7 @@ private fun AreaFaresPane(
                     Button(
                         onClick = {
                             UiHaptics.confirm(view)
+                            importError = null
                             vm.bulkImportFares(applicable, canCreateAreas && createMissingAreas) { res ->
                                 res.onSuccess { done ->
                                     importStatusBanner = context.getString(
@@ -1140,6 +1222,8 @@ private fun AreaFaresPane(
                                         done.updated,
                                     )
                                     showImportDialog = false
+                                }.onFailure { err ->
+                                    importError = err.message
                                 }
                             }
                         },
@@ -1147,6 +1231,10 @@ private fun AreaFaresPane(
                         colors = graceRidePrimaryButtonColors(),
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
+                        if (state.areasBusy) {
+                            InlineButtonSpinner()
+                            Spacer(Modifier.width(Spacing.xxs))
+                        }
                         Text(stringResource(R.string.traffic_fare_import_apply, applicable.size))
                     }
                 }
@@ -1166,6 +1254,8 @@ private fun AreasManagePane(
     var showCreate by remember { mutableStateOf(false) }
     var areaName by remember { mutableStateOf("") }
     var areaActive by remember { mutableStateOf(true) }
+    val canCreateAreas = state.me?.can("admin_areas", "create") == true
+    val canUpdateAreas = state.me?.can("admin_areas", "update") == true
 
     PullToRefreshBox(
         isRefreshing = state.refreshing,
@@ -1182,29 +1272,35 @@ private fun AreasManagePane(
             ),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Button(
-                        onClick = {
-                            areaName = ""
-                            areaActive = true
-                            showCreate = true
-                        },
-                        enabled = !state.areasBusy,
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.xxs))
-                        Text(stringResource(R.string.traffic_area_add))
+            if (canCreateAreas) {
+                item(key = "areas-add-btn") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(
+                            onClick = {
+                                areaName = ""
+                                areaActive = true
+                                showCreate = true
+                            },
+                            enabled = !state.areasBusy,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(Spacing.xxs))
+                            Text(stringResource(R.string.traffic_area_add))
+                        }
                     }
                 }
             }
             items(state.areas, key = { "area-m-${it.id}" }) { area ->
                 OutlinedCard(
                     onClick = {
-                        areaName = area.name
-                        areaActive = area.active
-                        editingArea = area
+                        if (canUpdateAreas) {
+                            areaName = area.name
+                            areaActive = area.active
+                            editingArea = area
+                        }
                     },
+                    enabled = canUpdateAreas,
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateItem(),
@@ -1247,12 +1343,13 @@ private fun AreasManagePane(
                 showCreate = false
                 editingArea = null
             },
+            properties = secureDialogProperties(),
             title = {
                 Text(stringResource(if (current == null) R.string.traffic_area_add else R.string.traffic_area_edit))
             },
             text = {
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()),
+                    Modifier.imePadding().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                 ) {
                     OutlinedTextField(
@@ -1263,12 +1360,19 @@ private fun AreasManagePane(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .toggleable(
+                                value = areaActive,
+                                role = Role.Switch,
+                                onValueChange = { areaActive = it },
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(stringResource(R.string.traffic_area_active), style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = areaActive, onCheckedChange = { areaActive = it })
+                        Text(stringResource(R.string.traffic_area_active), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = areaActive, onCheckedChange = null)
                     }
                 }
             },
@@ -1340,12 +1444,4 @@ internal fun AreaDropdownField(
     }
 }
 
-internal fun parseRmToCents(raw: String): Long? {
-    val clean = raw.trim()
-    if (clean.isEmpty()) return null
-    return runCatching {
-        BigDecimal(clean).movePointRight(2).longValueExact()
-    }.getOrNull() ?: runCatching {
-        BigDecimal(clean).movePointRight(2).toLong()
-    }.getOrNull()
-}
+internal fun parseRmToCents(raw: String): Long? = Money.parseCentsStrict(raw)

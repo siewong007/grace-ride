@@ -460,6 +460,139 @@ async fn invite_preview_accept_expired_used_invalid() {
     }
 }
 
+/// The session from accepting an invite is the first sign-in. It must be able to
+/// register a passkey on the web and in the apps, for a new member and for a
+/// recovery link (which has already removed the old factors).
+#[tokio::test]
+async fn first_invite_login_can_register_a_passkey() {
+    let (app, st) = setup().await;
+    let admin = login(&st, "admin@example.org").await;
+    let origin = Url::parse(ORIGIN).unwrap();
+
+    let register = |cookie: String| {
+        let app = app.clone();
+        let origin = origin.clone();
+        async move {
+            let start = call(
+                &app,
+                Method::POST,
+                "/api/auth/passkey/register/start",
+                Some(&cookie),
+                None,
+            )
+            .await;
+            assert_eq!(start.status, StatusCode::OK, "{}", start.json);
+            assert!(start.json["challenge_id"].as_str().is_some());
+            let mut soft = SoftPasskey::new(true);
+            let credential = soft
+                .do_registration(
+                    origin,
+                    serde_json::from_value::<CreationChallengeResponse>(
+                        start.json["options"].clone(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let finish = call(
+                &app,
+                Method::POST,
+                "/api/auth/passkey/register/finish",
+                Some(&cookie),
+                Some(json!({
+                    "challenge_id": start.json["challenge_id"],
+                    "credential": credential,
+                    "label": "My phone"
+                })),
+            )
+            .await;
+            assert_eq!(finish.status, StatusCode::OK, "{}", finish.json);
+        }
+    };
+
+    let created = call(&app, Method::POST, "/api/admin/invites", Some(&admin), None).await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.json);
+    let token = created.json["token"].as_str().unwrap();
+    let accept = call(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{token}/accept"),
+        None,
+        Some(json!({
+            "name": "新人",
+            "email": "first-login@example.org",
+            "phone": "012-345 6789",
+            "terms": true
+        })),
+    )
+    .await;
+    assert_eq!(accept.status, StatusCode::OK, "{}", accept.json);
+    let cookie = cookie_from(&accept).expect("invite accept session");
+    register(cookie).await;
+    let (keys,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM passkeys WHERE user_id=(SELECT id FROM users WHERE email='first-login@example.org')",
+    )
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    assert_eq!(keys, 1);
+
+    let asked = call(
+        &app,
+        Method::POST,
+        "/api/auth/recovery-request",
+        None,
+        Some(json!({"email": "member@example.org", "reason": "new phone"})),
+    )
+    .await;
+    assert_eq!(asked.status, StatusCode::OK, "{}", asked.json);
+    let (rid,): (i64,) = sqlx::query_as(
+        "SELECT id FROM recovery_requests WHERE email='member@example.org' AND status='pending' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    let approved = call(
+        &app,
+        Method::POST,
+        &format!("/api/admin/recovery/{rid}/approve"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.json);
+    let recovery_token = approved.json["url"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let (before,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM passkeys WHERE user_id=(SELECT id FROM users WHERE email='member@example.org')",
+    )
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    assert_eq!(before, 0, "approving recovery removes the old passkeys");
+    let used = call(
+        &app,
+        Method::POST,
+        &format!("/api/invites/{recovery_token}/accept"),
+        None,
+        Some(json!({"terms": true})),
+    )
+    .await;
+    assert_eq!(used.status, StatusCode::OK, "{}", used.json);
+    let recovery_cookie = cookie_from(&used).expect("recovery accept session");
+    register(recovery_cookie).await;
+    let (after,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM passkeys WHERE user_id=(SELECT id FROM users WHERE email='member@example.org')",
+    )
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    assert_eq!(after, 1);
+}
+
 #[tokio::test]
 async fn recovery_request_approve_reject_and_use_link() {
     let (app, st) = setup().await;

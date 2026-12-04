@@ -49,6 +49,7 @@ data class HomeUiState(
     val announcements: List<Announcement> = emptyList(),
     val trafficStats: AdminDashboardStatsDto? = null,
     val onboardingLoaded: Boolean = false,
+    val onboardingDismissedLocal: Boolean = false,
     val onboardingHasPlace: Boolean = false,
     val onboardingHasRide: Boolean = false,
     val onboardingHasEvent: Boolean = false,
@@ -153,7 +154,32 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             var offlineSnapshotAt: Long? = null
             if (me != null) {
                 if (ridesRes.ok || drivingRes.ok) {
-                    val combined = (rides + drivingAll).distinctBy { it.id }
+                    val existingSnap = if (!ridesRes.ok || !drivingRes.ok) {
+                        withContext(Dispatchers.IO) { OfflineSnapshotStore.load(container.secureStore, me.id) }
+                    } else {
+                        null
+                    }
+                    val snapRides = if (ridesRes.ok) {
+                        rides
+                    } else {
+                        existingSnap?.rides?.filter { it.viewer.isPassenger }.orEmpty()
+                    }
+                    val snapDriving = if (drivingRes.ok) {
+                        drivingAll
+                    } else {
+                        existingSnap?.rides?.filter { it.viewer.isDriver }.orEmpty()
+                    }
+                    if (!ridesRes.ok && ridesRes.offline && snapRides.isNotEmpty()) {
+                        effectiveRides = snapRides
+                        usedOfflineRidesSnap = true
+                        offlineSnapshotAt = existingSnap?.savedAtMillis
+                    }
+                    if (!drivingRes.ok && drivingRes.offline && snapDriving.isNotEmpty()) {
+                        effectiveDrivingAll = snapDriving
+                        usedOfflineRidesSnap = true
+                        offlineSnapshotAt = existingSnap?.savedAtMillis
+                    }
+                    val combined = (snapRides + snapDriving).distinctBy { it.id }
                     withContext(Dispatchers.IO) {
                         OfflineSnapshotStore.save(container.secureStore, me.id, combined)
                     }
@@ -198,7 +224,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             val drivingToday = if (preserveDriving) {
                 prev.drivingToday
             } else {
-                effectiveDrivingAll.filter { it.pickupAt.take(10) == today }.sortedBy { KlTime.sortKey(it.pickupAt) }
+                effectiveDrivingAll
+                    .filter { it.pickupAt.take(10) == today && it.status in RideStatus.active }
+                    .sortedBy { KlTime.sortKey(it.pickupAt) }
             }
             val upcomingDrives = if (preserveDriving) {
                 prev.upcomingDrives
@@ -248,6 +276,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 announcements = finalAnn,
                 trafficStats = trafficStats ?: if (sameUser && (Routes.canTrafficHub(me) || Routes.canAdminMembers(me) || me?.can("admin_dashboard") == true)) prev.trafficStats else null,
                 onboardingLoaded = if (sameUser) prev.onboardingLoaded else false,
+                onboardingDismissedLocal = if (sameUser) prev.onboardingDismissedLocal else false,
                 onboardingHasPlace = if (sameUser) prev.onboardingHasPlace else false,
                 onboardingHasRide = if (sameUser) prev.onboardingHasRide else false,
                 onboardingHasEvent = if (sameUser) prev.onboardingHasEvent else false,
@@ -262,6 +291,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                         nextRide = next,
                         nextEvent = effectiveEvents.firstOrNull(),
                         hideLockDetails = hideLockDetails,
+                        nextDrive = drivingToday.firstOrNull() ?: nextUpcomingDrive,
                     )
                     org.pjstatecm.graceride.widget.refreshGraceRideWidget(ctx)
                 }
@@ -289,10 +319,11 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 val eventDef = async {
                     if (me.can("events")) {
-                        val cachedAny = _state.value.events.any { it.mySignup != null }
-                        if (cachedAny) true else runSuspendCatching {
-                            container.events.upcoming().any { it.mySignup != null }
-                        }.getOrDefault(false)
+                        runSuspendCatching {
+                            container.events.upcoming().any { onboardingSignupCounts(it.mySignup?.status) }
+                        }.getOrDefault(
+                            _state.value.events.any { onboardingSignupCounts(it.mySignup?.status) },
+                        )
                     } else {
                         true
                     }
@@ -328,11 +359,12 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun dismissOnboarding() {
+        val current = _state.value.me
+        _state.value = _state.value.copy(
+            onboardingDismissedLocal = true,
+            me = current?.copy(onboardingDismissed = true),
+        )
         viewModelScope.launch {
-            val current = _state.value.me
-            if (current != null) {
-                _state.value = _state.value.copy(me = current.copy(onboardingDismissed = true))
-            }
             runSuspendCatching {
                 container.community.updateProfile(ProfileUpdateReq(onboarding_dismissed = true))
                 container.auth.refresh()
@@ -342,3 +374,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 }
 
 private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+
+/** Going and waitlist count. A withdrawn row stays on the event as `cancelled`, so a null check marks the step done after the member leaves. */
+internal fun onboardingSignupCounts(status: String?): Boolean =
+    status == "going" || status == "waitlist"

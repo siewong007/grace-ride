@@ -3,12 +3,17 @@ package org.pjstatecm.graceride
 import app.cash.turbine.test
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,6 +26,25 @@ import org.pjstatecm.graceride.data.api.apiCall
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.data.session.InMemoryStore
+
+internal fun AppContainer.shutdownForTest(server: MockWebServer? = null) {
+    val scopeJob = appScope.coroutineContext[Job]
+    runCatching { appScope.cancel() }
+    runCatching { okHttp.dispatcher.cancelAll() }
+    if (server != null) runCatching { server.shutdown() }
+    runCatching {
+        okHttp.dispatcher.executorService.shutdown()
+        okHttp.dispatcher.executorService.awaitTermination(2, TimeUnit.SECONDS)
+        okHttp.connectionPool.evictAll()
+    }
+    if (scopeJob != null) {
+        runCatching {
+            runBlocking {
+                withTimeoutOrNull(2_000) { scopeJob.join() }
+            }
+        }
+    }
+}
 
 object Fixtures {
     const val ME_MEMBER = """{"id":1,"name":"Test Member","email":"member@example.org","status":"active",
@@ -50,7 +74,7 @@ class ApiSessionTest {
     }
 
     @After fun teardown() {
-        server.shutdown()
+        container.shutdownForTest(server)
         Dispatchers.resetMain()
     }
 

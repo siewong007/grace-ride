@@ -30,12 +30,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -105,6 +108,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -115,8 +119,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.pjstatecm.graceride.platform.CsvBuilder
 import org.pjstatecm.graceride.platform.ExportShare
 import org.pjstatecm.graceride.R
@@ -132,7 +138,10 @@ import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.LocalBottomBarClearance
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.openInMaps
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.ErrorView
@@ -187,6 +196,8 @@ fun TrafficHubScreen(
     val bottomClearance = LocalBottomBarClearance.current
     val statusColors = LocalStatusColors.current
 
+    val online by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
+
     LaunchedEffect(currentMe) { vm.syncMe(currentMe) }
 
     val batchPartialText = state.batchApprovedCount?.let { ok ->
@@ -201,9 +212,9 @@ fun TrafficHubScreen(
         }
     }
 
-    // Poll Live Map every 15s while Live tab is active and screen is STARTED.
-    LaunchedEffect(lifecycleOwner, state.tab) {
-        if (state.tab != "live") return@LaunchedEffect
+    // Poll Live Map every 15s while Live tab is active, online, and screen is STARTED.
+    LaunchedEffect(lifecycleOwner, state.tab, online) {
+        if (state.tab != "live" || !online) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(15_000L)
@@ -222,9 +233,9 @@ fun TrafficHubScreen(
             stats?.myReturnedPlanDrafts ?: 0L
         }
     }
-    val ridesBadge = remember(isLead, stats, state.rideDrafts, currentMe?.id) {
+    val ridesBadge = remember(isLead, stats, state.rideDrafts, state.rideDraftsFilter, currentMe?.id) {
         if (isLead) {
-            val draftPending = if (state.rideDrafts.isNotEmpty()) {
+            val draftPending = if (state.rideDrafts.isNotEmpty() && (state.rideDraftsFilter.isBlank() || state.rideDraftsFilter == "pending_approval")) {
                 state.rideDrafts.count { it.status == "pending_approval" }.toLong()
             } else {
                 stats?.pendingRideDrafts ?: 0L
@@ -451,11 +462,11 @@ private fun TrafficPlansTab(
     bottomClearance: Dp,
 ) {
     if (state.plansLoading && state.plans.isEmpty()) {
-        LoadingView()
+        LoadingView(Modifier.padding(bottom = bottomClearance))
         return
     }
     if (state.plansError != null && state.plans.isEmpty()) {
-        ErrorView(state.plansError, onRetry = { vm.refreshActive(silent = false) })
+        ErrorView(state.plansError, Modifier.padding(bottom = bottomClearance), onRetry = { vm.refreshActive(silent = false) })
         return
     }
 
@@ -950,26 +961,33 @@ private fun TrafficRidesTab(
                         },
                     )
                     if (state.ridesPage.items.isNotEmpty()) {
+                        val exportFailedMsg = stringResource(R.string.common_error_title)
                         IconButton(
                             onClick = {
                                 exportScope.launch {
-                                    val bytes = CsvBuilder.buildBytes(
-                                        headers = listOf("ID", "Pickup", "Passenger", "Seats", "Area", "Destination", "Driver", "Status", "Attention"),
-                                        rows = state.ridesPage.items.map { r ->
-                                            listOf(
-                                                r.id.toString(),
-                                                r.pickupAt,
-                                                r.passenger.name,
-                                                r.seats.toString(),
-                                                r.area.name,
-                                                r.destination,
-                                                r.driver?.name.orEmpty(),
-                                                r.status,
-                                                if (r.needsAttention) "yes" else "no",
-                                            )
-                                        },
-                                    )
-                                    ExportShare.writeAndShareFile(context, "grace-ride-rides.csv", "text/csv", bytes)
+                                    val itemsSnapshot = state.ridesPage.items
+                                    val bytes = withContext(Dispatchers.Default) {
+                                        CsvBuilder.buildBytes(
+                                            headers = listOf("ID", "Pickup", "Passenger", "Proxy", "Seats", "Area", "Destination", "Driver", "Status", "Attention"),
+                                            rows = itemsSnapshot.map { r ->
+                                                listOf(
+                                                    r.id.toString(),
+                                                    KlTime.display(r.pickupAt),
+                                                    r.passenger.name,
+                                                    r.proxy?.riderName.orEmpty(),
+                                                    r.seats.toString(),
+                                                    r.area.name,
+                                                    r.destination,
+                                                    r.driver?.name.orEmpty(),
+                                                    r.status,
+                                                    if (r.needsAttention) "yes" else "no",
+                                                )
+                                            },
+                                        )
+                                    }
+                                    if (!ExportShare.writeAndShareFile(context, "grace-ride-rides.csv", "text/csv", bytes)) {
+                                        vm.reportMessage(exportFailedMsg)
+                                    }
                                 }
                             },
                         ) {
@@ -1602,10 +1620,13 @@ private fun AdminRideCard(
 private fun rideStatusFilterLabelRes(status: String): Int = when (status) {
     "pending_approval" -> R.string.traffic_rides_status_pending_approval
     "pending_driver" -> R.string.traffic_rides_status_pending_driver
-    "driver_assigned" -> R.string.traffic_rides_status_driver_assigned
+    "pending_driver_confirm" -> R.string.traffic_rides_status_driver_assigned
+    "pending_passenger" -> R.string.ride_status_pending_passenger
     "confirmed" -> R.string.traffic_rides_status_confirmed
     "in_progress" -> R.string.traffic_rides_status_in_progress
     "completed" -> R.string.traffic_rides_status_completed
+    "alt_transport" -> R.string.ride_status_alt_transport
+    "no_show" -> R.string.ride_status_no_show
     "cancelled" -> R.string.traffic_rides_status_cancelled
     else -> R.string.traffic_rides_filter_all_status
 }
@@ -1626,10 +1647,10 @@ private fun RidesFilterBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(horizontal = Spacing.md)
                 .padding(bottom = Spacing.md),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -1668,22 +1689,36 @@ private fun RidesFilterBottomSheet(
                     }
                 }
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .toggleable(
+                            value = draftAttention,
+                            role = Role.Switch,
+                            onValueChange = { draftAttention = it },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(stringResource(R.string.traffic_rides_attention_only), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = draftAttention, onCheckedChange = { draftAttention = it })
+                    Text(
+                        stringResource(R.string.traffic_rides_attention_only),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                    )
+                    Switch(checked = draftAttention, onCheckedChange = null)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val statuses = listOf(
                     "" to R.string.traffic_rides_filter_all_status,
                     "pending_approval" to R.string.traffic_rides_status_pending_approval,
                     "pending_driver" to R.string.traffic_rides_status_pending_driver,
-                    "driver_assigned" to R.string.traffic_rides_status_driver_assigned,
+                    "pending_driver_confirm" to R.string.traffic_rides_status_driver_assigned,
+                    "pending_passenger" to R.string.ride_status_pending_passenger,
                     "confirmed" to R.string.traffic_rides_status_confirmed,
                     "in_progress" to R.string.traffic_rides_status_in_progress,
                     "completed" to R.string.traffic_rides_status_completed,
+                    "alt_transport" to R.string.ride_status_alt_transport,
+                    "no_show" to R.string.ride_status_no_show,
                     "cancelled" to R.string.traffic_rides_status_cancelled,
                 )
                 FlowRow(
@@ -1800,22 +1835,28 @@ private fun TrafficLiveTab(
     val nowKl = remember(nowMs) { KlTime.now() }
     val staleById = remember(drivers, nowKl) {
         drivers.associate { d ->
-            val dt = KlTime.parse(d.updatedAt)
-            val stale = dt != null && Duration.between(dt, nowKl).toMinutes() > 2
+            val dt = d.updatedAt?.takeIf { it.isNotBlank() }?.let { KlTime.parse(it) }
+            val stale = dt == null || Duration.between(dt, nowKl).toMinutes() > 2
             d.driverId to stale
         }
     }
     val mapPoints = remember(drivers, staleById) {
-        drivers.map { d ->
-            LiveMapPoint(
-                id = "driver-${d.driverId}",
-                lat = d.lat,
-                lng = d.lng,
-                kind = MapMarkerKind.CAR,
-                label = d.name,
-                badge = d.rides.takeIf { it > 0L }?.toString(),
-                stale = staleById[d.driverId] == true,
-            )
+        drivers.mapNotNull { d ->
+            val lat = d.lat
+            val lng = d.lng
+            if (lat != null && lng != null && lat.isFinite() && lng.isFinite() && !(lat == 0.0 && lng == 0.0)) {
+                LiveMapPoint(
+                    id = "driver-${d.driverId}",
+                    lat = lat,
+                    lng = lng,
+                    kind = MapMarkerKind.CAR,
+                    label = d.name,
+                    badge = d.rides.takeIf { it > 0L }?.toString(),
+                    stale = staleById[d.driverId] == true,
+                )
+            } else {
+                null
+            }
         }
     }
     val updatedLabel = state.liveUpdatedAtMs?.let { updatedMs ->
@@ -1829,7 +1870,7 @@ private fun TrafficLiveTab(
 
     PullToRefreshBox(
         isRefreshing = state.refreshing,
-        onRefresh = { vm.loadLive(silent = false) },
+        onRefresh = { vm.refreshActive(silent = false) },
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -1857,26 +1898,34 @@ private fun TrafficLiveTab(
                     )
                 }
             }
-            item {
+            item(key = "live-map") {
                 GraceRideLiveMap(
                     points = mapPoints,
                     focusPoint = state.liveFocusPoint,
                     showZoomControls = true,
-                    onFitAll = { vm.focusLiveDriver(null) },
+                    onFitAll = { vm.focusLiveDriver(null, null) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(280.dp),
                 )
             }
             if (drivers.isEmpty()) {
-                item { EmptyView(text = stringResource(R.string.traffic_live_empty), icon = Icons.Outlined.DirectionsCar) }
+                item(key = "live-empty") { EmptyView(text = stringResource(R.string.traffic_live_empty), icon = Icons.Outlined.DirectionsCar) }
             } else {
                 items(drivers, key = { "live-drv-${it.driverId}" }) { driver ->
+                    val lat = driver.lat
+                    val lng = driver.lng
+                    val hasValidCoords = lat != null && lng != null && lat.isFinite() && lng.isFinite() && !(lat == 0.0 && lng == 0.0)
                     LiveDriverCard(
                         driver = driver,
                         isStale = staleById[driver.driverId] == true,
+                        hasCoords = hasValidCoords,
                         modifier = Modifier.animateItem(),
-                        onClick = { vm.focusLiveDriver(driver.lat to driver.lng) },
+                        onClick = {
+                            if (hasValidCoords) {
+                                vm.focusLiveDriver(driver.driverId, lat!! to lng!!)
+                            }
+                        },
                     )
                 }
             }
@@ -1888,11 +1937,14 @@ private fun TrafficLiveTab(
 private fun LiveDriverCard(
     driver: LiveDriverDto,
     isStale: Boolean,
+    hasCoords: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
     OutlinedCard(
         onClick = onClick,
+        enabled = hasCoords,
         modifier = modifier.fillMaxWidth(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1919,12 +1971,23 @@ private fun LiveDriverCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (driver.updatedAt.isNotBlank()) {
+            val upd = driver.updatedAt.orEmpty()
+            if (upd.isNotBlank()) {
                 Text(
-                    KlTime.displayTime(driver.updatedAt),
+                    KlTime.displayTime(upd),
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (hasCoords) {
+                OutlinedButton(
+                    onClick = { openInMaps(context, "${driver.lat},${driver.lng}") },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(Spacing.xxs))
+                    Text(stringResource(R.string.live_open_driver_maps), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

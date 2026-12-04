@@ -35,6 +35,7 @@ internal fun ProfileRow(
     subtitle: String? = null,
     badgeCount: Int = 0,
     isExternal: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Surface(onClick = onClick, color = Color.Transparent) {
@@ -73,6 +74,7 @@ internal fun ProfileRow(
                     )
                 }
             }
+            trailing?.invoke()
             if (badgeCount > 0) {
                 Badge {
                     Text(

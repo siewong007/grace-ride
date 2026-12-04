@@ -53,6 +53,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -141,10 +146,13 @@ fun DriverSettingsScreen(container: AppContainer, nav: NavHostController) {
         showVehicleSheet = true
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.driver_settings_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(
@@ -578,6 +586,7 @@ private fun VehicleSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -730,6 +739,7 @@ private fun VehicleSheet(
     if (confirmDelete && editing?.id != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.driver_delete_vehicle)) },
             text = { Text(stringResource(R.string.driver_delete_vehicle_confirm, editing.plate, editing.model)) },
             confirmButton = {

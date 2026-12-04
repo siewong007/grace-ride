@@ -15,6 +15,37 @@ export default {
   system: '跟随系统',
   light: '浅色',
   dark: '深色',
+  seasonalEffects: '节日主题与动画效果',
+  seasonalEffectsHint: '在此设备上显示全教会同步的节日配色与柔和氛围动画。',
+  seasonalEffectsActive: '当前主题：{season}',
+  seasonalOn: '开启',
+  seasonalOff: '关闭',
+  seasons: {
+    normal: '标准主题',
+    christmas: '圣诞节',
+    hari_raya: '开斋节',
+    chinese_new_year: '农历新年',
+    deepavali: '屠妖节',
+  },
+  seasonCelebrate: '庆祝动画',
+  seasonBanner: {
+    christmas: {
+      title: '圣诞蒙恩！',
+      subtitle: '愿主的平安、喜乐与恩典一路伴随每一次同行。',
+    },
+    hari_raya: {
+      title: '开斋节快乐！',
+      subtitle: '祝愿邻里与弟兄姐妹平安喜乐、出行顺利。',
+    },
+    chinese_new_year: {
+      title: '新春蒙福，主恩常伴！',
+      subtitle: '祝愿新的一年平安顺遂，每一次接送满有恩典。',
+    },
+    deepavali: {
+      title: '屠妖节快乐！',
+      subtitle: '愿光明、盼望与温暖照亮每一段平安旅程。',
+    },
+  },
   language: '语言',
   zh: '中文',
   en: 'English',

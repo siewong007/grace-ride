@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -83,6 +84,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -93,16 +95,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -119,10 +126,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavHostController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.R
@@ -171,6 +182,7 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
     private val _state = MutableStateFlow(NotifUiState())
     val state: StateFlow<NotifUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
     private val pendingDeletes = LinkedHashMap<Long, PendingDelete>()
 
     init {
@@ -184,6 +196,11 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
                 }
             }
         }
+        viewModelScope.launch {
+            container.networkMonitor.isOnline.drop(1).filter { it }.collect {
+                refresh()
+            }
+        }
     }
 
     fun clearError() {
@@ -192,11 +209,16 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
 
     fun load(reset: Boolean = true) {
         loadJob?.cancel()
+        if (reset) {
+            loadMoreJob?.cancel()
+            loadMoreJob = null
+        }
         val cur = _state.value
         val targetUnreadOnly = cur.unreadOnly
         val targetCategory = cur.category
         _state.value = cur.copy(
             loading = reset && cur.items.isEmpty(),
+            loadingMore = if (reset) false else cur.loadingMore,
             refreshing = !reset,
             error = null,
         )
@@ -224,7 +246,9 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
                     unreadCount = effectiveUnread,
                     error = null,
                 )
-            } catch (e: ApiException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 if (_state.value.unreadOnly == targetUnreadOnly && _state.value.category == targetCategory) {
                     _state.value = _state.value.copy(
                         loading = false,
@@ -241,10 +265,10 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
     fun loadMore() {
         val cur = _state.value
         val before = cur.nextBefore ?: return
-        if (cur.loadingMore) return
+        if (cur.loadingMore || loadMoreJob?.isActive == true) return
         val targetUnreadOnly = cur.unreadOnly
         val targetCategory = cur.category
-        viewModelScope.launch {
+        loadMoreJob = viewModelScope.launch {
             _state.value = _state.value.copy(loadingMore = true, loadMoreError = false)
             try {
                 val page = container.community.notificationsPage(
@@ -260,13 +284,18 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
                 }
                 val existingIds = latest.items.map { it.id }.toSet()
                 val merged = latest.items + page.items.filter { it.id !in existingIds && it.id !in pendingDeletes }
+                val pendingUnread = pendingDeletes.values.count { !it.item.read }
+                val effectiveUnread = (page.unread - pendingUnread).coerceAtLeast(0)
+                container.auth.updateUnread(effectiveUnread)
                 _state.value = latest.copy(
                     loadingMore = false,
                     items = merged,
                     nextBefore = page.nextBefore,
-                    unreadCount = page.unread,
+                    unreadCount = effectiveUnread,
                 )
-            } catch (_: ApiException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 if (_state.value.unreadOnly == targetUnreadOnly && _state.value.category == targetCategory) {
                     _state.value = _state.value.copy(loadingMore = false, loadMoreError = true)
                 }
@@ -325,7 +354,7 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
             items = updatedItems,
             unreadCount = (cur.unreadCount + delta).coerceAtLeast(0),
         )
-        viewModelScope.launch {
+        container.appScope.launch {
             try {
                 val res = if (nextRead) {
                     container.community.readOne(item.id)
@@ -333,9 +362,15 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
                     container.community.unreadOne(item.id)
                 }
                 container.auth.updateUnread(res.unread)
-                _state.value = _state.value.copy(unreadCount = res.unread)
+                if (viewModelScope.isActive) {
+                    _state.value = _state.value.copy(unreadCount = res.unread)
+                }
             } catch (_: ApiException) {
-                load(reset = false)
+                if (viewModelScope.isActive) load(reset = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (viewModelScope.isActive) load(reset = false)
             }
         }
     }
@@ -359,11 +394,19 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
     fun undoDelete(id: Long) {
         val pending = pendingDeletes.remove(id) ?: return
         val cur = _state.value
-        if (cur.items.any { it.id == id }) return
+        val inc = if (!pending.item.read) 1 else 0
+        val matchesFilters = (!cur.unreadOnly || !pending.item.read) &&
+            (cur.category == null || pending.item.category == cur.category)
+        if (!matchesFilters || cur.items.any { it.id == id }) {
+            _state.value = cur.copy(
+                unreadCount = cur.unreadCount + inc,
+                restoreTick = cur.restoreTick + 1,
+            )
+            return
+        }
         val restored = cur.items.toMutableList().apply {
             add(pending.index.coerceIn(0, size), pending.item)
         }
-        val inc = if (!pending.item.read) 1 else 0
         _state.value = cur.copy(
             items = restored,
             unreadCount = cur.unreadCount + inc,
@@ -401,13 +444,19 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
             items = cur.items.filter { it.id != item.id },
             unreadCount = (cur.unreadCount - dec).coerceAtLeast(0),
         )
-        viewModelScope.launch {
+        container.appScope.launch {
             try {
                 val res = container.community.deleteOne(item.id)
                 container.auth.updateUnread(res.unread)
-                _state.value = _state.value.copy(unreadCount = res.unread)
+                if (viewModelScope.isActive) {
+                    _state.value = _state.value.copy(unreadCount = res.unread)
+                }
             } catch (_: ApiException) {
-                load(reset = false)
+                if (viewModelScope.isActive) load(reset = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (viewModelScope.isActive) load(reset = false)
             }
         }
     }
@@ -424,13 +473,19 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
             items = updated,
             unreadCount = if (cur.category == null) 0 else (cur.unreadCount - clearedCount).coerceAtLeast(0),
         )
-        viewModelScope.launch {
+        container.appScope.launch {
             try {
                 val res = container.community.readAll(cur.category)
                 container.auth.updateUnread(res.unread)
-                _state.value = _state.value.copy(unreadCount = res.unread)
+                if (viewModelScope.isActive) {
+                    _state.value = _state.value.copy(unreadCount = res.unread)
+                }
             } catch (_: ApiException) {
-                load(reset = false)
+                if (viewModelScope.isActive) load(reset = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (viewModelScope.isActive) load(reset = false)
             }
         }
     }
@@ -473,6 +528,7 @@ private val categoryChips = listOf(
     NotifCategoryMeta("cost", R.string.notif_cat_cost, Icons.AutoMirrored.Outlined.ReceiptLong),
     NotifCategoryMeta("help", R.string.notif_cat_help, Icons.AutoMirrored.Outlined.HelpOutline),
     NotifCategoryMeta("family", R.string.notif_cat_family, Icons.Outlined.FavoriteBorder),
+    NotifCategoryMeta("chat", R.string.notif_cat_chat, Icons.AutoMirrored.Outlined.Chat),
     NotifCategoryMeta("admin", R.string.notif_cat_admin, Icons.Outlined.AdminPanelSettings),
     NotifCategoryMeta("announcement", R.string.notif_cat_announcement, Icons.Outlined.Campaign),
 )
@@ -525,8 +581,11 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     var osNotifsEnabled by remember { mutableStateOf(NotificationHelper.areNotificationsEnabled(context)) }
-    var dismissedOsBanner by remember { mutableStateOf(false) }
-    var permDeniedOnce by remember { mutableStateOf(false) }
+    var dismissedOsBanner by rememberSaveable { mutableStateOf(false) }
+    var permDeniedOnce by rememberSaveable { mutableStateOf(false) }
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
+    val isOnline by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -537,6 +596,11 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 osNotifsEnabled = NotificationHelper.areNotificationsEnabled(context)
+                if (resumedOnce) {
+                    vm.refresh()
+                } else {
+                    resumedOnce = true
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -591,9 +655,11 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.notif_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -752,8 +818,8 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
                                             }
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
-                                    modifier = Modifier.defaultMinSize(minHeight = 32.dp),
+                                    contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Text(
                                         stringResource(
@@ -765,7 +831,7 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
                             }
                             IconButton(
                                 onClick = { dismissedOsBanner = true },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     Icons.Outlined.Close,
@@ -847,8 +913,28 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
                             compactHorizontalPadding = 0.dp,
                             modifier = Modifier.fillMaxSize(),
                         ) {
+                            val listState = rememberLazyListState()
+                            LaunchedEffect(
+                                listState,
+                                state.nextBefore,
+                                state.loadingMore,
+                                state.loadMoreError,
+                                isOnline,
+                            ) {
+                                if (state.nextBefore == null || state.loadMoreError || !isOnline) return@LaunchedEffect
+                                snapshotFlow {
+                                    val info = listState.layoutInfo
+                                    val total = info.totalItemsCount
+                                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                    total > 0 && lastVisible >= total - 4
+                                }
+                                    .distinctUntilChanged()
+                                    .filter { it }
+                                    .collect { vm.loadMore() }
+                            }
                             LazyColumn(
-                                Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
+                                state = listState,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.lg),
                             ) {
@@ -924,7 +1010,10 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
                                     OutlinedButton(
                                         onClick = { vm.loadMore() },
                                         enabled = !state.loadingMore,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .padding(vertical = Spacing.xs),
                                     ) {
                                         if (state.loadingMore) {
                                             InlineButtonSpinner()
@@ -972,6 +1061,8 @@ private fun NotificationRowCard(
     var expanded by remember(item.id) { mutableStateOf(false) }
     var hasOverflow by remember(item.id, item.body) { mutableStateOf(false) }
     val readStateDesc = stringResource(if (unread) R.string.notif_a11y_unread else R.string.notif_a11y_read)
+    val a11yToggleRead = stringResource(if (item.read) R.string.notif_mark_unread else R.string.notif_mark_read)
+    val a11yDelete = stringResource(R.string.notif_delete)
 
     val currentOnToggleRead by rememberUpdatedState(onToggleRead)
     val currentOnDelete by rememberUpdatedState(onDelete)
@@ -1103,7 +1194,19 @@ private fun NotificationRowCard(
             colors = CardDefaults.outlinedCardColors(containerColor = containerColor),
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { stateDescription = readStateDesc },
+                .semantics {
+                    stateDescription = readStateDesc
+                    customActions = listOf(
+                        CustomAccessibilityAction(a11yToggleRead) {
+                            onToggleRead()
+                            true
+                        },
+                        CustomAccessibilityAction(a11yDelete) {
+                            onDelete()
+                            true
+                        },
+                    )
+                },
         ) {
             Row(
                 modifier = Modifier
@@ -1176,7 +1279,7 @@ private fun NotificationRowCard(
                             Box {
                                 IconButton(
                                     onClick = { menuExpanded = true },
-                                    modifier = Modifier.size(32.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         Icons.Outlined.MoreVert,
@@ -1250,7 +1353,7 @@ private fun NotificationRowCard(
                                 TextButton(
                                     onClick = { expanded = !expanded },
                                     contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
-                                    modifier = Modifier.defaultMinSize(minHeight = 28.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Text(
                                         stringResource(

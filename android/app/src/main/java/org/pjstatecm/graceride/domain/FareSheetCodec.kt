@@ -80,7 +80,7 @@ object FareSheetCodec {
         "", "-", "—", "–", "n/a", "na", "none", "unset", "not set", "未设置", "无",
     )
     private val MATRIX_MIRROR_FORMULA = Regex(
-        """^=?\s*IF\(\s*([A-Za-z]+\d+)\s*=\s*""\s*,\s*""\s*,\s*\1\s*\)$""",
+        """^=?\s*IF\(\s*(\$?[A-Za-z]+\$?\d+)\s*=\s*""\s*,\s*""\s*,\s*\1\s*\)$""",
         RegexOption.IGNORE_CASE,
     )
     private val CORNER_HINTS = setOf("from", "origin", "from \\ to", "from/to", "from -> to", "area", "出发", "起点")
@@ -235,7 +235,7 @@ object FareSheetCodec {
         if (Regex("""^\d{1,3}(,\d{3})+(\.\d+)?$""").matches(text)) {
             text = text.replace(",", "")
         }
-        if (text.startsWith("-")) return ParsedFareAmount.Invalid
+        if (text.startsWith("-") || text.contains('e', ignoreCase = true)) return ParsedFareAmount.Invalid
         val bd = runCatching { BigDecimal(text) }.getOrNull() ?: return ParsedFareAmount.Invalid
         if (bd < BigDecimal.ZERO) return ParsedFareAmount.Invalid
         val centsBd = bd.movePointRight(2)
@@ -273,7 +273,13 @@ object FareSheetCodec {
             }
             return FareWorkbookParseResult(fileName = fileName, sheets = sheets)
         }
-        val text = bytes.toString(StandardCharsets.UTF_8)
+        val text = when {
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                bytes.copyOfRange(2, bytes.size).toString(StandardCharsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                bytes.copyOfRange(2, bytes.size).toString(StandardCharsets.UTF_16BE)
+            else -> bytes.toString(StandardCharsets.UTF_8)
+        }
         val csvRows = parseCsv(text)
         val grid = csvRows.mapIndexed { rIdx, cols ->
             cols.mapIndexed { cIdx, value -> XlsxSheetCell(row = rIdx, col = cIdx, value = value) }
@@ -440,7 +446,7 @@ object FareSheetCodec {
     ): Boolean {
         val formula = cell.formula?.trim() ?: return false
         val m = MATRIX_MIRROR_FORMULA.matchEntire(formula) ?: return false
-        val targetRef = XlsxCodec.parseCellRef(m.groupValues[1]) ?: return false
+        val targetRef = XlsxCodec.parseCellRef(m.groupValues[1].replace("$", "")) ?: return false
         val originRow = colHeader.row + 1
         val originCol = rowHeader.col + 1
         val dr = cell.row - originRow
@@ -509,7 +515,7 @@ object FareSheetCodec {
                         areaAInput = rawA,
                         areaBInput = rawB,
                         amountCents = amount.cents,
-                        row1Based = (c2?.row ?: 0) + 1,
+                        row1Based = ((c2 ?: c0)?.row ?: 0) + 1,
                         col1Based = 3,
                         issues = issues,
                     )

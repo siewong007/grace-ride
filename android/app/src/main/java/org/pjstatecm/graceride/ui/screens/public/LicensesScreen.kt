@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
@@ -32,6 +35,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,10 +67,12 @@ fun LicensesScreen(
     val context = LocalContext.current
     var packages by remember { mutableStateOf<List<LicensePackageDto>?>(null) }
     var loadError by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var expandedKey by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reloadKey) {
+        loadError = false
         val bundled = withContext(Dispatchers.IO) {
             runCatching {
                 context.assets.open("third-party-licenses.json").bufferedReader().use { reader ->
@@ -117,6 +124,7 @@ fun LicensesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .padding(horizontal = Spacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(vertical = Spacing.sm),
@@ -169,6 +177,7 @@ fun LicensesScreen(
                             null
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                     )
                 }
@@ -176,7 +185,10 @@ fun LicensesScreen(
 
             when {
                 loadError -> item {
-                    ErrorView(message = stringResource(R.string.licenses_error))
+                    ErrorView(
+                        message = stringResource(R.string.licenses_error),
+                        onRetry = { reloadKey++ },
+                    )
                 }
                 packages == null -> item {
                     LoadingView()
@@ -187,8 +199,8 @@ fun LicensesScreen(
                         subtitle = query.takeIf { it.isNotBlank() },
                     )
                 }
-                else -> items(filtered, key = { "${it.name}@${it.version}" }) { pkg ->
-                    val key = "${pkg.name}@${pkg.version}"
+                else -> itemsIndexed(filtered, key = { index, it -> "$index:${it.name}@${it.version}" }) { index, pkg ->
+                    val key = "$index:${pkg.name}@${pkg.version}"
                     val isExpanded = expandedKey == key
                     OutlinedCard(
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
@@ -235,11 +247,13 @@ fun LicensesScreen(
                                     }
                                 }
                                 AnimatedVisibility(visible = isExpanded && pkg.text.isNotBlank()) {
-                                    Text(
-                                        text = pkg.text,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    SelectionContainer {
+                                        Text(
+                                            text = pkg.text,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }

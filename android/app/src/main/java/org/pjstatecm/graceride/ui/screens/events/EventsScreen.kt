@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -63,9 +64,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -122,6 +125,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
     val vm: EventsViewModel = viewModel(factory = EventsViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val view = LocalView.current
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val currentMe = (authState as? org.pjstatecm.graceride.data.repo.AuthState.SignedIn)?.me ?: container.auth.me
@@ -135,14 +139,27 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
     val unpublishedNotice = stringResource(R.string.event_unpublished_notice)
     var pendingPublish by remember { mutableStateOf<EventItem?>(null) }
     var pendingUnpublish by remember { mutableStateOf<EventItem?>(null) }
-    var onlyGoing by remember { mutableStateOf(false) }
+    var onlyGoing by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
+    var resumedOnce by rememberSaveable { mutableStateOf(false) }
+    val scannerUnavailableMsg = stringResource(R.string.event_scanner_unavailable)
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(currentMe?.id, state.tab) {
+        if (currentMe != null && state.tab == 0) {
+            vm.loadActiveCheckins()
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                if (resumedOnce) vm.refresh() else resumedOnce = true
+                if (resumedOnce) {
+                    vm.refresh()
+                    vm.loadActiveCheckins()
+                } else {
+                    resumedOnce = true
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -243,8 +260,10 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
             )
 
             val tabSnapshots = remember { mutableStateMapOf<Int, EventsUiState>() }
-            if (!state.loading) {
-                tabSnapshots[state.tab] = state
+            LaunchedEffect(state.tab, state.loading, state) {
+                if (!state.loading) {
+                    tabSnapshots[state.tab] = state
+                }
             }
 
             AdaptiveContentFrame(maxWidth = 920.dp, compactHorizontalPadding = 0.dp, modifier = Modifier.weight(1f)) {
@@ -307,6 +326,95 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                                         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                                         contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.xs + bottomClearance),
                                     ) {
+                                        if (isUpcomingTab && tabState.checkinEvents.isNotEmpty()) {
+                                            item(key = "active-checkin-banner") {
+                                                val firstCheckin = tabState.checkinEvents.first()
+                                                OutlinedCard(
+                                                    onClick = { nav.navigate(AppRoute.EventDetail(firstCheckin.id, openCheckin = true)) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Column(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
+                                                        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                                    ) {
+                                                        Row(
+                                                            Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                                        ) {
+                                                            Surface(
+                                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                shape = CircleShape,
+                                                                modifier = Modifier.size(40.dp),
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                                                                }
+                                                            }
+                                                            Column(Modifier.weight(1f)) {
+                                                                Text(
+                                                                    stringResource(R.string.events_active_checkin),
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    color = MaterialTheme.colorScheme.primary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                                Text(
+                                                                    firstCheckin.title,
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                        FilledTonalButton(
+                                                            enabled = !state.checkinBusy,
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            onClick = {
+                                                                UiHaptics.tick(view)
+                                                                org.pjstatecm.graceride.platform.launchNativeQrScanner(
+                                                                    context = context,
+                                                                    onResult = { raw ->
+                                                                        val parsed = org.pjstatecm.graceride.platform.parseCheckinInput(raw, firstCheckin.id)
+                                                                        val codeVal = when (parsed) {
+                                                                            is org.pjstatecm.graceride.platform.CheckinParseResult.Code -> parsed.value.ifBlank { raw.trim() }
+                                                                            else -> raw.trim()
+                                                                        }
+                                                                        vm.checkinByCode(codeVal) { res ->
+                                                                            val evTitle = res.title.ifBlank { firstCheckin.title }
+                                                                            val msg = context.getString(
+                                                                                if (res.alreadyAttended) R.string.event_checkin_already else R.string.event_checkin_success,
+                                                                                evTitle,
+                                                                            )
+                                                                            scope.launch { snackbar.showSnackbar(msg) }
+                                                                        }
+                                                                    },
+                                                                    onUnavailable = {
+                                                                        scope.launch { snackbar.showSnackbar(scannerUnavailableMsg) }
+                                                                        nav.navigate(AppRoute.EventDetail(firstCheckin.id, openCheckin = true))
+                                                                    },
+                                                                )
+                                                            },
+                                                        ) {
+                                                            if (state.checkinBusy) {
+                                                                InlineButtonSpinner()
+                                                            } else {
+                                                                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                                Spacer(Modifier.width(Spacing.xxs))
+                                                                Text(
+                                                                    stringResource(R.string.events_scan_qr_checkin),
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         if (hasSignedUp) {
                                             item(key = "filter-going") {
                                                 FilterChip(
@@ -316,15 +424,43 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                                                 )
                                             }
                                         }
-                                        if (visibleEvents.isEmpty()) item { EmptyView(stringResource(R.string.events_empty)) }
+                                        if (visibleEvents.isEmpty()) item(key = "events-empty") { EmptyView(stringResource(R.string.events_empty)) }
                                         items(visibleEvents, key = { it.id }) { event ->
                                             val needed = if (isUpcomingTab) tabState.requestsByEvent[event.id] ?: 0 else 0
+                                            val nowKl = KlTime.nowStamp()
+                                            val notStartedYet = event.startsAt.take(16).replace('T', ' ') >= nowKl
                                             val unsigned = event.mySignup == null || event.mySignup.status == "cancelled"
                                             val canQuickRsvp = isUpcomingTab &&
                                                 unsigned &&
                                                 event.status == "published" &&
+                                                notStartedYet &&
                                                 (event.signupDeadline.isNullOrBlank() ||
-                                                    event.signupDeadline.take(16).replace('T', ' ') >= KlTime.nowStamp())
+                                                    event.signupDeadline.take(16).replace('T', ' ') >= nowKl)
+                                            val primaryRideRef = event.myRide ?: event.myReturnRide
+                                            val isGoingEvent = event.mySignup?.status == "going"
+                                            val transportSummary = when {
+                                                primaryRideRef != null -> stringResource(RideStatus.labelRes(primaryRideRef.status))
+                                                isGoingEvent && event.mySignup?.selfTransport == true -> stringResource(R.string.event_going_own_way)
+                                                isGoingEvent && notStartedYet -> stringResource(R.string.event_workflow_transport_pending)
+                                                else -> null
+                                            }
+                                            val canBookMissingLeg = isGoingEvent &&
+                                                notStartedYet &&
+                                                currentMe?.can("rides", "create") == true &&
+                                                (event.myRide == null || event.myReturnRide == null) &&
+                                                event.mySignup?.selfTransport != true
+                                            val transportActionLabel = when {
+                                                primaryRideRef != null -> stringResource(R.string.notif_action_view)
+                                                canBookMissingLeg -> stringResource(R.string.ride_request)
+                                                else -> null
+                                            }
+                                            val onTransportAction: (() -> Unit)? = when {
+                                                primaryRideRef != null -> ({ nav.navigate(AppRoute.RideDetail(primaryRideRef.id)) })
+                                                canBookMissingLeg -> ({
+                                                    nav.navigate(AppRoute.RideNew(event.id))
+                                                })
+                                                else -> null
+                                            }
                                             EventCard(
                                                 event,
                                                 onClick = { nav.navigate(AppRoute.EventDetail(event.id)) },
@@ -332,6 +468,9 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                                                 ridesNeeded = needed,
                                                 quickRsvpLabel = if (canQuickRsvp) stringResource(R.string.quick_rsvp_btn) else null,
                                                 onQuickRsvp = if (canQuickRsvp) ({ vm.openQuickRsvp(event) }) else null,
+                                                transportSummary = transportSummary,
+                                                transportActionLabel = transportActionLabel,
+                                                onTransportAction = onTransportAction,
                                             )
                                         }
                                     }
@@ -385,7 +524,6 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
 
     val quickTarget = state.quickRsvpTarget
     if (quickTarget != null) {
-        val scope = rememberCoroutineScope()
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var selectedGroupId by remember(quickTarget.id, quickTarget.joinAs) {
             mutableStateOf(quickTarget.joinAs.firstOrNull()?.id)
@@ -411,6 +549,16 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                             InlineButtonSpinner()
                             Text(stringResource(R.string.common_loading), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else if (state.quickRsvpLoadFailed) {
+                        state.quickRsvpError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        OutlinedButton(
+                            onClick = { vm.openQuickRsvp(quickTarget) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.common_retry))
                         }
                     } else {
                         if (quickTarget.joinAs.isNotEmpty()) {
@@ -445,9 +593,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                                             snackbar.showSnackbar(if (status == "waitlist") waitlistMsg else joinedMsg)
                                         }
                                     },
-                                    onJoinedNoTransport = {
-                                        scope.launch { snackbar.showSnackbar(joinedMsg) }
-                                    },
+                                    onJoinedNoTransport = {},
                                 )
                             },
                             enabled = !state.quickRsvpBusy && (quickTarget.joinAs.isEmpty() || selectedGroupId != null),
@@ -455,7 +601,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             if (state.quickRsvpBusy) {
-                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                InlineButtonSpinner()
                             } else {
                                 val full = quickTarget.capacity > 0 && quickTarget.going >= quickTarget.capacity
                                 Text(stringResource(if (full) R.string.event_waitlist else R.string.event_signup))
@@ -463,6 +609,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                         }
                     }
                 } else {
+                    Text(joinedMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     Text(stringResource(R.string.quick_rsvp_transport_title), style = MaterialTheme.typography.titleSmall)
                     if (canRideCreate) {
                         Button(
@@ -795,6 +942,7 @@ private fun buildScheduleGroups(
         if (!seenRides.add(ride.id)) return@forEach
         val isReturn = ride.leg == "return"
         val dayKey = KlTime.date(ride.pickupAt)
+        val proxyName = if (ride.isProxy && !ride.proxy?.riderName.isNullOrBlank()) ride.proxy!!.riderName else null
         if (dayKey.length == 10) {
             dated += DatedNode(
                 sortAt = ride.pickupAt,
@@ -802,8 +950,14 @@ private fun buildScheduleGroups(
                 node = TimelineNode(
                     id = "ride-${ride.id}",
                     timeLabel = KlTime.time(ride.pickupAt),
-                    title = if (isReturn) stringResource(R.string.event_return_ride)
-                    else stringResource(R.string.event_timeline_ride_to, ride.destination),
+                    title = if (proxyName != null) {
+                        "$proxyName · " + (if (isReturn) stringResource(R.string.event_return_ride)
+                        else stringResource(R.string.event_timeline_ride_to, ride.destination))
+                    } else if (isReturn) {
+                        stringResource(R.string.event_return_ride)
+                    } else {
+                        stringResource(R.string.event_timeline_ride_to, ride.destination)
+                    },
                     subtitle = listOfNotNull(ride.driver?.name, ride.area.name).joinToString(" · ").ifBlank { null },
                     kind = if (isReturn) TimelineKind.RETURN else TimelineKind.RIDE,
                     state = scheduleStateForRide(ride.status),

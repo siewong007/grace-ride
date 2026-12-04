@@ -204,4 +204,11 @@ describe('Design Tokens & Visual Language (Phase 3)', () => {
     }
     expect([...undefinedVars].sort()).toEqual([]);
   });
+
+  it('defines seasonal theme overrides for all four festive seasons while preserving normal', () => {
+    for (const season of ['christmas', 'hari_raya', 'chinese_new_year', 'deepavali']) {
+      expect(css).toContain(`:root[data-season='${season}']`);
+      expect(css).toContain(`:root[data-theme='dark'][data-season='${season}']`);
+    }
+  });
 });

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './auth';
+import { SeasonalThemeProvider } from './components/SeasonalTheme';
 import { ConfirmProvider, ToastProvider } from './components/ui';
 import { ErrorBoundary, OfflineBanner, SkipLink, UpdateBanner } from './components/AppChrome';
 import { startUpdateWatch } from './appUpdate';
@@ -112,13 +113,15 @@ void initI18n().then(() => {
           <SkipLink />
           <OfflineBanner />
           <UpdateBanner />
-          <AuthProvider>
-            <ToastProvider>
-              <ConfirmProvider>
-                <App />
-              </ConfirmProvider>
-            </ToastProvider>
-          </AuthProvider>
+          <SeasonalThemeProvider>
+            <AuthProvider>
+              <ToastProvider>
+                <ConfirmProvider>
+                  <App />
+                </ConfirmProvider>
+              </ToastProvider>
+            </AuthProvider>
+          </SeasonalThemeProvider>
         </BrowserRouter>
       </ErrorBoundary>
     </React.StrictMode>,

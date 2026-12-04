@@ -20,6 +20,7 @@ import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.domain.inferAreaId
 import org.pjstatecm.graceride.ui.Routes
 import org.pjstatecm.graceride.ui.components.BadgeTierStyle
+import org.pjstatecm.graceride.ui.theme.SeasonalTheme
 import org.pjstatecm.graceride.ui.theme.ThemeMode
 import java.time.LocalDate
 import java.util.Locale
@@ -178,6 +179,34 @@ class ThemeAndBadgeTest {
             assertNotEquals(light.bg, dark.bg)
             assertNotEquals(light.ink, dark.ink)
         }
+    }
+
+    @Test fun seasonalThemeFromKeyParsesAllCanonicalSeasonsAndDefaultsToNormal() {
+        assertEquals(SeasonalTheme.NORMAL, SeasonalTheme.fromKey(null))
+        assertEquals(SeasonalTheme.NORMAL, SeasonalTheme.fromKey("unknown"))
+        assertEquals(SeasonalTheme.NORMAL, SeasonalTheme.fromKey("normal"))
+        assertEquals(SeasonalTheme.CHRISTMAS, SeasonalTheme.fromKey("  Christmas "))
+        assertEquals(SeasonalTheme.HARI_RAYA, SeasonalTheme.fromKey("HARI_RAYA"))
+        assertEquals(SeasonalTheme.CHINESE_NEW_YEAR, SeasonalTheme.fromKey("chinese_new_year"))
+        assertEquals(SeasonalTheme.DEEPAVALI, SeasonalTheme.fromKey("Deepavali"))
+    }
+
+    @Test fun appContainerPersistsSeasonalThemeAndOptOut() {
+        val store = InMemoryStore()
+        val container = AppContainer(null, store)
+        assertEquals("normal", container.serverSeasonalTheme.value)
+        assertEquals(true, container.seasonalEffects.value)
+
+        container.setServerSeasonalTheme("christmas")
+        assertEquals("christmas", container.serverSeasonalTheme.value)
+        assertEquals("christmas", store.getString("server_seasonal_theme"))
+
+        container.setServerSeasonalTheme("invalid")
+        assertEquals("normal", container.serverSeasonalTheme.value)
+
+        container.setSeasonalEffects(false)
+        assertEquals(false, container.seasonalEffects.value)
+        assertEquals("0", store.getString("seasonal_effects"))
     }
 
     @Test fun appContainerTracksLaunchSplashShownState() {

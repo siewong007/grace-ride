@@ -137,6 +137,7 @@ export default {
   reimbursement_batch_create: '生成了月度报销付款批次',
   reimbursement_batch_pay: '标记了付款批次已支付',
   settings_alerts: '更新了站外通知渠道设置',
+  settings_theme: '更新了节日主题',
   event_duplicate: '复制发起了活动',
   event_checkin_member_pass: '扫码会员通行码完成了签到',
   admin_user_badge_icon: '更新了会员徽章图标',

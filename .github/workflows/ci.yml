@@ -99,6 +99,8 @@ jobs:
           ./gradlew -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false \
             :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug \
             :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon
+      # Disposable signing key for this smoke APK only. Play uploads are
+      # workflow_dispatch in android-play.yml and use the real upload key.
       - name: Build optimized APK with a disposable test key
         env:
           GR_STORE_FILE: ${{ runner.temp }}/grace-ride-ci.p12

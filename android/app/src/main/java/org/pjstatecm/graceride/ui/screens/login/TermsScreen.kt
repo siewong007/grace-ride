@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -35,17 +37,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.R
-import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.di.AppContainer
+import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
@@ -63,10 +69,12 @@ fun TermsScreen(
     onBack: () -> Unit = {},
     onOpenLicenses: () -> Unit = {},
 ) {
-    var checked by remember { mutableStateOf(false) }
+    var checked by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val context = LocalContext.current
 
     val sections = listOf(
         R.string.terms_service_title to R.string.terms_service_body,
@@ -131,7 +139,15 @@ fun TermsScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 52.dp)
-                                .toggleable(value = checked, role = Role.Checkbox, onValueChange = { checked = it })
+                                .toggleable(
+                                    value = checked,
+                                    enabled = !busy,
+                                    role = Role.Checkbox,
+                                    onValueChange = {
+                                        UiHaptics.tick(view)
+                                        checked = it
+                                    },
+                                )
                                 .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -153,13 +169,16 @@ fun TermsScreen(
                         Button(
                             onClick = {
                                 if (!busy) {
+                                    UiHaptics.confirm(view)
                                     busy = true
                                     error = null
                                     scope.launch {
                                         try {
                                             container.auth.acceptTerms()
-                                        } catch (e: ApiException) {
-                                            error = e.message
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = e.message ?: context.getString(R.string.common_error_title)
                                         } finally {
                                             busy = false
                                         }
@@ -171,14 +190,27 @@ fun TermsScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                         ) {
                             if (busy) {
-                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                InlineButtonSpinner()
                             } else {
                                 Text(stringResource(R.string.terms_agree))
                             }
                         }
                         TextButton(
-                            onClick = { scope.launch { container.auth.logout() } },
-                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                if (!busy) {
+                                    UiHaptics.tick(view)
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            container.auth.logout()
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                         ) { Text(stringResource(R.string.terms_logout)) }
                     }
                 }
@@ -204,12 +236,18 @@ fun TermsScreen(
             listContent(Modifier.fillMaxSize().padding(padding).padding(horizontal = Spacing.sm))
         }
     } else {
-        listContent(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = Spacing.sm),
-        )
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            listContent(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = Spacing.md),
+            )
+        }
     }
 }

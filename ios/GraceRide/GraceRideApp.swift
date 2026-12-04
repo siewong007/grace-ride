@@ -100,6 +100,7 @@ public struct GraceRideApp: App {
                 } else if container.networkMonitor.isOnline {
                     Task {
                         try? await container.auth.refresh(throwOnError: false)
+                        await container.refreshSeasonalTheme()
                     }
                 }
             case .background:

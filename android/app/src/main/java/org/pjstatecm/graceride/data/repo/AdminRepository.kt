@@ -160,6 +160,9 @@ class AdminRepository(
     suspend fun updateSystemSettings(req: UpdateSystemSettingsReq): Result<Unit> =
         runSuspendCatching { apiCall(bus) { api.updateSystemSettings(req) }; Unit }
 
+    suspend fun updateSeasonalTheme(theme: String): Result<Unit> =
+        runSuspendCatching { apiCall(bus) { api.updateSeasonalTheme(org.pjstatecm.graceride.data.api.UpdateSeasonalThemeReq(theme)) }; Unit }
+
     suspend fun alertSettings(): Result<AlertSettingsDto> =
         runSuspendCatching { apiCall(bus) { api.alertSettings() } }
 

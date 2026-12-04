@@ -37,6 +37,7 @@ public final class RealtimeStreamClient {
     private let authEvents: AuthEventBus
     private let store: SecureStore?
     private let onNotifySurfaced: (@MainActor ([NotificationItem]) -> Void)?
+    private let onThemeChanged: (@MainActor (String) -> Void)?
 
     private var sseTask: Task<Void, Never>?
     private var isForeground: Bool = false
@@ -52,7 +53,8 @@ public final class RealtimeStreamClient {
         community: CommunityRepository,
         authEvents: AuthEventBus,
         store: SecureStore? = nil,
-        onNotifySurfaced: (@MainActor ([NotificationItem]) -> Void)? = nil
+        onNotifySurfaced: (@MainActor ([NotificationItem]) -> Void)? = nil,
+        onThemeChanged: (@MainActor (String) -> Void)? = nil
     ) {
         self.httpClientProvider = httpClientProvider
         self.auth = auth
@@ -60,6 +62,7 @@ public final class RealtimeStreamClient {
         self.authEvents = authEvents
         self.store = store
         self.onNotifySurfaced = onNotifySurfaced
+        self.onThemeChanged = onThemeChanged
     }
 
     public func events() -> AsyncStream<RealtimeEvent> {
@@ -203,6 +206,12 @@ public final class RealtimeStreamClient {
     private func handleSseFrame(type: String?, data: String) async {
         if type == "unread", let count = Int(data) {
             auth.updateUnread(count)
+            return
+        }
+        if type == "theme" {
+            if !data.isEmpty {
+                onThemeChanged?(data)
+            }
             return
         }
         guard !data.isEmpty else { return }

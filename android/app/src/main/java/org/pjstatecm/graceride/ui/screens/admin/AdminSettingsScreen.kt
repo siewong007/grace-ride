@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +70,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -79,6 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
@@ -98,10 +101,13 @@ import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.GroupDto
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
+import org.pjstatecm.graceride.domain.GroupTree
 import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AdaptiveTabRow
 import org.pjstatecm.graceride.ui.components.EmptyView
@@ -110,8 +116,10 @@ import org.pjstatecm.graceride.ui.components.LoadingView
 import org.pjstatecm.graceride.ui.components.SectionHeader
 import org.pjstatecm.graceride.ui.components.StatusPill
 import org.pjstatecm.graceride.ui.copyToClipboard
+import org.pjstatecm.graceride.ui.theme.SeasonalTheme
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
+import org.pjstatecm.graceride.ui.theme.seasonalSwatch
 import org.pjstatecm.graceride.ui.theme.tabular
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -179,11 +187,14 @@ fun AdminSettingsScreen(
     val timeoutVal = state.sessionTimeoutText.trim().toIntOrNull()
     val systemInvalid = auditVal !in 30..3650 || chatVal !in 7..3650 || driversVal !in 1..100 || timeoutVal !in 0..1440
     val isInitialLoading = state.loading && state.systemSettings == null && state.alertSettings == null && state.groups.isEmpty()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.settings_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -248,7 +259,7 @@ fun AdminSettingsScreen(
             return@Scaffold
         }
 
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (tabs.size > 1) {
                 val selIdx = tabs.indexOfFirst { it.first == state.tab }.coerceAtLeast(0)
                 AdaptiveTabRow(selectedTabIndex = selIdx, scrollableBelow = 600.dp) {
@@ -316,7 +327,8 @@ fun AdminSettingsScreen(
         val current = editingGroup
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val parentChoices = remember(state.groups, current) {
-            state.groups.filter { !it.isAll && !it.isVisitor && it.id != current?.id }
+            val excluded = current?.let { GroupTree.withDescendants(state.groups, it.id) } ?: emptySet()
+            state.groups.filter { !it.isAll && !it.isVisitor && it.id !in excluded }
         }
         var parentExpanded by remember { mutableStateOf(false) }
 
@@ -327,6 +339,7 @@ fun AdminSettingsScreen(
             },
             sheetState = sheetState,
         ) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -419,6 +432,7 @@ fun AdminSettingsScreen(
     deleteGroupTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteGroupTarget = null },
+            properties = secureDialogProperties(),
             title = { Text(stringResource(R.string.common_delete)) },
             text = { Text(stringResource(R.string.settings_delete_group_confirm, target.name)) },
             confirmButton = {
@@ -444,6 +458,7 @@ fun AdminSettingsScreen(
             else state.activeUsers.filter { it.name.contains(q, ignoreCase = true) }
         }
         ModalBottomSheet(onDismissRequest = vm::closeGroupMembers, sheetState = sheetState) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -595,6 +610,61 @@ private fun SystemSettingsTab(
         item {
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    SectionHeader(stringResource(R.string.settings_seasonal_title))
+                    Text(
+                        stringResource(R.string.settings_seasonal_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val activeSeason = SeasonalTheme.fromKey(state.seasonalTheme)
+                    val seasonOptions = listOf(
+                        SeasonalTheme.NORMAL to stringResource(R.string.season_normal),
+                        SeasonalTheme.CHRISTMAS to stringResource(R.string.season_christmas),
+                        SeasonalTheme.HARI_RAYA to stringResource(R.string.season_hari_raya),
+                        SeasonalTheme.CHINESE_NEW_YEAR to stringResource(R.string.season_chinese_new_year),
+                        SeasonalTheme.DEEPAVALI to stringResource(R.string.season_deepavali),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        seasonOptions.forEach { (season, label) ->
+                            val (primarySwatch, accentSwatch) = seasonalSwatch(season)
+                            val savedMsg = stringResource(R.string.settings_seasonal_saved, label)
+                            FilterChip(
+                                selected = activeSeason == season,
+                                enabled = canUpdate && !state.busy,
+                                onClick = {
+                                    if (activeSeason != season) {
+                                        UiHaptics.tick(view)
+                                        vm.updateSeasonalTheme(season.key, savedMsg)
+                                    }
+                                },
+                                leadingIcon = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Box(
+                                            Modifier
+                                                .size(10.dp)
+                                                .background(primarySwatch, androidx.compose.foundation.shape.CircleShape),
+                                        )
+                                        Box(
+                                            Modifier
+                                                .size(10.dp)
+                                                .background(accentSwatch, androidx.compose.foundation.shape.CircleShape),
+                                        )
+                                    }
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     SectionHeader(stringResource(R.string.settings_system_title))
 
                     OutlinedTextField(
@@ -691,6 +761,7 @@ private fun AlertsSettingsTab(
     var showTgToken by remember { mutableStateOf(false) }
     var showWebhookSecret by remember { mutableStateOf(false) }
     var showVapidPriv by remember { mutableStateOf(false) }
+    var showRotateVapidConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
@@ -832,10 +903,27 @@ private fun AlertsSettingsTab(
                         onValueChange = vm::setWebhookUrl,
                         label = { Text(stringResource(R.string.settings_webhook_url)) },
                         placeholder = { Text(cfg?.alertWebhookUrl.orEmpty()) },
-                        enabled = canUpdate && !state.busy,
+                        enabled = canUpdate && !state.busy && !state.clearWebhookUrl,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (canUpdate && (cfg?.alertWebhookConfigured == true || cfg?.alertWebhookUrl?.isNotBlank() == true)) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .toggleable(
+                                    value = state.clearWebhookUrl,
+                                    role = Role.Switch,
+                                    onValueChange = { UiHaptics.tick(view); vm.setClearWebhookUrl(it) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("${stringResource(R.string.settings_webhook_url)}: ${stringResource(R.string.admin_settings_clear_secret)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(end = Spacing.xs))
+                            Switch(checked = state.clearWebhookUrl, onCheckedChange = null)
+                        }
+                    }
                     OutlinedTextField(
                         value = state.webhookSecretInput,
                         onValueChange = vm::setWebhookSecret,
@@ -849,19 +937,53 @@ private fun AlertsSettingsTab(
                                 )
                             }
                         },
-                        enabled = canUpdate && !state.busy,
+                        enabled = canUpdate && !state.busy && !state.clearWebhookSecret,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (canUpdate && cfg?.alertWebhookSecretConfigured == true) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .toggleable(
+                                    value = state.clearWebhookSecret,
+                                    role = Role.Switch,
+                                    onValueChange = { UiHaptics.tick(view); vm.setClearWebhookSecret(it) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("${stringResource(R.string.settings_webhook_secret)}: ${stringResource(R.string.admin_settings_clear_secret)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(end = Spacing.xs))
+                            Switch(checked = state.clearWebhookSecret, onCheckedChange = null)
+                        }
+                    }
                     OutlinedTextField(
                         value = state.mobileWebhookUrlInput,
                         onValueChange = vm::setMobileWebhookUrl,
                         label = { Text(stringResource(R.string.settings_mobile_webhook_url)) },
                         placeholder = { Text(cfg?.mobilePushWebhookUrl.orEmpty()) },
-                        enabled = canUpdate && !state.busy,
+                        enabled = canUpdate && !state.busy && !state.clearMobileWebhookUrl,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (canUpdate && (cfg?.mobilePushWebhookConfigured == true || cfg?.mobilePushWebhookUrl?.isNotBlank() == true)) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .toggleable(
+                                    value = state.clearMobileWebhookUrl,
+                                    role = Role.Switch,
+                                    onValueChange = { UiHaptics.tick(view); vm.setClearMobileWebhookUrl(it) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("${stringResource(R.string.settings_mobile_webhook_url)}: ${stringResource(R.string.admin_settings_clear_secret)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(end = Spacing.xs))
+                            Switch(checked = state.clearMobileWebhookUrl, onCheckedChange = null)
+                        }
+                    }
                     if (canUpdate && cfg?.alertWebhookConfigured == true) {
                         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
@@ -916,7 +1038,10 @@ private fun AlertsSettingsTab(
                                 .toggleable(
                                     value = state.rotateVapidKeys,
                                     role = Role.Switch,
-                                    onValueChange = { UiHaptics.tick(view); vm.setRotateVapidKeys(it) },
+                                    onValueChange = { wantRotate ->
+                                        UiHaptics.tick(view)
+                                        if (wantRotate) showRotateVapidConfirm = true else vm.setRotateVapidKeys(false)
+                                    },
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -928,6 +1053,31 @@ private fun AlertsSettingsTab(
                 }
             }
         }
+    }
+
+    if (showRotateVapidConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRotateVapidConfirm = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.admin_settings_vapid_rotate_confirm_title)) },
+            text = { Text(stringResource(R.string.admin_settings_vapid_rotate_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRotateVapidConfirm = false
+                        UiHaptics.confirm(view)
+                        vm.setRotateVapidKeys(true)
+                    },
+                ) {
+                    Text(stringResource(R.string.common_confirm), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRotateVapidConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 }
 

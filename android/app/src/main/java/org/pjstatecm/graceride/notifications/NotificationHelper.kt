@@ -31,8 +31,11 @@ object NotificationHelper {
     const val CHANNEL_LIVE_LOCATION = "live_trip_location"
     const val GROUP_NOTIFICATIONS = "org.pjstatecm.graceride.NOTIFICATIONS"
     const val GROUP_SUMMARY_ID = 900_001
+    private const val CHAT_NOTIF_BASE = 800_000
+    private const val BRAND_ACCENT_COLOR = 0xFF1F5DB4.toInt()
     const val EXTRA_NOTIF_LINK = "notif_link"
     const val EXTRA_NOTIF_TOKEN = "notif_token"
+    const val EXTRA_NOTIF_ITEM_ID = "notif_item_id"
     private const val GUARD_PREFS = "gr_intent_guard"
     private const val KEY_INTERNAL_TOKEN = "internal_link_token"
 
@@ -199,14 +202,22 @@ object NotificationHelper {
         val ctx = localizedContext(context, lang)
 
         val channelId = channelFor(item.category, item.eventType, item.priority)
-        val notifId = (item.id and 0x7FFFFFFFL).toInt().coerceAtLeast(1)
         val link = item.link?.takeIf { it.isNotBlank() } ?: "/notifications"
+        val rideId = NotifLinkRouter.extractRideId(link)
+        val isChatItem = item.category == "chat" || item.eventType == "trip_chat"
+        val rawNotifId = if (!hideLockDetails && rideId != null && isChatItem) {
+            CHAT_NOTIF_BASE + (rideId and 0x0FFFFFFFL).toInt()
+        } else {
+            (item.id and 0x7FFFFFFFL).toInt().coerceAtLeast(1)
+        }
+        val notifId = if (rawNotifId == GROUP_SUMMARY_ID) rawNotifId + 1 else rawNotifId
         val createdMs = KlTime.parseEpochMillis(item.createdAt)
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_NOTIF_LINK, link)
             putExtra(EXTRA_NOTIF_TOKEN, internalToken(context))
+            putExtra(EXTRA_NOTIF_ITEM_ID, item.id)
         }
         val tapPending = PendingIntent.getActivity(
             context,
@@ -228,6 +239,7 @@ object NotificationHelper {
 
         val publicVersion = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle(ctx.getString(R.string.app_name))
             .setContentText(ctx.getString(R.string.notif_locked_generic))
             .setAutoCancel(true)
@@ -235,6 +247,7 @@ object NotificationHelper {
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle(visibleTitle)
             .setContentText(visibleBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(visibleBody))
@@ -254,9 +267,8 @@ object NotificationHelper {
             subTextFor(ctx, item)?.let { builder.setSubText(it) }
         }
 
-        val rideId = NotifLinkRouter.extractRideId(link)
         val baseReq = ((item.id * 31L) and 0x3FFFFFFFL).toInt()
-        if (!hideLockDetails && rideId != null && (item.category == "chat" || item.eventType == "trip_chat")) {
+        if (!hideLockDetails && rideId != null && isChatItem) {
             val mePerson = Person.Builder()
                 .setName(ctx.getString(R.string.map_you_label))
                 .build()
@@ -265,11 +277,18 @@ object NotificationHelper {
                 .setName(senderName)
                 .build()
             val convTitle = item.title.ifBlank { ctx.getString(R.string.notif_channel_chat_name) }
-            builder.setStyle(
-                NotificationCompat.MessagingStyle(mePerson)
-                    .setConversationTitle(convTitle)
-                    .addMessage(messageText, createdMs ?: System.currentTimeMillis(), senderPerson),
-            )
+            val existingStyle = runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                val active = nm?.activeNotifications?.firstOrNull { it.id == notifId }?.notification
+                active?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+            }.getOrNull()
+            val messagingStyle = NotificationCompat.MessagingStyle(mePerson)
+                .setConversationTitle(convTitle)
+            existingStyle?.messages?.takeLast(5)?.forEach { prev ->
+                messagingStyle.addMessage(prev)
+            }
+            messagingStyle.addMessage(messageText, createdMs ?: System.currentTimeMillis(), senderPerson)
+            builder.setStyle(messagingStyle)
             val replyInput = RemoteInput.Builder(ChatReplyReceiver.KEY_CHAT_REPLY)
                 .setLabel(ctx.getString(R.string.notif_reply_hint))
                 .build()
@@ -387,6 +406,7 @@ object NotificationHelper {
 
         val publicVersion = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle(ctx.getString(R.string.app_name))
             .setContentText(lockedText)
             .setAutoCancel(true)
@@ -394,6 +414,7 @@ object NotificationHelper {
 
         val summaryNotif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle(summaryTitle)
             .setContentText(if (hideLockDetails) lockedText else summaryText)
             .setStyle(inbox)
@@ -411,6 +432,18 @@ object NotificationHelper {
             NotificationManagerCompat.from(context).notify(GROUP_SUMMARY_ID, summaryNotif)
         } catch (_: SecurityException) {
             // Permission revoked concurrently.
+        }
+    }
+
+    fun reconcileGroupSummary(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val childCount = runCatching {
+            nm.activeNotifications.count {
+                it.id != GROUP_SUMMARY_ID && it.notification.group == GROUP_NOTIFICATIONS
+            }
+        }.getOrDefault(0)
+        if (childCount < 2) {
+            runCatching { NotificationManagerCompat.from(context).cancel(GROUP_SUMMARY_ID) }
         }
     }
 }

@@ -45,6 +45,37 @@ public enum NotifLinkRouter {
         return nil
     }
 
+    /// Invite token from an internal path or a trusted https / custom-scheme URL.
+    /// The token is not consumed until the person accepts.
+    public static func inviteToken(from link: String?) -> String? {
+        guard let raw = link?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let path: String
+        if raw.hasPrefix("/") {
+            guard let clean = Routes.sanitizeCleanPath(raw) else { return nil }
+            path = clean
+        } else if let extracted = extractPathFromIntentUri(raw),
+                  let clean = Routes.sanitizeCleanPath(extracted) {
+            path = clean
+        } else {
+            return nil
+        }
+        let prefix = "/invite/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let token = String(path.dropFirst(prefix.count))
+        guard (16...128).contains(token.count), isInviteToken(token) else { return nil }
+        return token
+    }
+
+    private static func isInviteToken(_ token: String) -> Bool {
+        token.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "0" && scalar <= "9")
+                || (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+        }
+    }
+
     public static func resolve(_ link: String?) -> NotifDestination {
         guard let raw = link?.trimmingCharacters(in: .whitespacesAndNewlines),
               let clean = Routes.sanitizeCleanPath(raw) else {

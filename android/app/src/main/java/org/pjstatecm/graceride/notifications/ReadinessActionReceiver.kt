@@ -26,6 +26,14 @@ class ReadinessActionReceiver : BroadcastReceiver() {
         if (rideId <= 0L || status.isNullOrBlank()) return
 
         val app = context.applicationContext as? GraceRideApp ?: return
+        val openRidePage = {
+            val tapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(NotificationHelper.EXTRA_NOTIF_LINK, "/rides/$rideId")
+                putExtra(NotificationHelper.EXTRA_NOTIF_TOKEN, NotificationHelper.internalToken(context))
+            }
+            runCatching { context.startActivity(tapIntent) }
+        }
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
@@ -34,22 +42,29 @@ class ReadinessActionReceiver : BroadcastReceiver() {
                 val sessionLocked = app.container.auth.state.value is org.pjstatecm.graceride.data.repo.AuthState.Locked ||
                     (uid != null && app.container.biometric.requiresAppGate(uid))
                 if (sessionLocked) {
+                    if (notifId <= 0) openRidePage()
                     return@launch
                 }
                 withTimeout(7_500) {
                     app.container.rides.readiness(rideId, status)
                     if (notifItemId > 0L) {
-                        runSuspendCatching { app.container.community.readOne(notifItemId) }
+                        runSuspendCatching {
+                            val res = app.container.community.readOne(notifItemId)
+                            app.container.auth.updateUnread(res.unread)
+                        }
                     }
                     if (notifId > 0) {
                         NotificationManagerCompat.from(context).cancel(notifId)
+                        NotificationHelper.reconcileGroupSummary(context)
                     }
                     org.pjstatecm.graceride.widget.WidgetSnapshotStore.markReadyLocally(context, rideId, status)
                     org.pjstatecm.graceride.widget.refreshGraceRideWidget(context)
-                    app.container.auth.refresh()
+                    runSuspendCatching { app.container.auth.refresh() }
                 }
             } catch (_: Exception) {
-                if (notifId > 0 && NotificationHelper.hasPostPermission(context)) {
+                if (notifId <= 0) {
+                    openRidePage()
+                } else if (NotificationHelper.hasPostPermission(context)) {
                     val lang = app.container.lang
                     NotificationHelper.ensureChannels(context, lang)
                     val ctx = NotificationHelper.localizedContext(context, lang)

@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,6 +68,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -88,6 +90,7 @@ import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.platform.CsvBuilder
 import org.pjstatecm.graceride.platform.ExportShare
 import org.pjstatecm.graceride.ui.AppRoute
+import org.pjstatecm.graceride.ui.SecureModalSheetEffect
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
@@ -125,11 +128,14 @@ fun AdminAuditScreen(
     val exportFailedMsg = stringResource(R.string.audit_export_failed)
     val canView = me?.can("admin_audit") == true
     val activeSheetFilters = listOf(state.entity, state.action).count { it.isNotBlank() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.audit_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -157,7 +163,8 @@ fun AdminAuditScreen(
                                                 )
                                             },
                                         )
-                                        ExportShare.writeAndShareFile(context, "grace-ride-audit.csv", "text/csv", bytes)
+                                        val ok = ExportShare.writeAndShareFile(context, "grace-ride-audit.csv", "text/csv", bytes)
+                                        if (!ok) snackbar.showSnackbar(exportFailedMsg)
                                     }
                                 }
                             },
@@ -422,6 +429,7 @@ fun AdminAuditScreen(
         var actionExpanded by remember { mutableStateOf(false) }
 
         ModalBottomSheet(onDismissRequest = { showFilterSheet = false }, sheetState = sheetState) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -523,6 +531,7 @@ fun AdminAuditScreen(
         val route = remember(item) { auditObjectRoute(item) }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { selectedItem = null }, sheetState = sheetState) {
+            SecureModalSheetEffect()
             Column(
                 Modifier
                     .fillMaxWidth()

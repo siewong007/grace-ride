@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +27,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,27 +86,34 @@ fun LoginScreen(
     onOpenTerms: () -> Unit = {},
     onOpenLicenses: () -> Unit = {},
 ) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: LoginViewModel = viewModel(factory = LoginViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val biometricEnrollment by vm.biometricEnrollment.collectAsStateWithLifecycle()
     val keyInvalidatedNotice by vm.keyInvalidatedNotice.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = LocalView.current
-    var serverField by androidx.compose.runtime.saveable.rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
+    var serverField by rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.loadTurnstileConfig() }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.md, vertical = Spacing.md),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize(),
     ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.md, vertical = Spacing.md),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
         Column(
             Modifier.widthIn(max = 560.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -183,7 +197,7 @@ fun LoginScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                         ) {
                             if (state.signingIn) {
-                                InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                                InlineButtonSpinner()
                             } else {
                                 Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(Spacing.xs))
@@ -193,6 +207,7 @@ fun LoginScreen(
                         TextButton(
                             onClick = { vm.forgetBiometricOnDevice() },
                             enabled = !state.signingIn,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text(stringResource(R.string.login_biometric_forget))
                         }
@@ -235,7 +250,17 @@ fun LoginScreen(
                         value = state.password,
                         onValueChange = vm::setPassword,
                         label = { Text(stringResource(R.string.login_password_label)) },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = stringResource(
+                                        if (passwordVisible) R.string.a11y_hide_password else R.string.a11y_show_password,
+                                    ),
+                                )
+                            }
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
@@ -267,7 +292,7 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                 ) {
                     if (state.signingIn) {
-                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                        InlineButtonSpinner()
                     } else if (state.passwordMode) {
                         Text(stringResource(R.string.login_submit))
                     } else {
@@ -295,7 +320,7 @@ fun LoginScreen(
                 }
                 TextButton(
                     onClick = vm::openRecovery,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(R.string.login_recovery_link))
                 }
@@ -344,6 +369,7 @@ fun LoginScreen(
             colors = ButtonDefaults.textButtonColors(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
         ) {
             Text(
                 stringResource(
@@ -359,13 +385,14 @@ fun LoginScreen(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onOpenTerms) {
+            TextButton(onClick = onOpenTerms, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                 Text(stringResource(R.string.login_terms_link))
             }
             Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = onOpenLicenses) {
+            TextButton(onClick = onOpenLicenses, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                 Text(stringResource(R.string.login_licenses_link))
             }
+        }
         }
         }
     }
@@ -380,7 +407,10 @@ fun LoginScreen(
         AlertDialog(
             onDismissRequest = vm::closeRecovery,
             properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = Modifier.padding(horizontal = Spacing.md).widthIn(max = 460.dp),
+            modifier = Modifier
+                .imePadding()
+                .padding(horizontal = Spacing.md)
+                .widthIn(max = 460.dp),
             title = {
                 Text(
                     if (state.recoverySent) {
@@ -434,6 +464,8 @@ fun LoginScreen(
                             onValueChange = vm::setRecoveryReason,
                             label = { Text(stringResource(R.string.login_recovery_reason_label)) },
                             placeholder = { Text(stringResource(R.string.login_recovery_reason_hint)) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { vm.submitRecovery() }),
                             maxLines = 3,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -459,7 +491,7 @@ fun LoginScreen(
                         colors = graceRidePrimaryButtonColors(),
                     ) {
                         if (state.recoverySubmitting) {
-                            InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
+                            InlineButtonSpinner()
                         } else {
                             Text(stringResource(R.string.login_recovery_submit))
                         }

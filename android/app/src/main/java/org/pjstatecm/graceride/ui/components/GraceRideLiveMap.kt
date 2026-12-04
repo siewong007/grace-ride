@@ -3,14 +3,19 @@ package org.pjstatecm.graceride.ui.components
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -33,6 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +70,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -75,10 +84,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.pjstatecm.graceride.R
+import org.pjstatecm.graceride.ui.openInWebApp
 import org.pjstatecm.graceride.ui.theme.GrPrimary
 import org.pjstatecm.graceride.ui.theme.GrSuccess
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -129,11 +140,40 @@ internal object OsmTileLoader {
         }
     }
 
+    private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = memory.get("$z/$x/$y")
 
     suspend fun load(context: Context, z: Int, x: Int, y: Int): ImageBitmap? {
         val key = "$z/$x/$y"
         memory.get(key)?.let { return it }
+        inFlight[key]?.let { existing ->
+            return runCatching { existing.await() }.getOrNull()
+        }
+        val deferred = CompletableDeferred<ImageBitmap?>()
+        val prev = inFlight.putIfAbsent(key, deferred)
+        if (prev != null) {
+            return runCatching { prev.await() }.getOrNull()
+        }
+        return try {
+            val loaded = fetchAndDecode(context, key, z, x, y)
+            deferred.complete(loaded)
+            loaded
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            null
+        } finally {
+            inFlight.remove(key, deferred)
+        }
+    }
+
+    private suspend fun fetchAndDecode(
+        context: Context,
+        key: String,
+        z: Int,
+        x: Int,
+        y: Int,
+    ): ImageBitmap? {
         val http = getClient(context) ?: return null
         val req = Request.Builder()
             .url("https://tile.openstreetmap.org/$z/$x/$y.png")
@@ -250,23 +290,24 @@ fun GraceRideLiveMap(
     val fallbackGrid = if (darkTheme) Color(0xFF262A33) else Color(0xFFE4E8EE)
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var panOffsetPx by remember { mutableStateOf(Offset.Zero) }
     var tileRevision by remember { mutableIntStateOf(0) }
     val routePath = remember { Path() }
 
-    val fitKey = remember(points, route, focusPoint) {
-        val ids = points.map { it.id }.sorted().joinToString(",")
+    var userPanned by remember(focusPoint) { mutableStateOf(false) }
+    var userZoomed by remember(focusPoint) { mutableStateOf(false) }
+    var manualLat by remember { mutableDoubleStateOf(DEFAULT_LAT) }
+    var manualLng by remember { mutableDoubleStateOf(DEFAULT_LNG) }
+    var pinchScale by remember { mutableFloatStateOf(1f) }
+    var zoomDelta by remember { mutableIntStateOf(0) }
+
+    val coordsKey = remember(points, route, focusPoint) {
+        val pts = points.sortedBy { it.id }.joinToString(",") { "${it.id}@${it.lat}:${it.lng}" }
         val start = route.firstOrNull()?.take(2)?.joinToString(",") ?: ""
         val end = route.lastOrNull()?.take(2)?.joinToString(",") ?: ""
         val focus = focusPoint?.let { "${it.first},${it.second}" } ?: ""
-        "$ids|${route.size}|$start|$end|$focus"
+        "$pts|${route.size}|$start|$end|$focus"
     }
-    var zoomDelta by remember(fitKey) { mutableIntStateOf(0) }
-    LaunchedEffect(fitKey) {
-        panOffsetPx = Offset.Zero
-    }
-
-    val (centerLat, centerLng, baseZoom) = remember(fitKey, viewportSize) {
+    val (fitLat, fitLng, baseZoom) = remember(coordsKey, viewportSize) {
         if (focusPoint != null) {
             Triple(focusPoint.first, focusPoint.second, 15)
         } else {
@@ -275,8 +316,32 @@ fun GraceRideLiveMap(
     }
     val zoom = (baseZoom + zoomDelta).coerceIn(10, 18)
 
-    val centerWorldX = lngToWorldX(centerLng, zoom) - panOffsetPx.x
-    val centerWorldY = latToWorldY(centerLat, zoom) - panOffsetPx.y
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            userPanned = false
+            userZoomed = false
+            zoomDelta = 0
+        }
+    }
+
+    val targetLat = if (userPanned) manualLat else fitLat
+    val targetLng = if (userPanned) manualLng else fitLng
+    val animLat = remember { Animatable(targetLat.toFloat()) }
+    val animLng = remember { Animatable(targetLng.toFloat()) }
+    LaunchedEffect(targetLat, targetLng, userPanned) {
+        if (userPanned) {
+            animLat.snapTo(targetLat.toFloat())
+            animLng.snapTo(targetLng.toFloat())
+        } else {
+            launch { animLat.animateTo(targetLat.toFloat(), tween(260)) }
+            launch { animLng.animateTo(targetLng.toFloat(), tween(260)) }
+        }
+    }
+    val centerLat = if (userPanned) manualLat else animLat.value.toDouble()
+    val centerLng = if (userPanned) manualLng else animLng.value.toDouble()
+
+    val centerWorldX = lngToWorldX(centerLng, zoom)
+    val centerWorldY = latToWorldY(centerLat, zoom)
     val maxTile = (1 shl zoom)
 
     val visibleTiles = remember(centerWorldX, centerWorldY, zoom, viewportSize) {
@@ -340,11 +405,40 @@ fun GraceRideLiveMap(
             .background(fallbackLand)
             .border(1.dp, borderColor, RoundedCornerShape(10.dp))
             .onSizeChanged { viewportSize = it }
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    panOffsetPx += dragAmount
+            .pointerInput(zoom, baseZoom, centerLat, centerLng) {
+                detectTransformGestures(panZoomLock = true) { _, pan, zoomChange, _ ->
+                    if (pan != Offset.Zero) {
+                        val baseLat = if (userPanned) manualLat else centerLat
+                        val baseLng = if (userPanned) manualLng else centerLng
+                        val wx = lngToWorldX(baseLng, zoom) - pan.x
+                        val wy = latToWorldY(baseLat, zoom) - pan.y
+                        manualLng = worldXToLng(wx, zoom).coerceIn(-180.0, 180.0)
+                        manualLat = worldYToLat(wy, zoom).coerceIn(-85.0, 85.0)
+                        userPanned = true
+                    }
+                    if (abs(zoomChange - 1f) > 0.01f) {
+                        pinchScale *= zoomChange
+                        if (pinchScale >= 1.35f && zoom < 18) {
+                            zoomDelta++
+                            userZoomed = true
+                            pinchScale = 1f
+                        } else if (pinchScale <= 0.72f && zoom > 10) {
+                            zoomDelta--
+                            userZoomed = true
+                            pinchScale = 1f
+                        }
+                    }
                 }
+            }
+            .pointerInput(zoom, baseZoom) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (zoom < 18) {
+                            zoomDelta++
+                            userZoomed = true
+                        }
+                    },
+                )
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -355,12 +449,12 @@ fun GraceRideLiveMap(
 
             // Subtle fallback street grid while tiles stream in
             val step = 44.dp.toPx()
-            var gx = (-panOffsetPx.x % step + step) % step
+            var gx = (-centerWorldX.toFloat() % step + step) % step
             while (gx < size.width) {
                 drawLine(fallbackGrid, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1.dp.toPx())
                 gx += step
             }
-            var gy = (-panOffsetPx.y % step + step) % step
+            var gy = (-centerWorldY.toFloat() % step + step) % step
             while (gy < size.height) {
                 drawLine(fallbackGrid, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.dp.toPx())
                 gy += step
@@ -432,8 +526,9 @@ fun GraceRideLiveMap(
                                 !p.badge.isNullOrBlank() -> Text(
                                     text = p.badge,
                                     color = Color.White,
-                                    fontSize = 11.sp,
+                                    fontSize = with(density) { 11.dp.toSp() },
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
                                 )
                                 p.kind == MapMarkerKind.CAR -> Icon(
                                     Icons.Outlined.DirectionsCar,
@@ -493,34 +588,45 @@ fun GraceRideLiveMap(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
-                            onClick = { if (zoom < 18) zoomDelta++ },
+                            onClick = {
+                                if (zoom < 18) {
+                                    zoomDelta++
+                                    userZoomed = true
+                                }
+                            },
                             enabled = zoom < 18,
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 Icons.Outlined.Add,
                                 contentDescription = stringResource(R.string.traffic_live_zoom_in),
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        HorizontalDivider(Modifier.widthIn(max = 36.dp), color = borderColor)
+                        HorizontalDivider(Modifier.widthIn(max = 44.dp), color = borderColor)
                         IconButton(
-                            onClick = { if (zoom > 10) zoomDelta-- },
+                            onClick = {
+                                if (zoom > 10) {
+                                    zoomDelta--
+                                    userZoomed = true
+                                }
+                            },
                             enabled = zoom > 10,
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 Icons.Outlined.Remove,
                                 contentDescription = stringResource(R.string.traffic_live_zoom_out),
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
-                if (focusPoint != null || panOffsetPx.getDistance() > 24f || zoomDelta != 0) {
+                if (focusPoint != null || userPanned || userZoomed) {
                     Surface(
                         onClick = {
-                            panOffsetPx = Offset.Zero
+                            userPanned = false
+                            userZoomed = false
                             zoomDelta = 0
                             onFitAll?.invoke()
                         },
@@ -528,48 +634,56 @@ fun GraceRideLiveMap(
                         contentColor = MaterialTheme.colorScheme.primary,
                         shape = CircleShape,
                         border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Text(stringResource(R.string.traffic_live_fit_all), style = MaterialTheme.typography.labelSmall)
+                            Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(stringResource(R.string.traffic_live_fit_all), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
-        } else if (panOffsetPx.getDistance() > 24f) {
+        } else if (userPanned || userZoomed) {
             Surface(
-                onClick = { panOffsetPx = Offset.Zero },
+                onClick = {
+                    userPanned = false
+                    userZoomed = false
+                    zoomDelta = 0
+                },
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 contentColor = MaterialTheme.colorScheme.primary,
                 shape = CircleShape,
                 border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp),
+                    .padding(8.dp)
+                    .defaultMinSize(minHeight = 48.dp),
             ) {
                 Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(stringResource(R.string.map_recenter), style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(stringResource(R.string.map_recenter), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
 
         Text(
             text = "© OpenStreetMap",
-            fontSize = 9.sp,
+            fontSize = 10.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), RoundedCornerShape(topStart = 4.dp))
-                .padding(horizontal = 5.dp, vertical = 1.dp),
+                .clip(RoundedCornerShape(topStart = 4.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                .clickable { openInWebApp(context, "https://www.openstreetmap.org/copyright") }
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }

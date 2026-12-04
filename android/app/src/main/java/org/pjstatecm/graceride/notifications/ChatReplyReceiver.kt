@@ -87,7 +87,8 @@ class ChatReplyReceiver : BroadcastReceiver() {
                     app.container.rides.postMessage(rideId, reply.take(1000))
                     if (notifItemId > 0L) {
                         org.pjstatecm.graceride.data.api.runSuspendCatching {
-                            app.container.community.readOne(notifItemId)
+                            val res = app.container.community.readOne(notifItemId)
+                            app.container.auth.updateUnread(res.unread)
                         }
                     }
                     if (notifId > 0) {

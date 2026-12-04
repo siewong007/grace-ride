@@ -228,6 +228,7 @@ class DriverSettingsViewModel(private val container: AppContainer) : ViewModel()
                     areaIds = s.selectedAreaIds,
                 )
                 savedPrefs = prefs
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
                 _state.value = _state.value.copy(
                     busy = false,
                     spareSeats = clampedSpare,
@@ -278,6 +279,7 @@ class DriverSettingsViewModel(private val container: AppContainer) : ViewModel()
                 container.rides.selectDriverVehicle(vehicleId)
                 val profile = container.rides.driverProfile()
                 applyProfile(profile, _state.value.areas, resetPrefs = false, message = "vehicle_selected")
+                container.appContext?.let { org.pjstatecm.graceride.widget.refreshGraceRideWidget(it) }
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(busy = false, error = e.message)
             }

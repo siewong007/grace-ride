@@ -14,8 +14,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -45,7 +47,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -207,17 +211,24 @@ fun GraceRideBrandMark(
         null
     }
 
+    val idlePhaseAnim = remember(shouldAnimate, wantIdleHop) { Animatable(1f) }
+    LaunchedEffect(wantIdleHop, shouldAnimate, idleStarted) {
+        if (!wantIdleHop || !shouldAnimate || !idleStarted) {
+            idlePhaseAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        while (true) {
+            idlePhaseAnim.snapTo(0f)
+            idlePhaseAnim.animateTo(
+                targetValue = 0.36f,
+                animationSpec = tween(durationMillis = 2160, easing = LinearEasing),
+            )
+            idlePhaseAnim.snapTo(1f)
+            delay(3840L)
+        }
+    }
     val idlePhaseState: State<Float>? = if (wantIdleHop && shouldAnimate && idleStarted) {
-        val infinite = rememberInfiniteTransition(label = "brand_idle_hop")
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 6000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "idle_hop_phase",
-        )
+        idlePhaseAnim.asState()
     } else {
         null
     }
@@ -226,7 +237,7 @@ fun GraceRideBrandMark(
     val accentColor = if (darkTheme) Color.White else GrPrimary
     val drawCache = remember { BrandMarkDrawCache() }
 
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clearAndSetSemantics {}) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         drawCache.sync(size.width, size.height)
         val s = drawCache.s
@@ -381,6 +392,7 @@ fun GraceRideWordmark(
         fontSize = fontSize,
         lineHeight = fontSize * 1.1f,
         letterSpacing = (-0.5).sp,
+        maxLines = 1,
         modifier = modifier,
     )
 }
@@ -438,7 +450,7 @@ fun GraceRideLandingSplash(
     val churchBlue = if (darkTheme) Color.White else GrPrimary
     val churchInk = if (darkTheme) Color.White else Color(0xFF474A4F)
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -459,73 +471,82 @@ fun GraceRideLandingSplash(
             }
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = Spacing.lg, vertical = Spacing.xl)
-            .semantics { contentDescription = a11yLoading },
+            .displayCutoutPadding()
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
+            .semantics(mergeDescendants = true) {
+                isTraversalGroup = true
+                contentDescription = a11yLoading
+            },
     ) {
-        Spacer(Modifier.height(20.dp).align(Alignment.TopCenter))
-
+        val markSize = (maxHeight * 0.28f).coerceIn(88.dp, 168.dp)
+        val wordSize = if (maxHeight < 480.dp) 30.sp else 38.sp
         Column(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            GraceRideBrandMark(
-                modifier = Modifier.size(168.dp),
-                animated = true,
-                showRipples = true,
-                darkTheme = darkTheme,
-            )
-            GraceRideWordmark(
-                fontSize = 38.sp,
-                darkTheme = darkTheme,
-                modifier = Modifier.graphicsLayer {
-                    alpha = wordAlpha.value
-                    translationY = 18f * (1f - wordAlpha.value)
-                },
-            )
-            Text(
-                text = stringResource(R.string.splash_tagline),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 2.5.sp,
-                color = mutedColor,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.graphicsLayer {
-                    alpha = tagAlpha.value
-                    translationY = 14f * (1f - tagAlpha.value)
-                },
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .graphicsLayer {
-                    alpha = churchAlpha.value
-                    translationY = 14f * (1f - churchAlpha.value)
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = churchBlue, fontWeight = FontWeight.Medium)) {
-                        append("卫理公会八达灵")
-                    }
-                    withStyle(SpanStyle(color = churchInk, fontWeight = FontWeight.Bold)) {
-                        append("新市堂")
-                    }
-                },
-                fontSize = 15.sp,
-                letterSpacing = 3.sp,
-            )
-            Text(
-                text = "PJ STATE",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 3.sp,
-                color = mutedColor,
-            )
+            Spacer(Modifier.weight(1f))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                GraceRideBrandMark(
+                    modifier = Modifier.size(markSize),
+                    animated = true,
+                    showRipples = true,
+                    darkTheme = darkTheme,
+                )
+                GraceRideWordmark(
+                    fontSize = wordSize,
+                    darkTheme = darkTheme,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = wordAlpha.value
+                        translationY = 18f * (1f - wordAlpha.value)
+                    },
+                )
+                Text(
+                    text = stringResource(R.string.splash_tagline),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 2.5.sp,
+                    color = mutedColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = tagAlpha.value
+                        translationY = 14f * (1f - tagAlpha.value)
+                    },
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Column(
+                modifier = Modifier
+                    .padding(bottom = Spacing.sm)
+                    .graphicsLayer {
+                        alpha = churchAlpha.value
+                        translationY = 14f * (1f - churchAlpha.value)
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = churchBlue, fontWeight = FontWeight.Medium)) {
+                            append("卫理公会八达灵")
+                        }
+                        withStyle(SpanStyle(color = churchInk, fontWeight = FontWeight.Bold)) {
+                            append("新市堂")
+                        }
+                    },
+                    fontSize = 15.sp,
+                    letterSpacing = 3.sp,
+                )
+                Text(
+                    text = "PJ STATE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 3.sp,
+                    color = mutedColor,
+                )
+            }
         }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -39,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -70,6 +74,7 @@ import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.Money
+import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.SecureScreenEffect
 import org.pjstatecm.graceride.ui.UiHaptics
@@ -84,7 +89,7 @@ import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
 import org.pjstatecm.graceride.ui.theme.tabular
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReimbursementDetailScreen(
     container: AppContainer,
@@ -102,6 +107,7 @@ fun ReimbursementDetailScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     var zoomReceipt by remember { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     DisposableEffect(lifecycleOwner) {
         var first = true
@@ -123,9 +129,11 @@ fun ReimbursementDetailScreen(
         me.can("reimbursements", "update")
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.reimb_detail_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -185,7 +193,6 @@ fun ReimbursementDetailScreen(
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .navigationBarsPadding()
                                 .padding(Spacing.sm),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -248,11 +255,31 @@ fun ReimbursementDetailScreen(
                                                         Money.rm(r.amountCents),
                                                         style = MaterialTheme.typography.headlineSmall.tabular(),
                                                         fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.weight(1f),
                                                     )
                                                     StatusPill(
                                                         text = reimbStatusLabel(r.status),
                                                         kind = reimbStatusKind(r.status),
                                                     )
+                                                }
+                                                if (r.highAmount || r.batchId != null) {
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                                        verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                                                    ) {
+                                                        if (r.highAmount) {
+                                                            StatusPill(
+                                                                text = stringResource(R.string.reimb_high_amount),
+                                                                kind = RideStatusKind.PENDING,
+                                                            )
+                                                        }
+                                                        r.batchId?.let { bId ->
+                                                            StatusPill(
+                                                                text = stringResource(R.string.reimb_batch_label, bId),
+                                                                kind = RideStatusKind.ACTIVE,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 Text(
                                                     "${reimbKindLabel(r.kind)} · ${r.user.name}",
@@ -266,6 +293,12 @@ fun ReimbursementDetailScreen(
                                                     Text(reason, style = MaterialTheme.typography.bodyMedium)
                                                 }
                                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                                r.visitor?.let { vis ->
+                                                    DetailLine(stringResource(R.string.reimb_visitor), vis.name)
+                                                }
+                                                r.requestedBy?.takeIf { it.id != r.user.id }?.let { reqBy ->
+                                                    DetailLine(stringResource(R.string.reimb_requested_by), reqBy.name)
+                                                }
                                                 r.eventTitle?.takeIf { it.isNotBlank() }?.let { ev ->
                                                     DetailLine(stringResource(R.string.reimb_event), ev)
                                                 }
@@ -273,13 +306,17 @@ fun ReimbursementDetailScreen(
                                                     DetailLine(stringResource(R.string.reimb_ride_route), rt)
                                                 }
                                                 r.payeeName?.takeIf { it.isNotBlank() }?.let { pn ->
-                                                    DetailLine(stringResource(R.string.reimb_payee), "$pn (${r.payeePhone.orEmpty()})")
+                                                    val phoneSuffix = r.payeePhone?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                                    DetailLine(stringResource(R.string.reimb_payee), "$pn$phoneSuffix")
                                                 }
                                                 r.reviewer?.takeIf { it.isNotBlank() }?.let { rev ->
                                                     DetailLine(stringResource(R.string.reimb_reviewer), rev)
                                                 }
                                                 r.paidRef?.takeIf { it.isNotBlank() }?.let { pref ->
                                                     DetailLine(stringResource(R.string.reimb_paid_ref), pref)
+                                                }
+                                                r.paidAt?.takeIf { it.isNotBlank() }?.let { pat ->
+                                                    DetailLine(stringResource(R.string.reimb_paid_at), KlTime.display(pat))
                                                 }
                                                 DetailLine(stringResource(R.string.reimb_submitted_at), KlTime.display(r.createdAt))
                                             }
@@ -471,7 +508,7 @@ private fun TimelineNode(
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (filled) Color.White else circleColor,
+                    tint = if (filled) MaterialTheme.colorScheme.surface else circleColor,
                     modifier = Modifier.size(16.dp),
                 )
             } else {
@@ -479,7 +516,7 @@ private fun TimelineNode(
                     numberText,
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     fontWeight = FontWeight.Bold,
-                    color = if (filled) Color.White else circleColor,
+                    color = if (filled) MaterialTheme.colorScheme.surface else circleColor,
                 )
             }
         }
@@ -496,9 +533,24 @@ private fun TimelineNode(
 
 @Composable
 private fun DetailLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.45f),
+        )
         Spacer(Modifier.width(Spacing.sm))
-        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.55f),
+        )
     }
 }

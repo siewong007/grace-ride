@@ -1,16 +1,21 @@
 package org.pjstatecm.graceride.ui
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,9 +23,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -48,8 +53,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.drawable.toBitmap
+import coil.Coil
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.pjstatecm.graceride.R
@@ -83,7 +98,7 @@ fun dialPhone(context: Context, phone: String) {
     }
     if (cleaned.none { it.isDigit() }) return
     val intent = Intent(Intent.ACTION_DIAL, "tel:$cleaned".toUri()).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
         context.startActivity(intent)
@@ -94,17 +109,34 @@ fun dialPhone(context: Context, phone: String) {
     }
 }
 
+private fun isValidMapCoordinate(lat: Double?, lng: Double?): Boolean =
+    lat != null && lng != null &&
+        lat.isFinite() && lng.isFinite() &&
+        lat in -90.0..90.0 && lng in -180.0..180.0 &&
+        !(lat == 0.0 && lng == 0.0)
+
+private fun isPackageInstalled(context: Context, packageName: String): Boolean =
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(packageName, 0)
+        }
+        true
+    }.getOrDefault(false)
+
 /** Launch Waze turn-by-turn navigation, falling back to `waze.com/ul` in web/browser. */
 fun openInWaze(context: Context, lat: Double?, lng: Double?, query: String) {
     val trimmed = query.trim()
-    val hasCoords = lat != null && lng != null && lat.isFinite() && lng.isFinite()
+    val hasCoords = isValidMapCoordinate(lat, lng)
     val wazeUri = when {
         hasCoords -> "waze://?ll=$lat,$lng&navigate=yes"
         trimmed.isNotEmpty() -> "waze://?q=${Uri.encode(trimmed)}&navigate=yes"
         else -> return
     }
     val intent = Intent(Intent.ACTION_VIEW, wazeUri.toUri()).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
         context.startActivity(intent)
@@ -122,14 +154,14 @@ fun openInWaze(context: Context, lat: Double?, lng: Double?, query: String) {
 /** Launch Google Maps turn-by-turn navigation, falling back to [openInMaps]. */
 fun openInGoogleMaps(context: Context, lat: Double?, lng: Double?, query: String) {
     val trimmed = query.trim()
-    val hasCoords = lat != null && lng != null && lat.isFinite() && lng.isFinite()
+    val hasCoords = isValidMapCoordinate(lat, lng)
     val target = when {
         hasCoords -> "google.navigation:q=$lat,$lng"
         trimmed.isNotEmpty() -> "google.navigation:q=${Uri.encode(trimmed)}"
         else -> return
     }
     val intent = Intent(Intent.ACTION_VIEW, target.toUri()).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
         context.startActivity(intent)
@@ -171,6 +203,8 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
     pendingTarget?.let { target ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var rememberChoice by remember(target) { mutableStateOf(true) }
+        val wazeInstalled = remember(context) { isPackageInstalled(context, "com.waze") }
+        val mapsInstalled = remember(context) { isPackageInstalled(context, "com.google.android.apps.maps") }
         ModalBottomSheet(
             onDismissRequest = { pendingTarget = null },
             sheetState = sheetState,
@@ -179,7 +213,6 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -207,7 +240,9 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
                     Column {
                         NavOptionRow(
                             title = stringResource(R.string.nav_app_waze),
-                            subtitle = stringResource(R.string.nav_waze_subtitle),
+                            subtitle = stringResource(
+                                if (wazeInstalled) R.string.nav_app_installed else R.string.nav_waze_subtitle,
+                            ),
                             icon = Icons.Outlined.Navigation,
                             onClick = {
                                 UiHaptics.confirm(view)
@@ -219,7 +254,9 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         NavOptionRow(
                             title = stringResource(R.string.nav_app_google),
-                            subtitle = stringResource(R.string.nav_google_subtitle),
+                            subtitle = stringResource(
+                                if (mapsInstalled) R.string.nav_app_installed else R.string.nav_google_subtitle,
+                            ),
                             icon = Icons.Outlined.Map,
                             onClick = {
                                 UiHaptics.confirm(view)
@@ -233,12 +270,20 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { rememberChoice = !rememberChoice }
-                        .padding(vertical = 2.dp),
+                        .defaultMinSize(minHeight = 48.dp)
+                        .toggleable(
+                            value = rememberChoice,
+                            role = Role.Checkbox,
+                            onValueChange = {
+                                UiHaptics.tick(view)
+                                rememberChoice = it
+                            },
+                        )
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                 ) {
-                    Checkbox(checked = rememberChoice, onCheckedChange = { rememberChoice = it })
+                    Checkbox(checked = rememberChoice, onCheckedChange = null)
                     Text(
                         stringResource(R.string.nav_remember_choice),
                         style = MaterialTheme.typography.bodyMedium,
@@ -247,7 +292,7 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
                 }
                 OutlinedButton(
                     onClick = { pendingTarget = null },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(R.string.common_cancel))
                 }
@@ -256,11 +301,13 @@ fun rememberSmartNavigator(container: AppContainer): (Double?, Double?, String) 
         }
     }
 
-    return { lat, lng, query ->
-        when (pref) {
-            NavProvider.WAZE -> openInWaze(context, lat, lng, query)
-            NavProvider.GOOGLE_MAPS -> openInGoogleMaps(context, lat, lng, query)
-            NavProvider.ASK -> pendingTarget = PendingNavTarget(lat, lng, query)
+    return remember(pref, context) {
+        { lat, lng, query ->
+            when (pref) {
+                NavProvider.WAZE -> openInWaze(context, lat, lng, query)
+                NavProvider.GOOGLE_MAPS -> openInGoogleMaps(context, lat, lng, query)
+                NavProvider.ASK -> pendingTarget = PendingNavTarget(lat, lng, query)
+            }
         }
     }
 }
@@ -300,7 +347,7 @@ fun openInMaps(context: Context, query: String) {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return
     val intent = Intent(Intent.ACTION_VIEW, "geo:0,0?q=${Uri.encode(trimmed)}".toUri()).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
         context.startActivity(intent)
@@ -341,18 +388,19 @@ fun shareText(
 }
 
 /** Copy plain [text] to the system clipboard and return true if the service accepted it. */
-fun copyToClipboard(context: Context, label: String, text: String, sensitive: Boolean = false): Boolean {
-    val cm = context.getSystemService(ClipboardManager::class.java) ?: return false
-    val clip = ClipData.newPlainText(label, text).apply {
-        if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            description.extras = (description.extras ?: android.os.PersistableBundle()).apply {
-                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+fun copyToClipboard(context: Context, label: String, text: String, sensitive: Boolean = false): Boolean =
+    runCatching {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return false
+        val clip = ClipData.newPlainText(label, text).apply {
+            if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                description.extras = (description.extras ?: android.os.PersistableBundle()).apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
             }
         }
-    }
-    cm.setPrimaryClip(clip)
-    return true
-}
+        cm.setPrimaryClip(clip)
+        true
+    }.getOrDefault(false)
 
 private tailrec fun Context.findWindowActivity(): android.app.Activity? = when (this) {
     is android.app.Activity -> this
@@ -363,6 +411,7 @@ private tailrec fun Context.findWindowActivity(): android.app.Activity? = when (
 private object SecureWindowRegistry {
     private val counts = java.util.WeakHashMap<android.view.Window, Int>()
 
+    @Synchronized
     fun acquire(window: android.view.Window) {
         val next = (counts[window] ?: 0) + 1
         counts[window] = next
@@ -371,6 +420,7 @@ private object SecureWindowRegistry {
         }
     }
 
+    @Synchronized
     fun release(window: android.view.Window) {
         val prev = counts[window] ?: return
         val next = (prev - 1).coerceAtLeast(0)
@@ -405,6 +455,37 @@ fun SecureScreenEffect() {
     }
 }
 
+/** [DialogProperties] enforcing `FLAG_SECURE` on dialog windows (including on API 33+). */
+fun secureDialogProperties(
+    dismissOnBackPress: Boolean = true,
+    dismissOnClickOutside: Boolean = true,
+    usePlatformDefaultWidth: Boolean = true,
+    decorFitsSystemWindows: Boolean = true,
+): DialogProperties = DialogProperties(
+    dismissOnBackPress = dismissOnBackPress,
+    dismissOnClickOutside = dismissOnClickOutside,
+    securePolicy = SecureFlagPolicy.SecureOn,
+    usePlatformDefaultWidth = usePlatformDefaultWidth,
+    decorFitsSystemWindows = decorFitsSystemWindows,
+)
+
+/** Applies ref-counted `FLAG_SECURE` to the enclosing `DialogWindowProvider` (ModalBottomSheet / Dialog). */
+@Composable
+fun SecureModalSheetEffect() {
+    val view = LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        if (window != null) {
+            SecureWindowRegistry.acquire(window)
+        }
+        onDispose {
+            if (window != null) {
+                SecureWindowRegistry.release(window)
+            }
+        }
+    }
+}
+
 /** Tactile feedback helpers for state transitions, steppers, and confirmation actions. */
 object UiHaptics {
     fun tick(view: View) {
@@ -420,7 +501,72 @@ object UiHaptics {
         view.performHapticFeedback(code)
     }
 
+    fun reject(view: View) {
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.REJECT
+        } else {
+            HapticFeedbackConstants.LONG_PRESS
+        }
+        view.performHapticFeedback(code)
+    }
+
     fun tap(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+}
+
+/**
+ * Fetches an authenticated image URL through Coil's cookie-enabled [ImageLoader] and
+ * inserts it into the system Pictures/GraceRide gallery via [MediaStore].
+ */
+suspend fun saveImageUrlToGallery(
+    context: Context,
+    url: String,
+    filenameBase: String,
+): Boolean = withContext(Dispatchers.IO) {
+    try {
+        val loader = Coil.imageLoader(context)
+        val req = ImageRequest.Builder(context)
+            .data(url)
+            .allowHardware(false)
+            .build()
+        val result = loader.execute(req) as? SuccessResult ?: return@withContext false
+        val bmp = result.drawable.toBitmap()
+        val safeName = filenameBase
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "graceride_qr" }
+            .let { if (it.endsWith(".png", ignoreCase = true)) it else "$it.png" }
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/GraceRide")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return@withContext false
+        try {
+            val wrote = resolver.openOutputStream(uri)?.use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: false
+            if (!wrote) {
+                resolver.delete(uri, null, null)
+                return@withContext false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            }
+            true
+        } catch (t: Throwable) {
+            resolver.delete(uri, null, null)
+            throw t
+        }
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        false
     }
 }

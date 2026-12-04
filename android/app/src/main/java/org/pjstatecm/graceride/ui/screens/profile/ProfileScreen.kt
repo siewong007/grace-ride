@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.outlined.RequestQuote
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +81,7 @@ import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.notifications.NotificationHelper
+import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.domain.RoleLabels
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.LocalBottomBarClearance
@@ -87,6 +91,8 @@ import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.GrokBotSpec
 import org.pjstatecm.graceride.ui.components.MemberAvatar
 import org.pjstatecm.graceride.ui.components.SectionHeader
+import org.pjstatecm.graceride.ui.components.StatusPill
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.ThemeMode
 
@@ -112,6 +118,7 @@ fun ProfileScreen(container: AppContainer, nav: NavHostController) {
     val snackbar = remember { SnackbarHostState() }
     val savedMsg = stringResource(R.string.profile_saved)
     var showAvatarEditor by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(me?.id) {
         if (me != null) {
@@ -371,10 +378,17 @@ fun ProfileScreen(container: AppContainer, nav: NavHostController) {
                             ) { nav.navigate(AppRoute.NotificationSettings) }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val hasStrongSecurity = bioEnabledHere || state.passkeys.isNotEmpty() || (me?.totpEnabled == true)
                         ProfileRow(
                             label = stringResource(R.string.profile_security),
                             subtitle = securitySummary,
                             icon = Icons.Outlined.Security,
+                            trailing = {
+                                StatusPill(
+                                    text = stringResource(if (hasStrongSecurity) R.string.profile_health_ok else R.string.profile_health_setup),
+                                    kind = if (hasStrongSecurity) RideStatusKind.ACTIVE else RideStatusKind.PENDING,
+                                )
+                            },
                         ) { nav.navigate(AppRoute.SecuritySettings) }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         ProfileRow(
@@ -550,8 +564,8 @@ fun ProfileScreen(container: AppContainer, nav: NavHostController) {
             // 5. Clean single Sign Out action (Sign out all devices lives inside Security Settings)
             item {
                 OutlinedButton(
-                    onClick = { vm.logout() },
-                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs).height(48.dp),
+                    onClick = { showSignOutConfirm = true },
+                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs).defaultMinSize(minHeight = 48.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(Spacing.xs))
@@ -560,6 +574,30 @@ fun ProfileScreen(container: AppContainer, nav: NavHostController) {
             }
         }
         }
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.profile_signout_confirm_title)) },
+            text = { Text(stringResource(R.string.profile_signout_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutConfirm = false
+                        vm.logout()
+                    },
+                ) {
+                    Text(stringResource(R.string.profile_logout), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 
     if (showAvatarEditor && me != null) {

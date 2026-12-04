@@ -1,5 +1,6 @@
 package org.pjstatecm.graceride.ui.screens.settlements
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,11 +34,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -58,12 +59,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,18 +83,21 @@ import java.time.LocalDate
 import kotlin.math.abs
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
-import org.pjstatecm.graceride.domain.DatePickerUtc
 import org.pjstatecm.graceride.domain.KlTime
 import org.pjstatecm.graceride.domain.Money
 import org.pjstatecm.graceride.domain.RideStatusKind
 import org.pjstatecm.graceride.ui.AppRoute
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
+import org.pjstatecm.graceride.ui.components.CalloutBanner
+import org.pjstatecm.graceride.ui.components.ErrorView
+import org.pjstatecm.graceride.ui.components.GraceRideDatePickerDialog
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.LoadingView
 import org.pjstatecm.graceride.ui.components.SectionHeader
 import org.pjstatecm.graceride.ui.components.StatusPill
 import org.pjstatecm.graceride.ui.components.ZoomableImageDialog
+import org.pjstatecm.graceride.ui.secureDialogProperties
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
 import org.pjstatecm.graceride.ui.theme.tabular
@@ -118,9 +122,20 @@ fun SettlementFormScreen(
     var showDueDatePicker by remember { mutableStateOf(false) }
     var participantQuery by remember { mutableStateOf("") }
     var showQrZoom by remember { mutableStateOf(false) }
+    var dirty by rememberSaveable(settlementId, eventId) { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+
+    val handleBack: () -> Unit = {
+        if (dirty && !state.submitting) confirmDiscard = true else nav.popBackStack()
+        Unit
+    }
+    BackHandler(enabled = dirty && !state.submitting) { confirmDiscard = true }
 
     val qrPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.uploadQr(context, uri)
+        if (uri != null) {
+            dirty = true
+            vm.uploadQr(context, uri)
+        }
     }
 
     LaunchedEffect(state.savedId) {
@@ -144,7 +159,7 @@ fun SettlementFormScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = { nav.popBackStack() }) {
+                    IconButton(onClick = handleBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
                     }
                 },
@@ -217,9 +232,9 @@ fun SettlementFormScreen(
                                     UiHaptics.confirm(view)
                                     vm.submit(publishAfterSave = false, fallbackErr = missingMsg, unbalancedErr = unbalancedMsg)
                                 },
-                                enabled = !state.submitting && state.revisionReason.trim().isNotEmpty() && state.isCustomBalanced,
+                                enabled = !state.submitting && !state.uploadingQr && state.revisionReason.trim().isNotEmpty() && state.isCustomBalanced,
                                 colors = graceRidePrimaryButtonColors(),
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp),
                             ) {
                                 if (state.submitting) {
                                     InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
@@ -234,8 +249,8 @@ fun SettlementFormScreen(
                                         UiHaptics.tick(view)
                                         vm.submit(publishAfterSave = false, fallbackErr = missingMsg, unbalancedErr = unbalancedMsg)
                                     },
-                                    enabled = !state.submitting,
-                                    modifier = Modifier.weight(1f).height(50.dp),
+                                    enabled = !state.submitting && !state.uploadingQr,
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 50.dp),
                                 ) {
                                     Text(stringResource(R.string.settlement_save_draft))
                                 }
@@ -244,9 +259,9 @@ fun SettlementFormScreen(
                                         UiHaptics.confirm(view)
                                         vm.submit(publishAfterSave = true, fallbackErr = missingMsg, unbalancedErr = unbalancedMsg)
                                     },
-                                    enabled = !state.submitting && state.isCustomBalanced,
+                                    enabled = !state.submitting && !state.uploadingQr && state.isCustomBalanced,
                                     colors = graceRidePrimaryButtonColors(),
-                                    modifier = Modifier.weight(1f).height(50.dp),
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 50.dp),
                                 ) {
                                     if (state.submitting) {
                                         InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
@@ -264,6 +279,14 @@ fun SettlementFormScreen(
     ) { padding ->
         if (state.loading) {
             LoadingView(Modifier.padding(padding))
+            return@Scaffold
+        }
+        if (state.error != null && state.events.isEmpty() && state.participants.isEmpty()) {
+            ErrorView(
+                message = state.error ?: "",
+                onRetry = vm::load,
+                modifier = Modifier.padding(padding),
+            )
             return@Scaffold
         }
         val equalShareMap = remember(state.participants, state.equalShareAmounts, state.splitMode) {
@@ -295,6 +318,7 @@ fun SettlementFormScreen(
             Column(
                 Modifier
                     .fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -325,7 +349,10 @@ fun SettlementFormScreen(
 
             OutlinedTextField(
                 value = state.title,
-                onValueChange = { v -> vm.update { it.copy(title = v) } },
+                onValueChange = { v ->
+                    dirty = true
+                    vm.update { it.copy(title = v) }
+                },
                 label = { Text(stringResource(R.string.settlement_title_label)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -345,6 +372,7 @@ fun SettlementFormScreen(
                                 IconButton(
                                     onClick = {
                                         UiHaptics.tick(view)
+                                        dirty = true
                                         vm.removeItem(line.key)
                                     },
                                 ) {
@@ -354,14 +382,20 @@ fun SettlementFormScreen(
                         }
                         OutlinedTextField(
                             value = line.label,
-                            onValueChange = { vm.updateItem(line.key, label = it) },
+                            onValueChange = {
+                                dirty = true
+                                vm.updateItem(line.key, label = it)
+                            },
                             label = { Text(stringResource(R.string.settlement_item_desc)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = line.amountText,
-                            onValueChange = { vm.updateItem(line.key, amount = it) },
+                            onValueChange = {
+                                dirty = true
+                                vm.updateItem(line.key, amount = it)
+                            },
                             label = { Text(stringResource(R.string.settlement_amount_myr)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
@@ -373,6 +407,7 @@ fun SettlementFormScreen(
             OutlinedButton(
                 onClick = {
                     UiHaptics.tick(view)
+                    dirty = true
                     vm.addItem()
                 },
                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
@@ -384,12 +419,23 @@ fun SettlementFormScreen(
 
             OutlinedTextField(
                 value = state.subsidyText,
-                onValueChange = { v -> vm.update { it.copy(subsidyText = v) } },
+                onValueChange = { v ->
+                    dirty = true
+                    vm.update { it.copy(subsidyText = v) }
+                },
                 label = { Text(stringResource(R.string.settlement_subsidy_myr)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (state.subsidyExceedsGross) {
+                CalloutBanner(
+                    icon = Icons.Outlined.WarningAmber,
+                    text = stringResource(R.string.settlement_subsidy_exceeds_gross),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
             val dueDateInteraction = remember { MutableInteractionSource() }
             LaunchedEffect(dueDateInteraction) {
                 dueDateInteraction.interactions.collect { interaction ->
@@ -453,14 +499,20 @@ fun SettlementFormScreen(
                     SectionHeader(stringResource(R.string.settlement_payee_section))
                     OutlinedTextField(
                         value = state.payeeName,
-                        onValueChange = { v -> vm.update { it.copy(payeeName = v) } },
+                        onValueChange = { v ->
+                            dirty = true
+                            vm.update { it.copy(payeeName = v) }
+                        },
                         label = { Text(stringResource(R.string.settlement_payee_name)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = state.payeeAccount,
-                        onValueChange = { v -> vm.update { it.copy(payeeAccount = v) } },
+                        onValueChange = { v ->
+                            dirty = true
+                            vm.update { it.copy(payeeAccount = v) }
+                        },
                         label = { Text(stringResource(R.string.settlement_payee_account)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -468,15 +520,20 @@ fun SettlementFormScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         OutlinedButton(
                             onClick = { qrPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            enabled = !state.uploadingQr && !state.submitting,
                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(Spacing.xs))
-                            Text(
-                                stringResource(
-                                    if (state.payeeQrFileId == null) R.string.settlement_upload_qr else R.string.settlement_qr_ready,
-                                ),
-                            )
+                            if (state.uploadingQr) {
+                                InlineButtonSpinner()
+                            } else {
+                                Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(
+                                    stringResource(
+                                        if (state.payeeQrFileId == null) R.string.settlement_upload_qr else R.string.settlement_qr_ready,
+                                    ),
+                                )
+                            }
                         }
                         if (state.payeeQrFileId != null) {
                             OutlinedButton(
@@ -586,36 +643,16 @@ fun SettlementFormScreen(
             runCatching { LocalDate.parse(state.dueDate.trim()) }
                 .getOrElse { LocalDate.parse(KlTime.today()) }
         }
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = DatePickerUtc.toPickerMillis(initialDate),
+        GraceRideDatePickerDialog(
+            initialDate = initialDate,
+            onConfirm = { picked ->
+                dirty = true
+                vm.update { it.copy(dueDate = picked.toString()) }
+                UiHaptics.confirm(view)
+                showDueDatePicker = false
+            },
+            onDismiss = { showDueDatePicker = false },
         )
-        DatePickerDialog(
-            onDismissRequest = { showDueDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            val picked = DatePickerUtc.fromPickerMillis(millis)
-                            vm.update { it.copy(dueDate = picked.toString()) }
-                            UiHaptics.confirm(view)
-                        }
-                        showDueDatePicker = false
-                    },
-                ) {
-                    Text(stringResource(R.string.common_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDueDatePicker = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        ) {
-            DatePicker(
-                state = datePickerState,
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
-        }
     }
 
     if (showQrZoom && state.payeeQrFileId != null) {
@@ -623,6 +660,31 @@ fun SettlementFormScreen(
             model = container.fileUrl(state.payeeQrFileId!!),
             title = stringResource(R.string.settlement_qr_preview),
             onDismiss = { showQrZoom = false },
+            imageBackgroundColor = androidx.compose.ui.graphics.Color.White,
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.common_discard_changes)) },
+            text = { Text(stringResource(R.string.common_discard_changes_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        nav.popBackStack()
+                    },
+                ) {
+                    Text(stringResource(R.string.common_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) {
+                    Text(stringResource(R.string.common_keep_editing))
+                }
+            },
         )
     }
 }

@@ -1,0 +1,164 @@
+# Later Play uploads for com.graceride.
+# Operator notes: android/fastlane/README.md and docs/ANDROID.md.
+#
+# Gradle signs the bundle. These lanes do not bump versionCode or versionName,
+# do not use a second keystore, and do not upload listing text or images.
+
+opt_out_usage
+skip_docs
+ENV["FASTLANE_SKIP_UPDATE_CHECK"] ||= "1"
+
+default_platform(:android)
+
+TRACKS = %w[internal alpha beta production].freeze
+AAB_RELATIVE = "app/build/outputs/bundle/release/app-release.aab".freeze
+
+# Fastlane's working directory is android/fastlane, not android/.
+def android_dir
+  fastlane_dir = FastlaneCore::FastlaneFolder.path
+  if fastlane_dir.to_s.empty?
+    UI.user_error!("Run fastlane from the android directory.")
+  end
+  File.expand_path("..", File.expand_path(fastlane_dir))
+end
+
+def android_file(relative)
+  File.join(android_dir, relative)
+end
+
+def app_version
+  text = File.read(android_file("app/build.gradle.kts"))
+  code = text[/versionCode\s*=\s*(\d+)/, 1]
+  name = text[/versionName\s*=\s*"([^"]+)"/, 1]
+  if code.nil? || name.nil?
+    UI.user_error!("versionCode and versionName must be set in android/app/build.gradle.kts.")
+  end
+  [code, name]
+end
+
+def release_signing_configured?
+  props = android_file("keystore.properties")
+  if File.file?(props)
+    File.foreach(props) do |line|
+      next unless line =~ /\A\s*storeFile\s*=\s*(\S.*?)\s*\z/
+
+      return true unless Regexp.last_match(1).empty?
+    end
+  end
+  !ENV["GR_STORE_FILE"].to_s.strip.empty?
+end
+
+def ensure_release_signing!
+  return if release_signing_configured?
+
+  UI.user_error!(
+    "Release signing is not configured. Gradle reads android/keystore.properties " \
+    "or GR_STORE_FILE, GR_STORE_PASSWORD, GR_KEY_ALIAS, and GR_KEY_PASSWORD. " \
+    "Fastlane does not keep its own keystore. The CI smoke key is not an upload key."
+  )
+end
+
+def ensure_play_credentials!
+  path = ENV["PLAY_SERVICE_ACCOUNT_JSON_PATH"].to_s
+  if path.empty? || !File.file?(path)
+    UI.user_error!(
+      "Set PLAY_SERVICE_ACCOUNT_JSON_PATH to a Play service-account JSON file. Do not commit that file."
+    )
+  end
+end
+
+def selected_track(options)
+  track = (options[:track] || ENV["PLAY_TRACK"] || "internal").to_s.strip
+  unless TRACKS.include?(track)
+    UI.user_error!("Track must be one of: #{TRACKS.join(', ')}.")
+  end
+  track
+end
+
+def ensure_confirm!(track)
+  return if track == "internal"
+  return if ENV["PLAY_CONFIRM"] == "upload"
+
+  UI.user_error!(
+    "Refusing to publish to #{track}. Set PLAY_CONFIRM=upload to continue. " \
+    "A production upload is stored as a draft and does not roll out."
+  )
+end
+
+def build_release
+  code, name = app_version
+  UI.important(
+    "Building #{name} (versionCode #{code}). This lane leaves android/app/build.gradle.kts unchanged. " \
+    "Play rejects a versionCode it has already accepted."
+  )
+  gradle(task: ":app:bundleRelease", project_dir: android_dir, flags: "--no-daemon")
+  aab = android_file(AAB_RELATIVE)
+  UI.user_error!("bundleRelease did not write the release bundle.") unless File.file?(aab)
+  [code, name, aab]
+end
+
+def ensure_signed_bundle!(path)
+  sh("jarsigner", "-verify", path)
+end
+
+def upload_release(track:, name:, aab:, validate_only:)
+  status = track == "production" ? "draft" : "completed"
+  UI.important(
+    "Sending #{name} to the #{track} track with release_status #{status}. " \
+    "Listing text, changelogs, images, and screenshots are not uploaded."
+  )
+  upload_to_play_store(
+    package_name: "com.graceride",
+    json_key: ENV["PLAY_SERVICE_ACCOUNT_JSON_PATH"],
+    track: track,
+    aab: aab,
+    release_status: status,
+    version_name: name,
+    skip_upload_apk: true,
+    skip_upload_aab: false,
+    skip_upload_metadata: true,
+    skip_upload_changelogs: true,
+    skip_upload_images: true,
+    skip_upload_screenshots: true,
+    validate_only: validate_only
+  )
+end
+
+def publish(track:, validate_only:)
+  ensure_confirm!(track) unless validate_only
+  ensure_release_signing!
+  ensure_play_credentials!
+  _code, name, aab = build_release
+  ensure_signed_bundle!(aab)
+  upload_release(track: track, name: name, aab: aab, validate_only: validate_only)
+end
+
+platform :android do
+  desc "Run debug unit tests. Does not upload."
+  lane :test do
+    gradle(task: ":app:testDebugUnitTest", project_dir: android_dir, flags: "--no-daemon")
+  end
+
+  desc "Build a signed release bundle. Does not upload or change the version."
+  lane :build do
+    ensure_release_signing!
+    code, name, aab = build_release
+    ensure_signed_bundle!(aab)
+    UI.success("#{name} (versionCode #{code}) is at #{aab}")
+  end
+
+  desc "Build and upload to the Play internal track."
+  lane :internal do
+    publish(track: "internal", validate_only: false)
+  end
+
+  desc "Build and upload. Track from track: or PLAY_TRACK. alpha, beta, and production require PLAY_CONFIRM=upload."
+  lane :upload do |options|
+    publish(track: selected_track(options), validate_only: false)
+  end
+
+  desc "Build and ask Google to validate the bundle. Does not publish."
+  lane :validate do |options|
+    publish(track: selected_track(options), validate_only: true)
+  end
+end

@@ -134,6 +134,15 @@ object MemberAdminRules {
     /**
      * Parses `u.groups` (server joins group names with `'、'`) back into assignable group IDs.
      */
+    fun parseInitialGroupIds(user: AdminUserDto, groups: List<GroupDto>): Set<Long> {
+        val explicit = user.groupIds
+        if (explicit != null) {
+            val allowed = GroupTree.assignableForMembers(groups).map { it.id }.toSet()
+            return explicit.filter { it in allowed }.toSet()
+        }
+        return parseInitialGroupIds(user.groups, groups)
+    }
+
     fun parseInitialGroupIds(userGroupsText: String, groups: List<GroupDto>): Set<Long> {
         if (userGroupsText.isBlank()) return emptySet()
         val names = userGroupsText.split('、', ',')

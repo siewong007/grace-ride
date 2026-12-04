@@ -10,25 +10,27 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.HowToReg
@@ -40,19 +42,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.pjstatecm.graceride.domain.RideStatusKind
+import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.theme.Spacing
+import org.pjstatecm.graceride.ui.theme.tabular
 
 enum class TimelineKind { SIGNUP, RIDE, RETURN, DRIVE, EVENT, CHECKIN }
 
@@ -99,17 +110,40 @@ fun ScheduleTimeline(
 ) {
     if (items.isEmpty()) return
 
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val timeColWidth = remember(density.fontScale) {
+        if (density.fontScale >= 1.2f) 84.dp else 70.dp
+    }
+    val lineColor = MaterialTheme.colorScheme.outlineVariant
+
     Column(modifier = modifier.fillMaxWidth()) {
         items.forEachIndexed { index, node ->
             key(node.id) {
                 val isLast = index == items.lastIndex
                 val rowModifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
                     .clip(MaterialTheme.shapes.small)
+                    .drawBehind {
+                        if (!isLast) {
+                            val lineX = timeColWidth.toPx() + 10.dp.toPx()
+                            val startY = 30.dp.toPx()
+                            if (size.height > startY) {
+                                drawLine(
+                                    color = lineColor,
+                                    start = Offset(lineX, startY),
+                                    end = Offset(lineX, size.height),
+                                    strokeWidth = 2.dp.toPx(),
+                                )
+                            }
+                        }
+                    }
                     .let { base ->
                         if (node.onClick != null) {
-                            base.defaultMinSize(minHeight = 48.dp).clickable(onClick = node.onClick)
+                            base.defaultMinSize(minHeight = 48.dp).clickable {
+                                UiHaptics.tick(view)
+                                node.onClick.invoke()
+                            }
                         } else {
                             base
                         }
@@ -118,10 +152,10 @@ fun ScheduleTimeline(
                 Row(modifier = rowModifier) {
                     Text(
                         text = node.timeLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.End,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = if (node.state == TimelineState.ACTIVE) {
                             MaterialTheme.colorScheme.onSurface
@@ -129,17 +163,16 @@ fun ScheduleTimeline(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         modifier = Modifier
-                            .width(64.dp)
+                            .width(timeColWidth)
                             .padding(top = 12.dp, end = Spacing.xs),
                     )
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    Box(
+                        contentAlignment = Alignment.TopCenter,
                         modifier = Modifier
                             .width(20.dp)
-                            .fillMaxHeight(),
+                            .padding(top = 14.dp),
                     ) {
-                        Spacer(Modifier.height(14.dp))
                         when (node.state) {
                             TimelineState.ACTIVE -> {
                                 if (animatorsEnabled()) {
@@ -199,16 +232,6 @@ fun ScheduleTimeline(
                                     .border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                             )
                         }
-                        if (!isLast) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 4.dp)
-                                    .width(2.dp)
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 16.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant),
-                            )
-                        }
                     }
 
                     Column(
@@ -260,24 +283,36 @@ fun ScheduleTimeline(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                    Surface(
-                        color = iconBg,
-                        contentColor = iconFg,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .padding(top = 8.dp)
-                            .size(34.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(top = 8.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (node.kind == TimelineKind.EVENT) {
-                                EventIcon(icon = node.eventIcon, kind = node.eventKind, size = 22.dp)
-                            } else {
-                                Icon(
-                                    imageVector = iconFor(node.kind),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                        Surface(
+                            color = iconBg,
+                            contentColor = iconFg,
+                            shape = CircleShape,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (node.kind == TimelineKind.EVENT) {
+                                    EventIcon(icon = node.eventIcon, kind = node.eventKind, size = 22.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = iconFor(node.kind),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
+                        }
+                        if (node.onClick != null) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
@@ -295,25 +330,43 @@ fun DayStrip(
     allLabel: String,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    val view = LocalView.current
+    LaunchedEffect(selectedDay, days) {
+        val targetIdx = if (selectedDay == "all") {
+            0
+        } else {
+            val idx = days.indexOfFirst { it.key == selectedDay }
+            if (idx >= 0) idx + 1 else 0
+        }
+        runCatching { listState.animateScrollToItem(targetIdx) }
+    }
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        LazyRow(
+            state = listState,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            DayStripItem(
-                weekday = allLabel,
-                dateLabel = null,
-                selected = selectedDay == "all",
-                onClick = { onSelect("all") },
-            )
-            days.forEach { day ->
+            item(key = "all") {
+                DayStripItem(
+                    weekday = allLabel,
+                    dateLabel = null,
+                    selected = selectedDay == "all",
+                    onClick = {
+                        UiHaptics.tick(view)
+                        onSelect("all")
+                    },
+                )
+            }
+            items(days, key = { it.key }) { day ->
                 DayStripItem(
                     weekday = day.weekday,
                     dateLabel = day.dateLabel,
                     selected = selectedDay == day.key,
-                    onClick = { onSelect(day.key) },
+                    onClick = {
+                        UiHaptics.tick(view)
+                        onSelect(day.key)
+                    },
                 )
             }
         }
@@ -342,9 +395,14 @@ private fun DayStripItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .widthIn(min = 48.dp)
             .defaultMinSize(minHeight = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = Spacing.xxs),
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = Spacing.xs),
     ) {
         Text(
             text = weekday,

@@ -13,8 +13,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.pjstatecm.graceride.R
@@ -36,6 +38,7 @@ data class CostsUiState(
     val txnRef: String = "",
     val ocrExtracting: Boolean = false,
     val ocrCandidates: List<String> = emptyList(),
+    val ocrError: Boolean = false,
     val submitting: Boolean = false,
     val sheetError: String? = null,
     @param:StringRes @get:StringRes val sheetErrorRes: Int? = null,
@@ -59,6 +62,13 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             container.networkMonitor.isOnline.drop(1).filter { it }.collect { refresh() }
+        }
+        viewModelScope.launch {
+            container.auth.state
+                .map { (it as? org.pjstatecm.graceride.data.repo.AuthState.SignedIn)?.me }
+                .distinctUntilChangedBy { it?.id to it?.can("costs", "view") }
+                .drop(1)
+                .collect { load(first = false) }
         }
     }
 
@@ -96,6 +106,7 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
             txnRef = share.txnRef,
             ocrExtracting = false,
             ocrCandidates = emptyList(),
+            ocrError = false,
             sheetError = null,
             sheetErrorRes = null,
         )
@@ -110,6 +121,7 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
             paying = null,
             ocrExtracting = false,
             ocrCandidates = emptyList(),
+            ocrError = false,
             sheetError = null,
             sheetErrorRes = null,
         )
@@ -125,6 +137,7 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
             proofUri = uri,
             ocrExtracting = false,
             ocrCandidates = emptyList(),
+            ocrError = false,
             sheetError = null,
             sheetErrorRes = null,
         )
@@ -138,9 +151,11 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
         setProof(uri)
         if (uri == null) return
         extractJob?.cancel()
-        _state.value = _state.value.copy(ocrExtracting = true, ocrCandidates = emptyList())
+        _state.value = _state.value.copy(ocrExtracting = true, ocrCandidates = emptyList(), ocrError = false)
         extractJob = viewModelScope.launch {
-            val fileId = runSuspendCatching {
+            var errText: String? = null
+            var errRes: Int? = null
+            val fileId = try {
                 val prepared = withContext(Dispatchers.IO) {
                     prepareImageUpload(
                         context = context,
@@ -151,22 +166,39 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 }
                 container.shares.upload(prepared.bytes, prepared.filename, prepared.mime).id
-            }.getOrNull()
+            } catch (e: org.pjstatecm.graceride.data.media.FileTooLargeException) {
+                errRes = R.string.costs_err_file_too_large
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                errText = e.message
+                null
+            } catch (_: Exception) {
+                errRes = R.string.costs_err_unreadable
+                null
+            }
             if (_state.value.proofUri != uri) return@launch
             if (fileId == null) {
-                _state.value = _state.value.copy(ocrExtracting = false)
+                _state.value = _state.value.copy(
+                    ocrExtracting = false,
+                    sheetError = errText,
+                    sheetErrorRes = errRes ?: if (errText == null) R.string.costs_err_upload else null,
+                )
                 return@launch
             }
             uploadedForUri = uri
             uploadedFileId = fileId
-            val extracted = runSuspendCatching { container.shares.extractFileRef(fileId) }.getOrNull()
+            val extractedRes = runSuspendCatching { container.shares.extractFileRef(fileId) }
             if (_state.value.proofUri != uri) return@launch
+            val extracted = extractedRes.getOrNull()
             val curRef = _state.value.txnRef
             val best = extracted?.ref?.trim().orEmpty()
             val cands = extracted?.candidates.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
             _state.value = _state.value.copy(
                 ocrExtracting = false,
                 ocrCandidates = cands,
+                ocrError = extractedRes.isFailure,
                 txnRef = if (curRef.isBlank() && best.isNotEmpty()) best else curRef,
             )
         }
@@ -201,6 +233,11 @@ class CostsViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = s.copy(submitting = true, sheetError = null, sheetErrorRes = null)
         viewModelScope.launch {
             try {
+                // If eager upload/OCR is still running for this URI, wait for it so we never upload twice.
+                val runningJob = extractJob
+                if (runningJob != null && runningJob.isActive && _state.value.proofUri == uri) {
+                    runningJob.join()
+                }
                 val fileId = if (uploadedForUri == uri && uploadedFileId != null) {
                     uploadedFileId!!
                 } else {

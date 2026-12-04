@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -61,7 +62,8 @@ fun GraceRideLoadingView(
     markSize: Dp = 72.dp,
     showLabel: Boolean = true,
 ) {
-    val shouldAnimate = remember { animatorsEnabled() }
+    val animOn = remember { animatorsEnabled() }
+    val shouldAnimate = animOn
     val revealAlpha = remember(shouldAnimate) { Animatable(if (shouldAnimate) 0f else 1f) }
     LaunchedEffect(shouldAnimate) {
         if (!shouldAnimate) return@LaunchedEffect
@@ -111,9 +113,14 @@ fun InlineButtonSpinner(
 }
 
 @Composable
-fun ErrorView(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+fun ErrorView(
+    message: String,
+    modifier: Modifier = Modifier,
+    bottomClearance: Dp = 0.dp,
+    onRetry: (() -> Unit)? = null,
+) {
     Column(
-        modifier.fillMaxSize().padding(Spacing.md),
+        modifier.fillMaxSize().padding(Spacing.md).padding(bottom = bottomClearance),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -145,7 +152,10 @@ fun ErrorView(message: String, modifier: Modifier = Modifier, onRetry: (() -> Un
             modifier = Modifier.padding(top = Spacing.xs),
         )
         if (onRetry != null) {
-            Button(onClick = onRetry, modifier = Modifier.padding(top = Spacing.sm)) {
+            Button(
+                onClick = onRetry,
+                modifier = Modifier.padding(top = Spacing.sm).defaultMinSize(minHeight = 48.dp),
+            ) {
                 Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Spacing.xs))
                 Text(stringResource(R.string.common_retry))
@@ -198,7 +208,10 @@ fun EmptyView(
             )
         }
         if (actionLabel != null && onAction != null) {
-            Button(onClick = onAction, modifier = Modifier.padding(top = Spacing.sm)) {
+            Button(
+                onClick = onAction,
+                modifier = Modifier.padding(top = Spacing.sm).defaultMinSize(minHeight = 48.dp),
+            ) {
                 Text(actionLabel)
             }
         }

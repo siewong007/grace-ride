@@ -13,22 +13,35 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.notifications.NotificationHelper
 import org.pjstatecm.graceride.platform.findFragmentActivity
 import org.pjstatecm.graceride.ui.GraceRideAppRoot
 import org.pjstatecm.graceride.ui.NotifLinkRouter
 import org.pjstatecm.graceride.ui.theme.GraceRideTheme
+import org.pjstatecm.graceride.ui.theme.SeasonalOverlay
+import org.pjstatecm.graceride.ui.theme.SeasonalTheme
 import org.pjstatecm.graceride.ui.theme.ThemeMode
 import java.util.Locale
 
@@ -38,6 +51,7 @@ class MainActivity : FragmentActivity() {
         get() = (application as GraceRideApp).container
 
     private val pendingDeepLink = MutableStateFlow<String?>(null)
+    private val pendingNotifItemId = MutableStateFlow<Long?>(null)
 
     override fun attachBaseContext(newBase: Context) {
         val appContainer = (newBase.applicationContext as GraceRideApp).container
@@ -78,9 +92,13 @@ class MainActivity : FragmentActivity() {
     private fun consumeDeepLink(intent: Intent?) {
         val extraLink = intent?.getStringExtra(NotificationHelper.EXTRA_NOTIF_LINK)
         val extraToken = intent?.getStringExtra(NotificationHelper.EXTRA_NOTIF_TOKEN)
+        val extraItemId = intent?.getLongExtra(NotificationHelper.EXTRA_NOTIF_ITEM_ID, -1L)
+            ?.takeIf { it > 0L }
         intent?.removeExtra(NotificationHelper.EXTRA_NOTIF_LINK)
         intent?.removeExtra(NotificationHelper.EXTRA_NOTIF_TOKEN)
+        intent?.removeExtra(NotificationHelper.EXTRA_NOTIF_ITEM_ID)
         if (!extraLink.isNullOrBlank() && extraToken == NotificationHelper.internalToken(this)) {
+            pendingNotifItemId.value = extraItemId
             pendingDeepLink.value = extraLink
             return
         }
@@ -89,6 +107,7 @@ class MainActivity : FragmentActivity() {
         val extraHost = runCatching { java.net.URI(container.baseUrl).host?.lowercase() }.getOrNull()
         val extraHosts = if (extraHost != null) setOf(extraHost) else emptySet()
         NotifLinkRouter.extractPathFromIntentUri(uriStr, extraHosts)?.let { path ->
+            pendingNotifItemId.value = null
             pendingDeepLink.value = path
         }
     }
@@ -109,10 +128,20 @@ class MainActivity : FragmentActivity() {
             consumeDeepLink(intent)
         } else {
             pendingDeepLink.value = savedInstanceState.getString(STATE_PENDING_DEEP_LINK)
+            pendingNotifItemId.value = savedInstanceState.getLong(STATE_PENDING_NOTIF_ITEM_ID, -1L)
+                .takeIf { it > 0L }
         }
         setContent {
             val themeModeKey by container.themeMode.collectAsStateWithLifecycle()
+            val serverSeasonKey by container.serverSeasonalTheme.collectAsStateWithLifecycle()
+            val seasonalEffectsEnabled by container.seasonalEffects.collectAsStateWithLifecycle()
+            val burstTrigger by container.seasonalBurstNonce.collectAsStateWithLifecycle()
             val textScaleKey by container.textScale.collectAsStateWithLifecycle()
+            val effectiveSeason = if (seasonalEffectsEnabled) {
+                SeasonalTheme.fromKey(serverSeasonKey)
+            } else {
+                SeasonalTheme.NORMAL
+            }
             val darkTheme = when (ThemeMode.fromKey(themeModeKey)) {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
@@ -124,7 +153,21 @@ class MainActivity : FragmentActivity() {
                 "xl" -> 1.25f
                 else -> 1.0f
             }
-            LaunchedEffect(darkTheme) {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(Unit) {
+                container.refreshSeasonalTheme()
+            }
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        scope.launch { container.refreshSeasonalTheme() }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+            LaunchedEffect(darkTheme, effectiveSeason) {
                 enableEdgeToEdge(
                     statusBarStyle = if (darkTheme) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
@@ -141,8 +184,15 @@ class MainActivity : FragmentActivity() {
             CompositionLocalProvider(
                 LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * scaleMultiplier),
             ) {
-                GraceRideTheme(darkTheme = darkTheme) {
-                    GraceRideAppRoot(container, pendingDeepLink)
+                GraceRideTheme(darkTheme = darkTheme, seasonalTheme = effectiveSeason) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                    ) {
+                        SeasonalOverlay(effectiveSeason, burstTrigger = burstTrigger)
+                        GraceRideAppRoot(container, pendingDeepLink, pendingNotifItemId)
+                    }
                 }
             }
         }
@@ -151,6 +201,7 @@ class MainActivity : FragmentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_PENDING_DEEP_LINK, pendingDeepLink.value)
+        pendingNotifItemId.value?.let { outState.putLong(STATE_PENDING_NOTIF_ITEM_ID, it) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -161,6 +212,7 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val STATE_PENDING_DEEP_LINK = "pending_deep_link"
+        private const val STATE_PENDING_NOTIF_ITEM_ID = "pending_notif_item_id"
         private const val UI_PREFS = "gr_ui_prefs"
         private const val KEY_LANG_EXPLICIT = "lang_explicitly_set"
         private const val KEY_LOCALE_SYNCED = "locale_manager_synced"

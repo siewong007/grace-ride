@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ class ReimbursementsViewModel(private val container: AppContainer) : ViewModel()
     private val _state = MutableStateFlow(ReimbursementsUiState())
     val state: StateFlow<ReimbursementsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var searchJob: Job? = null
 
     init {
         load(first = true)
@@ -57,7 +59,11 @@ class ReimbursementsViewModel(private val container: AppContainer) : ViewModel()
 
     fun setQuery(q: String) {
         _state.value = _state.value.copy(query = q, page = 1)
-        load(first = false)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(300)
+            load(first = false)
+        }
     }
 
     fun loadPage(page: Int) {

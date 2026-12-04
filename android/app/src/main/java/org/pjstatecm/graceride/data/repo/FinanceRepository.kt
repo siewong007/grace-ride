@@ -68,6 +68,7 @@ class FinanceRepository(private val apiProvider: ApiProvider, private val bus: A
         dir: String? = null,
         page: Int = 1,
         limit: Int = 25,
+        eligibleOnly: Boolean? = null,
     ): ReimbursementsPageDto = apiCall(bus) {
         api.reimbursements(
             scope = scope,
@@ -77,6 +78,7 @@ class FinanceRepository(private val apiProvider: ApiProvider, private val bus: A
             dir = dir,
             page = page,
             limit = limit,
+            eligibleOnly = eligibleOnly,
         )
     }
 

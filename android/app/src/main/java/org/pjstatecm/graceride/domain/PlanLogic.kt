@@ -57,27 +57,31 @@ object PlanLogic {
     fun inGroup(ride: PlanRideDto, driver: PlanDriverDto): Boolean =
         ride.matchGroupId == null || ride.matchGroupId in driver.driveGroupIds
 
-    /** True when the driver's vehicle satisfies wheelchair, low-step, and child-seat needs. */
+    /** True when the driver's vehicle satisfies wheelchair, low-step, child-seat, and stroller needs. */
     fun vehicleCompatible(ride: PlanRideDto, driver: PlanDriverDto): Boolean {
         val v = driver.vehicle
-        val aid = ride.assistance
-        if ("wheelchair" in aid && v?.wheelchairOk != true) return false
-        if ("low_step" in aid && v?.lowStep != true) return false
-        if ("child_seat" in aid && v?.childSeat != true) return false
+        val aid = ride.assistance.lowercase()
+        val needsWheelchair = "wheelchair" in aid || "kerusi roda" in aid || "轮椅" in aid
+        val needsLowStep = "low_step" in aid || "low step" in aid || "低踏步" in aid || "行动不便" in aid
+        val needsChildSeat = "child_seat" in aid || "child seat" in aid || "stroller" in aid || "婴儿车" in aid || "儿童座椅" in aid
+        if (needsWheelchair && v?.wheelchairOk != true) return false
+        if (needsLowStep && v?.lowStep != true) return false
+        if (needsChildSeat && v?.childSeat != true) return false
         return true
     }
 
-    /** True when the ride's pickup area is in the driver's configured service areas (or unrestricted). */
+    /** True when the ride's pickup area is in the driver's configured service areas. */
     fun servesArea(ride: PlanRideDto, driver: PlanDriverDto): Boolean =
-        driver.areaIds.isEmpty() || ride.area.id in driver.areaIds
+        driver.areaIds.isNotEmpty() && ride.area.id in driver.areaIds
 
-    /** Computes seats and booking count already assigned to [driverId] on [leg] (across plan rides + outside jobs). */
+    /** Computes seats and booking count already assigned to [driverId] on [leg] (across plan rides, visitors & outside jobs). */
     fun driverLoad(
         driverId: Long,
         leg: String,
         rides: List<PlanRideDto>,
         assign: Map<Long, Long?>,
         driversById: Map<Long, PlanDriverDto>,
+        effectiveVisitors: List<EffectiveVisitor> = emptyList(),
     ): DriverLoad {
         val driver = driversById[driverId]
         var seats = if (leg == "return") {
@@ -96,6 +100,12 @@ object PlanLogic {
                 rideCount += 1L
             }
         }
+        for (visitor in effectiveVisitors) {
+            if (visitor.draftOp != "delete" && visitor.leg == leg && visitor.driverId == driverId) {
+                seats += visitor.seats
+                rideCount += 1L
+            }
+        }
         return DriverLoad(seats = seats, rides = rideCount)
     }
 
@@ -106,28 +116,33 @@ object PlanLogic {
         rides: List<PlanRideDto>,
         assign: Map<Long, Long?>,
         driversById: Map<Long, PlanDriverDto>,
+        effectiveVisitors: List<EffectiveVisitor> = emptyList(),
     ): Boolean {
+        if (ride.passenger.id == driver.id) return false
         if (!inGroup(ride, driver) || !vehicleCompatible(ride, driver)) return false
-        val load = driverLoad(driver.id, ride.leg, rides, assign, driversById)
+        val load = driverLoad(driver.id, ride.leg, rides, assign, driversById, effectiveVisitors)
         val currentlyHere = assign[ride.id] == driver.id
         if (!driver.carpool && (load.rides - if (currentlyHere) 1L else 0L) > 0L) return false
         val used = load.seats - if (currentlyHere) ride.seats else 0L
         return used + ride.seats <= driver.cap
     }
 
-    /** Assigns every unplaced ride whose previous driver still fits; returns new map + placement count. */
+    /** Assigns every unplaced ride whose previous driver still fits (highest repeat count first). */
     fun applyLastTime(
         rides: List<PlanRideDto>,
         assign: Map<Long, Long?>,
         driversById: Map<Long, PlanDriverDto>,
+        effectiveVisitors: List<EffectiveVisitor> = emptyList(),
     ): Pair<Map<Long, Long?>, Int> {
         val next = assign.toMutableMap()
         var placed = 0
-        for (ride in rides) {
-            if (next[ride.id] != null) continue
+        val candidates = rides
+            .filter { next[it.id] == null && it.last?.driverId != null }
+            .sortedByDescending { it.last?.times ?: 0L }
+        for (ride in candidates) {
             val lastDriverId = ride.last?.driverId ?: continue
             val driver = driversById[lastDriverId] ?: continue
-            if (fits(driver, ride, rides, next, driversById)) {
+            if (fits(driver, ride, rides, next, driversById, effectiveVisitors)) {
                 next[ride.id] = lastDriverId
                 placed++
             }
@@ -140,16 +155,24 @@ object PlanLogic {
         rides: List<PlanRideDto>,
         assign: Map<Long, Long?>,
         driversById: Map<Long, PlanDriverDto>,
+        effectiveVisitors: List<EffectiveVisitor> = emptyList(),
     ): Pair<Map<Long, Long?>, Int> {
         val byId = rides.associateBy { it.id }
         val next = assign.toMutableMap()
         var matched = 0
         for (ride in rides) {
             if (ride.leg != "return" || next[ride.id] != null) continue
-            val pairedId = ride.pairedRideId ?: continue
-            val outboundDriverId = assign[pairedId] ?: byId[pairedId]?.driverId ?: continue
+            val pairedId = ride.pairedRideId
+            val outboundDriverId = if (pairedId != null) {
+                if (assign.containsKey(pairedId)) assign[pairedId] else byId[pairedId]?.driverId
+            } else {
+                val otherOutbound = rides.firstOrNull {
+                    it.leg == "outbound" && it.passenger.id == ride.passenger.id
+                }
+                otherOutbound?.let { if (assign.containsKey(it.id)) assign[it.id] else it.driverId }
+            } ?: continue
             val driver = driversById[outboundDriverId] ?: continue
-            if (fits(driver, ride, rides, next, driversById)) {
+            if (fits(driver, ride, rides, next, driversById, effectiveVisitors)) {
                 next[ride.id] = outboundDriverId
                 matched++
             }
@@ -178,6 +201,7 @@ object PlanLogic {
     fun mergeEffectiveVisitors(
         liveVisitors: List<PlanVisitorDto>,
         draftVisitors: List<DraftVisitorEntryDto>,
+        driversById: Map<Long, PlanDriverDto> = emptyMap(),
     ): List<EffectiveVisitor> {
         val deletedLiveIds = draftVisitors
             .filter { it.op == "delete" && it.liveVisitorId != null }
@@ -204,7 +228,7 @@ object PlanLogic {
                     seats = live.seats,
                     leg = live.leg,
                     driverId = live.driverId,
-                    driverName = live.driverName,
+                    driverName = live.driverName ?: live.driverId?.let { driversById[it]?.name },
                     liveSource = live,
                 )
             } else {
@@ -224,7 +248,7 @@ object PlanLogic {
                         seats = mod.seats ?: live.seats,
                         leg = mod.leg ?: live.leg,
                         driverId = mod.driverId,
-                        driverName = mod.driverName,
+                        driverName = mod.driverName ?: mod.driverId?.let { driversById[it]?.name },
                         liveSource = live,
                     )
                 } else {
@@ -242,7 +266,7 @@ object PlanLogic {
                         seats = live.seats,
                         leg = live.leg,
                         driverId = live.driverId,
-                        driverName = live.driverName,
+                        driverName = live.driverName ?: live.driverId?.let { driversById[it]?.name },
                         liveSource = live,
                     )
                 }
@@ -264,7 +288,7 @@ object PlanLogic {
                 seats = added.seats ?: 1L,
                 leg = added.leg ?: "outbound",
                 driverId = added.driverId,
-                driverName = added.driverName,
+                driverName = added.driverName ?: added.driverId?.let { driversById[it]?.name },
                 liveSource = null,
             )
         }

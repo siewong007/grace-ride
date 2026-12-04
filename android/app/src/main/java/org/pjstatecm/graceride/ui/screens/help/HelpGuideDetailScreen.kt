@@ -23,8 +23,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -39,6 +42,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,11 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -68,12 +74,14 @@ import org.pjstatecm.graceride.ui.NotifDestination
 import org.pjstatecm.graceride.ui.NotifLinkRouter
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
+import org.pjstatecm.graceride.ui.components.CalloutBanner
 import org.pjstatecm.graceride.ui.components.DetailSkeleton
 import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.StatusPill
 import org.pjstatecm.graceride.ui.components.ZoomableImageDialog
 import org.pjstatecm.graceride.ui.navigateRoute
 import org.pjstatecm.graceride.ui.openInWebApp
+import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
 import org.pjstatecm.graceride.ui.theme.tabular
@@ -98,6 +106,7 @@ fun HelpGuideDetailScreen(
     val view = LocalView.current
     val snackbar = remember { SnackbarHostState() }
     val thanksMsg = stringResource(R.string.help_feedback_thanks)
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var zoomedStepFileId by remember { mutableStateOf<Long?>(null) }
     var zoomedStepTitle by remember { mutableStateOf("") }
@@ -114,9 +123,11 @@ fun HelpGuideDetailScreen(
     } ?: stringResource(R.string.help_tab_guides)
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text(title) },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -227,18 +238,30 @@ fun HelpGuideDetailScreen(
                                     }
                                 }
                                 if (noteText.isNotBlank()) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            noteText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(Spacing.xs),
+                                    val statusColors = LocalStatusColors.current
+                                    val (noteIcon, noteBg, noteFg) = when (step.noteKind?.lowercase()) {
+                                        "warning", "caution" -> Triple(
+                                            Icons.Outlined.WarningAmber,
+                                            statusColors.warningSoft,
+                                            statusColors.warning,
+                                        )
+                                        "important", "danger" -> Triple(
+                                            Icons.Outlined.Info,
+                                            MaterialTheme.colorScheme.errorContainer,
+                                            MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                        else -> Triple(
+                                            Icons.Outlined.Lightbulb,
+                                            MaterialTheme.colorScheme.secondaryContainer,
+                                            MaterialTheme.colorScheme.onSecondaryContainer,
                                         )
                                     }
+                                    CalloutBanner(
+                                        icon = noteIcon,
+                                        text = noteText,
+                                        containerColor = noteBg,
+                                        contentColor = noteFg,
+                                    )
                                 }
                                 if (step.link.isNotBlank() && dest !is NotifDestination.None) {
                                     FilledTonalButton(

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -156,7 +158,15 @@ class BiometricGateViewModel(private val container: AppContainer) : ViewModel() 
     }
 
     fun signOut() {
-        viewModelScope.launch { container.auth.logout() }
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                container.auth.logout()
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
+        }
     }
 
     companion object {
@@ -181,109 +191,123 @@ fun BiometricGateScreen(container: AppContainer, me: Me) {
         vm.autoPromptOnce(context)
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.md, vertical = Spacing.md),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.md, vertical = Spacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = CircleShape,
-            modifier = Modifier.size(64.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Outlined.Fingerprint,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp),
-                )
-            }
-        }
-        Text(
-            stringResource(R.string.biometric_gate_title),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = Spacing.sm),
-        )
-        Text(
-            stringResource(R.string.biometric_gate_subtitle, me.name.ifBlank { me.email }),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = Spacing.xs, bottom = Spacing.md),
-        )
-        OutlinedCard(Modifier.fillMaxWidth()) {
             Column(
-                Modifier.padding(Spacing.sm),
+                Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
-                Button(
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.Fingerprint,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.biometric_gate_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = Spacing.sm),
+                )
+                Text(
+                    stringResource(R.string.biometric_gate_subtitle, me.name.ifBlank { me.email }),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = Spacing.xs, bottom = Spacing.md),
+                )
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.padding(Spacing.sm),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Button(
+                            onClick = {
+                                UiHaptics.confirm(view)
+                                vm.unlockWithBiometrics(context)
+                            },
+                            enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                        ) {
+                            if (state.busy) {
+                                InlineButtonSpinner()
+                            } else {
+                                Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(stringResource(R.string.biometric_gate_unlock_btn))
+                            }
+                        }
+                        if (me.passkeyCount > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    UiHaptics.confirm(view)
+                                    vm.unlockWithPasskey(context)
+                                },
+                                enabled = !state.busy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                            ) {
+                                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(stringResource(R.string.biometric_gate_passkey_btn))
+                            }
+                        }
+                        if (me.totpEnabled) {
+                            OutlinedButton(
+                                onClick = {
+                                    UiHaptics.confirm(view)
+                                    container.auth.onLocked()
+                                },
+                                enabled = !state.busy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                            ) {
+                                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(stringResource(R.string.biometric_gate_totp_btn))
+                            }
+                        }
+                        state.error?.let {
+                            Text(
+                                it,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+                TextButton(
                     onClick = {
-                        UiHaptics.confirm(view)
-                        vm.unlockWithBiometrics(context)
+                        UiHaptics.tick(view)
+                        vm.signOut()
                     },
                     enabled = !state.busy,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier.padding(top = Spacing.sm).defaultMinSize(minHeight = 48.dp),
                 ) {
-                    if (state.busy) {
-                        InlineButtonSpinner(color = MaterialTheme.colorScheme.onPrimary)
-                    } else {
-                        Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(Spacing.xs))
-                        Text(stringResource(R.string.biometric_gate_unlock_btn))
-                    }
-                }
-                if (me.passkeyCount > 0) {
-                    OutlinedButton(
-                        onClick = {
-                            UiHaptics.confirm(view)
-                            vm.unlockWithPasskey(context)
-                        },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) {
-                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.xs))
-                        Text(stringResource(R.string.biometric_gate_passkey_btn))
-                    }
-                } else if (me.totpEnabled) {
-                    OutlinedButton(
-                        onClick = {
-                            UiHaptics.confirm(view)
-                            container.auth.onLocked()
-                        },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) {
-                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.xs))
-                        Text(stringResource(R.string.biometric_gate_totp_btn))
-                    }
-                }
-                state.error?.let {
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                    )
+                    Text(stringResource(R.string.profile_logout))
                 }
             }
-        }
-        TextButton(onClick = { vm.signOut() }, modifier = Modifier.padding(top = Spacing.sm)) {
-            Text(stringResource(R.string.profile_logout))
-        }
         }
     }
 }

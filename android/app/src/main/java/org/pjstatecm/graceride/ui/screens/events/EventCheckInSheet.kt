@@ -1,5 +1,6 @@
 package org.pjstatecm.graceride.ui.screens.events
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,9 +24,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +41,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import org.pjstatecm.graceride.ui.theme.LocalStatusColors
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.platform.CheckinParseResult
 import org.pjstatecm.graceride.platform.QrCodeCanvas
@@ -54,9 +62,23 @@ fun EventPassQrSheet(
     eventTitle: String,
     onDismiss: () -> Unit,
 ) {
-    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        org.pjstatecm.graceride.ui.SecureModalSheetEffect()
+        val view = LocalView.current
+        val context = LocalContext.current
+        DisposableEffect(view, context) {
+            val win = (view.parent as? DialogWindowProvider)?.window ?: (context as? Activity)?.window
+            val prevBrightness = win?.attributes?.screenBrightness ?: -1f
+            if (win != null) {
+                win.attributes = win.attributes.apply { screenBrightness = 1.0f }
+            }
+            onDispose {
+                if (win != null) {
+                    win.attributes = win.attributes.apply { screenBrightness = prevBrightness }
+                }
+            }
+        }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -97,14 +119,17 @@ fun EventCheckInSheet(
     error: String? = null,
     scannerModeForOrganiser: Boolean,
     initialCode: String = "",
+    lastSuccessText: String? = null,
+    continuousScan: Boolean = false,
+    onContinuousScanChange: ((Boolean) -> Unit)? = null,
     onSelfCheckin: (String?) -> Unit,
     onScanMemberPass: (String) -> Unit,
     onClearError: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val context = LocalContext.current
     val view = LocalView.current
+    val statusColors = LocalStatusColors.current
     var code by remember(initialCode) { mutableStateOf(initialCode) }
     var scannerUnavailable by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -115,6 +140,13 @@ fun EventCheckInSheet(
         skipPartiallyExpanded = true,
         confirmValueChange = { canDismiss },
     )
+
+    LaunchedEffect(lastSuccessText) {
+        if (lastSuccessText != null) {
+            code = ""
+            localError = null
+        }
+    }
 
     fun submitRaw(raw: String) {
         val parsed = if (scannerModeForOrganiser) {
@@ -137,6 +169,7 @@ fun EventCheckInSheet(
     }
 
     ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = sheetState) {
+        org.pjstatecm.graceride.ui.SecureModalSheetEffect()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -151,6 +184,28 @@ fun EventCheckInSheet(
                 stringResource(if (scannerModeForOrganiser) R.string.event_scan_member_btn else R.string.event_checkin_btn),
                 style = MaterialTheme.typography.titleLarge,
             )
+            if (scannerModeForOrganiser && onContinuousScanChange != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.event_continuous_scan), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = continuousScan,
+                        onCheckedChange = onContinuousScanChange,
+                        enabled = !busy,
+                    )
+                }
+            }
+            if (lastSuccessText != null && scannerModeForOrganiser) {
+                CalloutBanner(
+                    icon = Icons.Outlined.CheckCircle,
+                    text = "$lastSuccessText · ${stringResource(R.string.event_scan_next)}",
+                    containerColor = statusColors.successSoft,
+                    contentColor = statusColors.success,
+                )
+            }
             (localError ?: error)?.let { errMsg ->
                 CalloutBanner(
                     icon = Icons.Outlined.QrCodeScanner,
@@ -201,6 +256,20 @@ fun EventCheckInSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (!scannerModeForOrganiser && code.isBlank()) {
+                TextButton(
+                    onClick = {
+                        UiHaptics.confirm(view)
+                        localError = null
+                        onClearError()
+                        onSelfCheckin(null)
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text(stringResource(R.string.event_checkin_no_code_btn))
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 OutlinedButton(
                     onClick = { if (!busy) onDismiss() },

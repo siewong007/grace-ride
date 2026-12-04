@@ -9,3 +9,19 @@ captures/
 keystore.properties
 *.jks
 *.keystore
+
+# Fastlane output and local Play credentials. Keep Gemfile.lock and fastlane/README.md.
+.bundle/
+vendor/
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/test_output/
+fastlane/screenshots/
+fastlane/metadata/
+fastlane/.env
+fastlane/.env.*
+.env
+play-account.json
+*-play-account.json
+*-service-account.json
+google-play-service-account.json

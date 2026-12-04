@@ -70,4 +70,37 @@ final class DomainTests: XCTestCase {
         XCTAssertEqual(QrParsing.parseMemberPassInput("GRPASS:10:MEM42", currentEventId: 10), .code("MEM42"))
         XCTAssertEqual(QrParsing.parseMemberPassInput("GRPASS:12:MEM42", currentEventId: 10), .wrongEvent)
     }
+
+    @MainActor
+    func testSeasonalThemeParsingDecodingAndOptOut() throws {
+        XCTAssertEqual(SeasonalTheme.parse(nil), .normal)
+        XCTAssertEqual(SeasonalTheme.parse("unknown"), .normal)
+        XCTAssertEqual(SeasonalTheme.parse("  Christmas "), .christmas)
+        XCTAssertEqual(SeasonalTheme.parse("HARI_RAYA"), .hariRaya)
+        XCTAssertEqual(SeasonalTheme.parse("chinese_new_year"), .chineseNewYear)
+        XCTAssertEqual(SeasonalTheme.parse("Deepavali"), .deepavali)
+
+        let json = #"{"seasonal_theme":"christmas","available":["normal","christmas","hari_raya","chinese_new_year","deepavali"]}"#
+        let dto = try JSONDecoder().decode(ThemeConfigDto.self, from: Data(json.utf8))
+        XCTAssertEqual(dto.seasonalTheme, "christmas")
+        XCTAssertEqual(dto.available?.count, 5)
+
+        let suite = "DomainTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)
+        defer { defaults?.removePersistentDomain(forName: suite) }
+        let container = AppContainer(secureStore: InMemorySecureStore(), uiDefaults: defaults)
+        XCTAssertEqual(container.serverSeasonalTheme, .normal)
+        XCTAssertEqual(container.seasonalEffectsEnabled, true)
+        XCTAssertEqual(container.effectiveSeasonalTheme, .normal)
+
+        container.applyServerSeasonalTheme("christmas")
+        XCTAssertEqual(container.serverSeasonalTheme, .christmas)
+        XCTAssertEqual(container.effectiveSeasonalTheme, .christmas)
+
+        container.seasonalEffectsEnabled = false
+        XCTAssertEqual(container.effectiveSeasonalTheme, .normal)
+
+        container.seasonalEffectsEnabled = true
+        XCTAssertEqual(container.effectiveSeasonalTheme, .christmas)
+    }
 }

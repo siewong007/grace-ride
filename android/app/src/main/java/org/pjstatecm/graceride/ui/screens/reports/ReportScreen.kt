@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +34,7 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +50,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -64,7 +72,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.R
@@ -96,11 +106,14 @@ fun ReportScreen(container: AppContainer, nav: NavHostController) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val isZh = Locale.getDefault().language == "zh"
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.report_title)) },
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
@@ -144,17 +157,17 @@ fun ReportScreen(container: AppContainer, nav: NavHostController) {
                 onSelectRange = vm::setRange,
             )
 
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.sm),
+            val roleFilters = listOf(
+                "all" to R.string.report_type_all,
+                "driver" to R.string.report_type_driver,
+                "passenger" to R.string.report_type_passenger,
+            )
+            LazyRow(
+                Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = Spacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
-                listOf(
-                    "all" to R.string.report_type_all,
-                    "driver" to R.string.report_type_driver,
-                    "passenger" to R.string.report_type_passenger,
-                ).forEach { (key, res) ->
+                items(roleFilters, key = { it.first }) { (key, res) ->
                     FilterChip(
                         selected = state.type == key,
                         onClick = {
@@ -235,6 +248,21 @@ internal fun PeriodSelectorBar(
             else -> 1L
         }
     }
+    val currentYm = remember { YearMonth.now(ZoneId.of("Asia/Kuala_Lumpur")) }
+    val selectedYm = remember(month) { runCatching { YearMonth.parse(month) }.getOrNull() }
+    val canGoNext = remember(selectedYm, currentYm, range) {
+        when {
+            selectedYm == null -> false
+            range == "yearly" -> selectedYm.year < currentYm.year
+            range == "quarterly" -> {
+                val selQ = (selectedYm.monthValue - 1) / 3
+                val curQ = (currentYm.monthValue - 1) / 3
+                selectedYm.year < currentYm.year || (selectedYm.year == currentYm.year && selQ < curQ)
+            }
+            else -> selectedYm.isBefore(currentYm)
+        }
+    }
+    val isCurrentPeriod = selectedYm == currentYm
 
     Column(
         Modifier
@@ -256,16 +284,31 @@ internal fun PeriodSelectorBar(
             ) {
                 Icon(Icons.Outlined.ChevronLeft, contentDescription = stringResource(R.string.common_prev))
             }
-            Text(
-                formattedPeriod,
-                style = MaterialTheme.typography.titleMedium.tabular(),
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Text(
+                    formattedPeriod,
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (!isCurrentPeriod && selectedYm != null) {
+                    AssistChip(
+                        onClick = {
+                            UiHaptics.tick(view)
+                            onShiftMonth(ChronoUnit.MONTHS.between(selectedYm, currentYm))
+                        },
+                        label = { Text(stringResource(R.string.report_this_month)) },
+                    )
+                }
+            }
             IconButton(
                 onClick = {
                     UiHaptics.tick(view)
                     onShiftMonth(stepMonths)
                 },
+                enabled = canGoNext,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp),
             ) {
                 Icon(Icons.Outlined.ChevronRight, contentDescription = stringResource(R.string.common_next))
@@ -398,6 +441,7 @@ internal fun MonthReportBody(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     ) {
                         TieredBadgeMedallion(badge = badge, fallbackChar = bChar, size = 56.dp)
+                        val tierLabel = badgeTierLabel(badge.tier)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -413,7 +457,7 @@ internal fun MonthReportBody(
                                 )
                                 if (badge.earned) {
                                     StatusPill(
-                                        text = badge.tier.replaceFirstChar { it.uppercase() },
+                                        text = tierLabel,
                                         kind = RideStatusKind.DONE,
                                     )
                                 }
@@ -427,7 +471,7 @@ internal fun MonthReportBody(
                                     .clip(RoundedCornerShape(3.dp)),
                             )
                             Text(
-                                stringResource(R.string.report_badge_progress, badge.progress, badge.target, badge.tier),
+                                stringResource(R.string.report_badge_progress, badge.progress, badge.target, tierLabel),
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -485,9 +529,28 @@ private fun HeroMetricCard(spec: HeroMetricSpec, modifier: Modifier = Modifier) 
 }
 
 @Composable
+internal fun badgeTierLabel(tier: String): String = when (tier.trim().lowercase()) {
+    "bronze" -> stringResource(R.string.badge_tier_bronze)
+    "silver" -> stringResource(R.string.badge_tier_silver)
+    "gold" -> stringResource(R.string.badge_tier_gold)
+    "platinum" -> stringResource(R.string.badge_tier_platinum)
+    else -> stringResource(R.string.badge_tier_locked)
+}
+
+@Composable
 internal fun KpiLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(Spacing.xs))
         Text(value, style = MaterialTheme.typography.bodyMedium.tabular(), fontWeight = FontWeight.SemiBold)
     }
 }

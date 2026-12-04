@@ -137,6 +137,7 @@ export default {
   reimbursement_batch_create: 'Created monthly payout batch',
   reimbursement_batch_pay: 'Marked payout batch paid',
   settings_alerts: 'Updated alert channel settings',
+  settings_theme: 'Updated seasonal theme',
   event_duplicate: 'Duplicated an event',
   event_checkin_member_pass: 'Checked in member via pass code',
   admin_user_badge_icon: 'Updated member badge icon',

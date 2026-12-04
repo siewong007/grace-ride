@@ -104,7 +104,7 @@ public struct EventsScreen: View {
             }
             .padding()
         }
-        .background(GrColors.bg.ignoresSafeArea())
+        .seasonalCanvasBackground(season: container.effectiveSeasonalTheme, burstDate: container.seasonalBurstDate)
         .navigationTitle(L10n.tr("events_title", lang: lang))
         .toolbar {
             if me?.can("events", act: "create") == true {

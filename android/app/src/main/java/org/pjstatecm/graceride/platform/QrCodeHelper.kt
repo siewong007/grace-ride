@@ -10,7 +10,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -59,7 +62,9 @@ fun QrCodeCanvas(
     content: String,
     modifier: Modifier = Modifier,
 ) {
-    val matrix = remember(content) { generateQrMatrix(content, targetSize = 0) }
+    val matrix by produceState<QrMatrix?>(initialValue = null, content) {
+        value = withContext(Dispatchers.Default) { generateQrMatrix(content, targetSize = 0) }
+    }
     Surface(
         color = Color.White,
         shape = RoundedCornerShape(12.dp),
@@ -67,15 +72,16 @@ fun QrCodeCanvas(
         modifier = modifier,
     ) {
         Box(Modifier.fillMaxSize().padding(12.dp)) {
-            if (matrix != null) {
+            val resolvedMatrix = matrix
+            if (resolvedMatrix != null) {
                 Canvas(Modifier.fillMaxSize()) {
-                    val cell = size.minDimension / matrix.size.toFloat()
-                    val ox = (size.width - cell * matrix.size) * 0.5f
-                    val oy = (size.height - cell * matrix.size) * 0.5f
+                    val cell = size.minDimension / resolvedMatrix.size.toFloat()
+                    val ox = (size.width - cell * resolvedMatrix.size) * 0.5f
+                    val oy = (size.height - cell * resolvedMatrix.size) * 0.5f
                     val cellSize = Size(cell + 0.5f, cell + 0.5f)
-                    for (y in 0 until matrix.size) {
-                        for (x in 0 until matrix.size) {
-                            if (matrix[x, y]) {
+                    for (y in 0 until resolvedMatrix.size) {
+                        for (x in 0 until resolvedMatrix.size) {
+                            if (resolvedMatrix[x, y]) {
                                 drawRect(
                                     color = Color.Black,
                                     topLeft = Offset(ox + x * cell, oy + y * cell),
