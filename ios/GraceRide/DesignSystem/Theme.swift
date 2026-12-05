@@ -731,46 +731,71 @@ public struct SeasonalOverlayView: View {
     ) {
         guard !colors.isEmpty else { return }
         let baseOpacity = season == .christmas ? (dark ? 0.16 : 0.14) : (dark ? 0.12 : 0.11)
-        let step = max(18.0, size.width / 24.0)
+        let width = Double(size.width)
+        let height = Double(size.height)
+        let step = max(18.0, width / 24.0)
 
         context.drawLayer { layer in
             if dark { layer.blendMode = .plusLighter }
             for band in 0..<3 {
-                let col = colors[band % colors.count]
-                let yBase = size.height * (0.08 + Double(band) * 0.075)
-                let amp = size.height * (0.04 + Double(band) * 0.015)
-                let curtainH = size.height * (0.28 + Double(band) * 0.05)
-
-                var path = Path()
-                path.move(to: CGPoint(x: -20, y: yBase))
-                var x = 0.0
-                while x <= size.width + step {
-                    let y = yBase +
-                        sin(x * 0.0042 + t * (0.35 + Double(band) * 0.08) + Double(band) * 1.4) * amp +
-                        cos(x * 0.0085 - t * 0.25 + Double(band)) * (amp * 0.42)
-                    path.addLine(to: CGPoint(x: x, y: y))
-                    x += step
-                }
-                path.addLine(to: CGPoint(x: size.width + 20, y: yBase + curtainH))
-                path.addLine(to: CGPoint(x: -20, y: yBase + curtainH))
-                path.closeSubpath()
-
-                let aMid = baseOpacity * (1.0 - Double(band) * 0.16)
-                layer.fill(
-                    path,
-                    with: .linearGradient(
-                        Gradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: col.opacity(aMid), location: 0.28),
-                            .init(color: col.opacity(aMid * 0.42), location: 0.68),
-                            .init(color: .clear, location: 1.0),
-                        ]),
-                        startPoint: CGPoint(x: 0, y: yBase - amp),
-                        endPoint: CGPoint(x: 0, y: yBase + curtainH)
-                    )
+                drawAuroraBand(
+                    in: &layer,
+                    band: band,
+                    width: width,
+                    height: height,
+                    step: step,
+                    t: t,
+                    color: colors[band % colors.count],
+                    baseOpacity: baseOpacity
                 )
             }
         }
+    }
+
+    private func drawAuroraBand(
+        in layer: inout GraphicsContext,
+        band: Int,
+        width: Double,
+        height: Double,
+        step: Double,
+        t: Double,
+        color: Color,
+        baseOpacity: Double
+    ) {
+        let bandIdx = Double(band)
+        let yBase = height * (0.08 + bandIdx * 0.075)
+        let amp = height * (0.04 + bandIdx * 0.015)
+        let curtainH = height * (0.28 + bandIdx * 0.05)
+
+        var path = Path()
+        path.move(to: CGPoint(x: -20, y: yBase))
+        var x = 0.0
+        while x <= width + step {
+            let phaseA = x * 0.0042 + t * (0.35 + bandIdx * 0.08) + bandIdx * 1.4
+            let phaseB = x * 0.0085 - t * 0.25 + bandIdx
+            let y = yBase + sin(phaseA) * amp + cos(phaseB) * (amp * 0.42)
+            path.addLine(to: CGPoint(x: x, y: y))
+            x += step
+        }
+        path.addLine(to: CGPoint(x: width + 20, y: yBase + curtainH))
+        path.addLine(to: CGPoint(x: -20, y: yBase + curtainH))
+        path.closeSubpath()
+
+        let aMid = baseOpacity * (1.0 - bandIdx * 0.16)
+        let stops: [Gradient.Stop] = [
+            .init(color: .clear, location: 0),
+            .init(color: color.opacity(aMid), location: 0.28),
+            .init(color: color.opacity(aMid * 0.42), location: 0.68),
+            .init(color: .clear, location: 1.0),
+        ]
+        layer.fill(
+            path,
+            with: .linearGradient(
+                Gradient(stops: stops),
+                startPoint: CGPoint(x: 0, y: yBase - amp),
+                endPoint: CGPoint(x: 0, y: yBase + curtainH)
+            )
+        )
     }
 
     private func drawMagicRibbons(
@@ -783,90 +808,104 @@ public struct SeasonalOverlayView: View {
         dark: Bool
     ) {
         let seasonScale = season == .christmas ? 0.55 : 1.0
-        let segs = 32
-        let tailSpan = 0.46
+        let width = Double(size.width)
+        let height = Double(size.height)
 
         context.drawLayer { layer in
             if dark { layer.blendMode = .plusLighter }
             for rb in ribbons {
-                let amp = rb.ampNorm * size.height
-                var pts: [CGPoint] = []
-                pts.reserveCapacity(segs + 1)
-                for i in 0...segs {
-                    let f = Double(i) / Double(segs)
-                    let u = rb.head - (1.0 - f) * tailSpan
-                    let x = u * size.width
-                    let y = rb.yBase * size.height +
-                        sin(u * Double.pi * 2 * rb.freq + t * 0.85 + rb.phase) * amp +
-                        cos(u * Double.pi * 3.1 - t * 0.55) * (amp * 0.38)
-                    pts.append(CGPoint(x: x, y: y))
-                }
-                guard let p0 = pts.first, let pLast = pts.last else { continue }
-
-                var fullPath = Path()
-                for (idx, pt) in pts.enumerated() {
-                    if idx == 0 { fullPath.move(to: pt) } else { fullPath.addLine(to: pt) }
-                }
-
-                layer.stroke(
-                    fullPath,
-                    with: .linearGradient(
-                        Gradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: ribbon.glow.opacity((dark ? 0.14 : 0.16) * seasonScale), location: 0.45),
-                            .init(color: ribbon.glow.opacity((dark ? 0.24 : 0.26) * seasonScale), location: 0.88),
-                            .init(color: .clear, location: 1.0),
-                        ]),
-                        startPoint: p0,
-                        endPoint: pLast
-                    ),
-                    style: StrokeStyle(lineWidth: rb.widthPt * 6.5, lineCap: .round, lineJoin: .round)
+                drawSingleMagicRibbon(
+                    in: &layer,
+                    rb: rb,
+                    width: width,
+                    height: height,
+                    t: t,
+                    ribbon: ribbon,
+                    seasonScale: seasonScale,
+                    dark: dark
                 )
-
-                layer.stroke(
-                    fullPath,
-                    with: .linearGradient(
-                        Gradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: ribbon.core.opacity((dark ? 0.26 : 0.28) * seasonScale), location: 0.55),
-                            .init(color: ribbon.core.opacity((dark ? 0.52 : 0.45) * seasonScale), location: 0.92),
-                            .init(color: .clear, location: 1.0),
-                        ]),
-                        startPoint: p0,
-                        endPoint: pLast
-                    ),
-                    style: StrokeStyle(lineWidth: rb.widthPt * 2.0, lineCap: .round, lineJoin: .round)
-                )
-
-                let coreStart = Int(Double(segs) * 0.55)
-                var corePath = Path()
-                for i in coreStart...segs {
-                    let pt = pts[i]
-                    if i == coreStart { corePath.move(to: pt) } else { corePath.addLine(to: pt) }
-                }
-                layer.stroke(
-                    corePath,
-                    with: .color(ribbon.spark.opacity((dark ? 0.62 : 0.45) * seasonScale)),
-                    style: StrokeStyle(lineWidth: 1.05, lineCap: .round)
-                )
-
-                if pLast.x > -10 && pLast.x < size.width + 10 {
-                    let r = 13.0
-                    layer.fill(
-                        Path(ellipseIn: CGRect(x: pLast.x - r, y: pLast.y - r, width: r * 2, height: r * 2)),
-                        with: .radialGradient(
-                            Gradient(stops: [
-                                .init(color: ribbon.spark.opacity((dark ? 0.72 : 0.55) * seasonScale), location: 0),
-                                .init(color: ribbon.core.opacity(0.28 * seasonScale), location: 0.45),
-                                .init(color: .clear, location: 1.0),
-                            ]),
-                            center: pLast,
-                            startRadius: 0,
-                            endRadius: r
-                        )
-                    )
-                }
             }
+        }
+    }
+
+    private func drawSingleMagicRibbon(
+        in layer: inout GraphicsContext,
+        rb: RibbonStream,
+        width: Double,
+        height: Double,
+        t: Double,
+        ribbon: (core: Color, glow: Color, spark: Color),
+        seasonScale: Double,
+        dark: Bool
+    ) {
+        let segs = 32
+        let tailSpan = 0.46
+        let amp = rb.ampNorm * height
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(segs + 1)
+        for i in 0...segs {
+            let f = Double(i) / Double(segs)
+            let u = rb.head - (1.0 - f) * tailSpan
+            let x = u * width
+            let phaseA = u * Double.pi * 2 * rb.freq + t * 0.85 + rb.phase
+            let phaseB = u * Double.pi * 3.1 - t * 0.55
+            let y = rb.yBase * height + sin(phaseA) * amp + cos(phaseB) * (amp * 0.38)
+            pts.append(CGPoint(x: x, y: y))
+        }
+        guard let p0 = pts.first, let pLast = pts.last else { return }
+
+        var fullPath = Path()
+        for (idx, pt) in pts.enumerated() {
+            if idx == 0 { fullPath.move(to: pt) } else { fullPath.addLine(to: pt) }
+        }
+
+        let glowStops: [Gradient.Stop] = [
+            .init(color: .clear, location: 0),
+            .init(color: ribbon.glow.opacity((dark ? 0.14 : 0.16) * seasonScale), location: 0.45),
+            .init(color: ribbon.glow.opacity((dark ? 0.24 : 0.26) * seasonScale), location: 0.88),
+            .init(color: .clear, location: 1.0),
+        ]
+        layer.stroke(
+            fullPath,
+            with: .linearGradient(Gradient(stops: glowStops), startPoint: p0, endPoint: pLast),
+            style: StrokeStyle(lineWidth: rb.widthPt * 6.5, lineCap: .round, lineJoin: .round)
+        )
+
+        let coreStops: [Gradient.Stop] = [
+            .init(color: .clear, location: 0),
+            .init(color: ribbon.core.opacity((dark ? 0.26 : 0.28) * seasonScale), location: 0.55),
+            .init(color: ribbon.core.opacity((dark ? 0.52 : 0.45) * seasonScale), location: 0.92),
+            .init(color: .clear, location: 1.0),
+        ]
+        layer.stroke(
+            fullPath,
+            with: .linearGradient(Gradient(stops: coreStops), startPoint: p0, endPoint: pLast),
+            style: StrokeStyle(lineWidth: rb.widthPt * 2.0, lineCap: .round, lineJoin: .round)
+        )
+
+        let coreStart = Int(Double(segs) * 0.55)
+        var corePath = Path()
+        for i in coreStart...segs {
+            let pt = pts[i]
+            if i == coreStart { corePath.move(to: pt) } else { corePath.addLine(to: pt) }
+        }
+        layer.stroke(
+            corePath,
+            with: .color(ribbon.spark.opacity((dark ? 0.62 : 0.45) * seasonScale)),
+            style: StrokeStyle(lineWidth: 1.05, lineCap: .round)
+        )
+
+        if Double(pLast.x) > -10 && Double(pLast.x) < width + 10 {
+            let r: Double = 13.0
+            let orbStops: [Gradient.Stop] = [
+                .init(color: ribbon.spark.opacity((dark ? 0.72 : 0.55) * seasonScale), location: 0),
+                .init(color: ribbon.core.opacity(0.28 * seasonScale), location: 0.45),
+                .init(color: .clear, location: 1.0),
+            ]
+            layer.fill(
+                Path(ellipseIn: CGRect(x: Double(pLast.x) - r, y: Double(pLast.y) - r, width: r * 2, height: r * 2)),
+                with: .radialGradient(Gradient(stops: orbStops), center: pLast, startRadius: 0, endRadius: r)
+            )
         }
     }
 
