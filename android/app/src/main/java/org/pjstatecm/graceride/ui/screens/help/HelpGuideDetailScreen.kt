@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +65,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
-import java.util.Locale
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.repo.AuthState
 import org.pjstatecm.graceride.di.AppContainer
@@ -101,7 +101,7 @@ fun HelpGuideDetailScreen(
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val me = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
     val canEdit = me?.can("admin_help", "update") == true
-    val isZh = Locale.getDefault().language == "zh"
+    val isZh = LocalLocale.current.platformLocale.language == "zh"
     val context = LocalContext.current
     val view = LocalView.current
     val snackbar = remember { SnackbarHostState() }

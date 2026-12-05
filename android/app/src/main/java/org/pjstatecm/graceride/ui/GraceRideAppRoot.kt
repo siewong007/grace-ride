@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -197,6 +198,7 @@ fun GraceRideAppRoot(
     val isOnline by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
     val currentLang by container.langFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     var optInBusy by remember { mutableStateOf(false) }
@@ -232,8 +234,8 @@ fun GraceRideAppRoot(
                     org.pjstatecm.graceride.MainActivity::class.java,
                 )
                 val shortcut = androidx.core.content.pm.ShortcutInfoCompat.Builder(context, "drive_hub")
-                    .setShortLabel(context.getString(R.string.shortcut_drive_short))
-                    .setLongLabel(context.getString(R.string.shortcut_drive_long))
+                    .setShortLabel(resources.getString(R.string.shortcut_drive_short))
+                    .setLongLabel(resources.getString(R.string.shortcut_drive_long))
                     .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(context, R.drawable.ic_launcher_monochrome))
                     .setIntent(intent)
                     .build()
@@ -1110,15 +1112,15 @@ fun GraceRideAppRoot(
                                         when (
                                             val res = container.auth.enrollBiometric(
                                                 context = context,
-                                                title = context.getString(R.string.biometric_prompt_enroll_title),
-                                                subtitle = context.getString(R.string.biometric_prompt_enroll_subtitle),
-                                                cancelText = context.getString(R.string.common_cancel),
+                                                title = resources.getString(R.string.biometric_prompt_enroll_title),
+                                                subtitle = resources.getString(R.string.biometric_prompt_enroll_subtitle),
+                                                cancelText = resources.getString(R.string.common_cancel),
                                             )
                                         ) {
                                             is BiometricSignResult.Success -> optInError = null
                                             BiometricSignResult.Cancelled -> {}
                                             BiometricSignResult.KeyInvalidated -> {
-                                                optInError = context.getString(R.string.biometric_failed)
+                                                optInError = resources.getString(R.string.biometric_failed)
                                             }
                                             is BiometricSignResult.Error -> {
                                                 optInError = res.message
@@ -1129,7 +1131,7 @@ fun GraceRideAppRoot(
                                     } catch (e: ApiException) {
                                         optInError = e.message
                                     } catch (e: Exception) {
-                                        optInError = e.message ?: context.getString(R.string.biometric_failed)
+                                        optInError = e.message ?: resources.getString(R.string.biometric_failed)
                                     } finally {
                                         optInBusy = false
                                     }

@@ -52,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -87,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -148,6 +150,7 @@ fun EventDetailScreen(
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val me = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -205,7 +208,7 @@ fun EventDetailScreen(
     LaunchedEffect(state.checkinResult, state.scanMemberResult) {
         state.checkinResult?.let { res ->
             val eventTitle = res.title.ifBlank { state.event?.title.orEmpty() }
-            val msg = context.getString(
+            val msg = resources.getString(
                 if (res.alreadyAttended) R.string.event_checkin_already else R.string.event_checkin_success,
                 eventTitle,
             )
@@ -216,7 +219,7 @@ fun EventDetailScreen(
         }
         state.scanMemberResult?.let { res ->
             val name = res.memberName.ifBlank { "#${res.userId}" }
-            val msg = context.getString(
+            val msg = resources.getString(
                 if (res.alreadyAttended) R.string.event_scan_member_already else R.string.event_scan_member_success,
                 name,
             )
@@ -278,7 +281,7 @@ fun EventDetailScreen(
                                 UiHaptics.tick(view)
                                 shareText(
                                     context = context,
-                                    text = context.getString(
+                                    text = resources.getString(
                                         R.string.event_share_text,
                                         ev.title,
                                         KlTime.display(ev.startsAt),
@@ -1543,7 +1546,7 @@ fun EventDetailScreen(
             error = state.postEventError,
             onSubmit = { req ->
                 vm.submitPostEventReimb(req) { count, cents ->
-                    context.getString(R.string.event_post_reimb_done, count, Money.rm(cents))
+                    resources.getString(R.string.event_post_reimb_done, count, Money.rm(cents))
                 }
             },
             onDismiss = vm::closePostEventReimb,

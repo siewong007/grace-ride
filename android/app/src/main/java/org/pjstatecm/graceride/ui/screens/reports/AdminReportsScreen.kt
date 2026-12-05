@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +117,7 @@ fun AdminReportsScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val isZh = Locale.getDefault().language == "zh"
+    val isZh = LocalLocale.current.platformLocale.language == "zh"
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var showMemberPicker by remember { mutableStateOf(false) }

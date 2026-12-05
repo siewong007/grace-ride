@@ -93,6 +93,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -164,6 +165,7 @@ fun AdminMembersScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
 
     var editingUser by remember { mutableStateOf<Pair<AdminUserDto, Boolean>?>(null) }
@@ -195,8 +197,8 @@ fun AdminMembersScreen(
                 val ok = state.batchSuccessCount!!
                 val fail = state.batchFailureCount
                 when {
-                    fail == 0 -> context.getString(R.string.members_batch_success, ok)
-                    ok > 0 -> context.getString(R.string.members_batch_partial, ok, fail)
+                    fail == 0 -> resources.getString(R.string.members_batch_success, ok)
+                    ok > 0 -> resources.getString(R.string.members_batch_partial, ok, fail)
                     else -> state.messageText
                 }
             }
@@ -1160,6 +1162,7 @@ private fun InvitesTab(
     onCopied: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
     val c = LocalStatusColors.current
     val canCreate = me?.can("admin_invites", "create") == true
@@ -1245,7 +1248,7 @@ private fun InvitesTab(
                                     shareText(
                                         context = context,
                                         text = "$shareTemplate\n\n$link",
-                                        chooserTitle = context.getString(R.string.members_share_btn),
+                                        chooserTitle = resources.getString(R.string.members_share_btn),
                                     )
                                 },
                                 onDismiss = { vm.dismissCreatedInviteUrl() },
@@ -1353,7 +1356,7 @@ private fun InvitesTab(
                                                         shareText(
                                                             context = context,
                                                             text = "$shareTemplate\n\n$url",
-                                                            chooserTitle = context.getString(R.string.members_share_btn),
+                                                            chooserTitle = resources.getString(R.string.members_share_btn),
                                                         )
                                                     },
                                                     enabled = !revoking,
@@ -1420,6 +1423,7 @@ private fun RecoveryTab(
     onCopied: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val c = LocalStatusColors.current
     val canDecide = me?.can("admin_recovery", "update") == true
     var approvingTarget by remember { mutableStateOf<RecoveryRequestDto?>(null) }
@@ -1475,7 +1479,7 @@ private fun RecoveryTab(
                                     shareText(
                                         context = context,
                                         text = url,
-                                        chooserTitle = context.getString(R.string.members_share_btn),
+                                        chooserTitle = resources.getString(R.string.members_share_btn),
                                     )
                                 },
                                 onDismiss = { vm.dismissRecoveryUrl() },

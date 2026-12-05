@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -126,6 +127,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val currentMe = (authState as? org.pjstatecm.graceride.data.repo.AuthState.SignedIn)?.me ?: container.auth.me
@@ -385,7 +387,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                                                                         }
                                                                         vm.checkinByCode(codeVal) { res ->
                                                                             val evTitle = res.title.ifBlank { firstCheckin.title }
-                                                                            val msg = context.getString(
+                                                                            val msg = resources.getString(
                                                                                 if (res.alreadyAttended) R.string.event_checkin_already else R.string.event_checkin_success,
                                                                                 evTitle,
                                                                             )

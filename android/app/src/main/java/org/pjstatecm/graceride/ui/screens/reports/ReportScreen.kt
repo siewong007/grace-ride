@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +76,6 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.Badge
@@ -105,7 +105,7 @@ fun ReportScreen(container: AppContainer, nav: NavHostController) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val isZh = Locale.getDefault().language == "zh"
+    val isZh = LocalLocale.current.platformLocale.language == "zh"
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -227,7 +227,7 @@ internal fun PeriodSelectorBar(
     onSelectRange: (String) -> Unit,
 ) {
     val view = LocalView.current
-    val locale = Locale.getDefault()
+    val locale = LocalLocale.current.platformLocale
     val formattedPeriod = remember(month, range, locale) {
         val ym = runCatching { YearMonth.parse(month) }.getOrNull()
         when {

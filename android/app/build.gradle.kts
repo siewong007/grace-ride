@@ -18,7 +18,11 @@ fun signingProp(key: String, env: String): String? =
 
 android {
     namespace = "org.pjstatecm.graceride"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.graceride"

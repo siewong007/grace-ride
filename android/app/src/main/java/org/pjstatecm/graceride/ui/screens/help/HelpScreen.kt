@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -83,7 +84,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
-import java.util.Locale
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.GuideSummaryDto
 import org.pjstatecm.graceride.data.api.HelpMemberDto
@@ -139,7 +139,7 @@ fun HelpScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val view = LocalView.current
-    val isZh = Locale.getDefault().language == "zh"
+    val isZh = LocalLocale.current.platformLocale.language == "zh"
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var showAskSheet by remember(rideId) { mutableStateOf(rideId != null && canCreateTicket) }

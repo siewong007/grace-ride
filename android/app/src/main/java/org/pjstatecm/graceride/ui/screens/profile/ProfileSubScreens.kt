@@ -40,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -74,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -569,6 +571,7 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
     SecureScreenEffect()
     val appLang by container.langFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbar = remember { SnackbarHostState() }
@@ -673,7 +676,7 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                     if (delivered <= 0) {
                         pushZeroMsg
                     } else {
-                        context.getString(R.string.notif_pref_push_test_sent, delivered, total)
+                        resources.getString(R.string.notif_pref_push_test_sent, delivered, total)
                     },
                 )
                 vm.clearMessage()

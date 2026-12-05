@@ -104,8 +104,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -576,9 +576,7 @@ fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val composeLocale = LocalConfiguration.current.locales.let {
-        if (it.isEmpty) Locale.getDefault() else it[0]
-    }
+    val composeLocale = LocalLocale.current.platformLocale
     val lifecycleOwner = LocalLifecycleOwner.current
     var osNotifsEnabled by remember { mutableStateOf(NotificationHelper.areNotificationsEnabled(context)) }
     var dismissedOsBanner by rememberSaveable { mutableStateOf(false) }

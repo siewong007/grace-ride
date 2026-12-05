@@ -840,7 +840,26 @@ async fn concurrent_payouts_only_one_wins() {
         )
         .await
     });
-    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    // Release the lock once both payouts have reached the UPDATE and are blocked on it.
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() \
+                   AND cardinality(pg_blocking_pids(pid)) > 0 \
+                   AND query LIKE 'UPDATE reimbursements%'",
+            )
+            .fetch_one(&st.db)
+            .await
+            .unwrap();
+            if waiting >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("both payouts should block on the table lock");
     lock.rollback().await.unwrap();
     let (r1, r2) = tokio::join!(f1, f2);
     let (r1, r2) = (r1.unwrap(), r2.unwrap());

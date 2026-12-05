@@ -57,6 +57,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -90,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -228,6 +230,7 @@ private fun AreaPhotosPane(
     bottomClearance: Dp,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var pendingUpload by remember { mutableStateOf<Triple<Long?, Uri, PreparedUpload>?>(null) }
     var captionInput by remember { mutableStateOf("") }
@@ -581,6 +584,7 @@ private fun AreaFaresPane(
     bottomClearance: Dp,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var showEditDialog by remember { mutableStateOf(false) }
     var isEditingFare by remember { mutableStateOf(false) }
@@ -655,10 +659,10 @@ private fun AreaFaresPane(
             }.onFailure { err ->
                 importWorkbook = null
                 parseError = when ((err as? XlsxException)?.code) {
-                    XlsxErrorCode.LEGACY_XLS -> context.getString(R.string.traffic_fare_import_err_xls)
-                    XlsxErrorCode.TOO_LARGE -> context.getString(R.string.traffic_fare_import_err_large)
-                    XlsxErrorCode.INVALID_XLSX -> context.getString(R.string.traffic_fare_import_err_invalid)
-                    null -> err.message ?: context.getString(R.string.traffic_fare_import_err_invalid)
+                    XlsxErrorCode.LEGACY_XLS -> resources.getString(R.string.traffic_fare_import_err_xls)
+                    XlsxErrorCode.TOO_LARGE -> resources.getString(R.string.traffic_fare_import_err_large)
+                    XlsxErrorCode.INVALID_XLSX -> resources.getString(R.string.traffic_fare_import_err_invalid)
+                    null -> err.message ?: resources.getString(R.string.traffic_fare_import_err_invalid)
                 }
                 showImportDialog = true
             }
@@ -1217,7 +1221,7 @@ private fun AreaFaresPane(
                             importError = null
                             vm.bulkImportFares(applicable, canCreateAreas && createMissingAreas) { res ->
                                 res.onSuccess { done ->
-                                    importStatusBanner = context.getString(
+                                    importStatusBanner = resources.getString(
                                         R.string.traffic_fare_import_done,
                                         done.created,
                                         done.updated,
