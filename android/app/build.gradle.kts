@@ -10,11 +10,16 @@ plugins {
 // Release signing is read from keystore.properties (gitignored) or env vars.
 // Never commit keys. Without it, release builds are unsigned.
 val keystoreProps = Properties().apply {
-    val f = rootProject.file("keystore.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    val content = providers
+        .fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
+        .asText
+        .orNull
+    if (content != null) {
+        content.reader().use { load(it) }
+    }
 }
 fun signingProp(key: String, env: String): String? =
-    keystoreProps.getProperty(key) ?: System.getenv(env)
+    keystoreProps.getProperty(key) ?: providers.environmentVariable(env).orNull
 
 android {
     namespace = "org.pjstatecm.graceride"
@@ -53,7 +58,7 @@ android {
             buildConfigField("boolean", "DEV_LOGIN_AVAILABLE", "true")
         }
         release {
-            val baseUrl = (project.findProperty("graceride.apiBaseUrl") as String?)
+            val baseUrl = providers.gradleProperty("graceride.apiBaseUrl").orNull
                 ?: "https://graceride.saliminn.my/"
             buildConfigField("String", "API_BASE_URL", "\"$baseUrl\"")
             buildConfigField("boolean", "DEV_LOGIN_AVAILABLE", "false")

@@ -8,7 +8,7 @@ name: Android Play
 #
 # Actions → Android Play → Run workflow.
 #
-# Repository secrets (never commit these):
+# Repository/environment secrets (never commit these):
 #   ANDROID_KEYSTORE_BASE64    base64 of the upload keystore, not the CI smoke key
 #   GR_STORE_PASSWORD
 #   GR_KEY_ALIAS
@@ -48,6 +48,7 @@ jobs:
   play:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: ${{ inputs.track == 'production' && 'play-production' || 'play-testing' }}
     defaults:
       run:
         working-directory: android
@@ -60,21 +61,28 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
       - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
           working-directory: android
 
-      - name: Require confirmation outside internal
+      - name: Require confirmation and master branch
         env:
           PLAY_TRACK: ${{ inputs.track }}
           PLAY_CONFIRM: ${{ inputs.confirm }}
           PLAY_VALIDATE_ONLY: ${{ inputs.validate_only }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           if [ "$PLAY_VALIDATE_ONLY" = "true" ]; then
             exit 0
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "Refusing Play upload from ${GITHUB_REF}. Dispatch from master or set validate_only=true." >&2
+            exit 1
           fi
           case "$PLAY_TRACK" in
             internal) exit 0 ;;
@@ -86,16 +94,31 @@ jobs:
             exit 1
           fi
 
+      - name: Run pre-release unit tests and release lint
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-watch-fs :app:testDebugUnitTest :app:lintRelease
+
       - name: Prepare upload key and Play credentials
         working-directory: .
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+          PLAY_TRACK: ${{ inputs.track }}
         run: |
           set -euo pipefail
           umask 077
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
             echo "Missing ANDROID_KEYSTORE_BASE64 or PLAY_SERVICE_ACCOUNT_JSON." >&2
+            exit 1
+          fi
+          if [ -n "${ANDROID_GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+            test -s android/app/google-services.json
+            chmod 600 android/app/google-services.json
+          elif [ "$PLAY_TRACK" = "production" ]; then
+            echo "Missing ANDROID_GOOGLE_SERVICES_JSON_BASE64 for production Play release." >&2
             exit 1
           fi
           keystore="${RUNNER_TEMP}/upload-keystore.jks"
@@ -133,3 +156,16 @@ jobs:
           else
             bundle exec fastlane upload
           fi
+
+      - name: Upload R8 mapping artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-r8-mapping-${{ github.run_id }}
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Clean up temporary credentials
+        if: always()
+        working-directory: .
+        run: rm -f "${RUNNER_TEMP}/upload-keystore.jks" "${RUNNER_TEMP}/play-account.json" android/app/google-services.json

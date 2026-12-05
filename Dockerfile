@@ -5,7 +5,7 @@
 FROM node:25-alpine AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund --ignore-scripts
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --ignore-scripts
 COPY frontend/ ./
 RUN npm run build
 
@@ -22,7 +22,9 @@ COPY LICENSE /LICENSE
 # Cache dependencies separately from application code. The toolchain pin comes first
 # so both builds below use the same rustc.
 COPY backend/Cargo.toml backend/Cargo.lock backend/rust-toolchain.toml ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs && echo '' > src/lib.rs \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+  --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+  mkdir src && echo 'fn main() {}' > src/main.rs && echo '' > src/lib.rs \
   && cargo build --release --locked \
   && rm -rf src target/release/.fingerprint/grace-ride* target/release/deps/*grace_ride* target/release/grace-ride*
 COPY backend/ ./
@@ -30,7 +32,9 @@ COPY backend/ ./
 # cargo can treat the stub as fresh and ship `fn main() {}` (it did: the container
 # exited silently and every deploy rolled back). Touch forces a real rebuild, and
 # the size check fails the build if the stub binary ever slips through again.
-RUN touch src/main.rs src/lib.rs \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+  --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+  touch src/main.rs src/lib.rs \
   && cargo build --release --locked \
   && size=$(stat -c%s target/release/grace-ride) \
   && if [ "$size" -lt 5000000 ]; then echo "grace-ride binary is only $size bytes: stub build shipped" >&2; exit 1; fi

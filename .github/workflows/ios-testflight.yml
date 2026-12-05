@@ -3,7 +3,7 @@ name: iOS TestFlight
 # Manual only. Archives GraceRide (Release) and uploads to App Store Connect / TestFlight.
 # Actions -> iOS TestFlight -> Run workflow.
 #
-# Required repository secrets (never commit certificates or .p8 keys):
+# Required repository/environment secrets (never commit certificates or .p8 keys):
 #   ASC_KEY_ID                    App Store Connect API Key ID
 #   ASC_ISSUER_ID                 App Store Connect Issuer ID
 #   ASC_KEY_P8                    Contents of AuthKey_<ID>.p8
@@ -38,6 +38,7 @@ jobs:
   testflight:
     runs-on: macos-15
     timeout-minutes: 45
+    environment: testflight
     defaults:
       run:
         working-directory: ios
@@ -45,28 +46,45 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        with:
-          ruby-version: "3.3"
-          bundler-cache: true
-          working-directory: ios
 
-      - name: Require confirmation
+      - name: Require confirmation and master branch
         env:
           IOS_CONFIRM: ${{ inputs.confirm }}
           IOS_VALIDATE_ONLY: ${{ inputs.validate_only }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           if [ "$IOS_VALIDATE_ONLY" = "true" ]; then
             exit 0
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "Refusing TestFlight upload from ${GITHUB_REF}. Dispatch from master or set validate_only=true." >&2
+            exit 1
           fi
           if [ "$IOS_CONFIRM" != "upload" ]; then
             echo "Refusing TestFlight upload. Re-run with confirm=upload or validate_only=true." >&2
             exit 1
           fi
 
+      - name: Select Xcode 16.4
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: '16.4'
+
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: ios
+
+      - name: Run GraceRideKit unit tests before signing
+        run: swift test --package-path GraceRideKit
+
       - name: Install signing certificate, provisioning profiles, and ASC key
         env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           IOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
           IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
           IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
@@ -76,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for var in IOS_BUILD_CERTIFICATE_BASE64 IOS_P12_PASSWORD IOS_KEYCHAIN_PASSWORD IOS_PROFILE_MAIN_BASE64 IOS_PROFILE_WIDGET_BASE64 ASC_KEY_P8; do
+          for var in ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID IOS_BUILD_CERTIFICATE_BASE64 IOS_P12_PASSWORD IOS_KEYCHAIN_PASSWORD IOS_PROFILE_MAIN_BASE64 IOS_PROFILE_WIDGET_BASE64 ASC_KEY_P8; do
             if [ -z "${!var:-}" ]; then
               echo "Missing required secret: $var" >&2
               exit 1
@@ -86,22 +104,58 @@ jobs:
           cert_path="${RUNNER_TEMP}/dist.p12"
           keychain_path="${RUNNER_TEMP}/build.keychain-db"
           asc_key_path="${RUNNER_TEMP}/AuthKey.p8"
-          profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
-          mkdir -p "$profiles_dir"
+          xcode_profiles_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          legacy_profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$xcode_profiles_dir" "$legacy_profiles_dir"
 
           printf '%s' "$IOS_BUILD_CERTIFICATE_BASE64" | base64 --decode > "$cert_path"
-          printf '%s' "$IOS_PROFILE_MAIN_BASE64" | base64 --decode > "${profiles_dir}/GraceRideMain.mobileprovision"
-          printf '%s' "$IOS_PROFILE_WIDGET_BASE64" | base64 --decode > "${profiles_dir}/GraceRideWidget.mobileprovision"
           printf '%s\n' "$ASC_KEY_P8" > "$asc_key_path"
+
+          install_profile() {
+            local b64="$1"
+            local label="$2"
+            local tmp_profile="${RUNNER_TEMP}/${label}.mobileprovision"
+            local tmp_plist="${RUNNER_TEMP}/${label}.plist"
+            printf '%s' "$b64" | base64 --decode > "$tmp_profile"
+            security cms -D -i "$tmp_profile" > "$tmp_plist"
+            local uuid name
+            uuid=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$tmp_plist")
+            name=$(/usr/libexec/PlistBuddy -c "Print :Name" "$tmp_plist")
+            if [ -z "$uuid" ] || [ -z "$name" ]; then
+              echo "Failed to parse UUID or Name from ${label} provisioning profile." >&2
+              exit 1
+            fi
+            cp "$tmp_profile" "${xcode_profiles_dir}/${uuid}.mobileprovision"
+            cp "$tmp_profile" "${legacy_profiles_dir}/${uuid}.mobileprovision"
+            rm -f "$tmp_profile" "$tmp_plist"
+            printf '%s\n%s\n' "$uuid" "$name"
+          }
+
+          {
+            read -r main_uuid
+            read -r main_name
+          } < <(install_profile "$IOS_PROFILE_MAIN_BASE64" "GraceRideMain")
+
+          {
+            read -r widget_uuid
+            read -r widget_name
+          } < <(install_profile "$IOS_PROFILE_WIDGET_BASE64" "GraceRideWidget")
 
           security create-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
           security set-keychain-settings -lut 21600 "$keychain_path"
           security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
           security import "$cert_path" -P "$IOS_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
-          security set-key-partition-list -S apple-tool:,apple: -k "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
-          security list-keychains -d user -s "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security default-keychain -d user -s "$keychain_path"
+          security list-keychains -d user -s "$keychain_path" login.keychain-db
 
-          echo "ASC_KEY_FILEPATH=${asc_key_path}" >> "$GITHUB_ENV"
+          {
+            echo "ASC_KEY_FILEPATH=${asc_key_path}"
+            echo "IOS_PROFILE_MAIN_UUID=${main_uuid}"
+            echo "IOS_PROFILE_MAIN_NAME=${main_name}"
+            echo "IOS_PROFILE_WIDGET_UUID=${widget_uuid}"
+            echo "IOS_PROFILE_WIDGET_NAME=${widget_name}"
+          } >> "$GITHUB_ENV"
 
       - name: Build and upload via Fastlane
         env:
@@ -112,9 +166,24 @@ jobs:
           IOS_VALIDATE_ONLY: ${{ inputs.validate_only }}
         run: bundle exec fastlane ios beta
 
+      - name: Archive build dSYMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-dsyms-${{ github.run_id }}
+          path: ios/build/*.dSYM.zip
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Clean up temporary credentials
         if: always()
         run: |
-          rm -f "${RUNNER_TEMP}/dist.p12" "${RUNNER_TEMP}/AuthKey.p8"
-          rm -rf "$HOME/Library/MobileDevice/Provisioning Profiles/GraceRideMain.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/GraceRideWidget.mobileprovision"
+          rm -f "${RUNNER_TEMP}/dist.p12" "${RUNNER_TEMP}/AuthKey.p8" \
+            "${RUNNER_TEMP}/GraceRideMain.mobileprovision" "${RUNNER_TEMP}/GraceRideMain.plist" \
+            "${RUNNER_TEMP}/GraceRideWidget.mobileprovision" "${RUNNER_TEMP}/GraceRideWidget.plist"
+          for uuid in "${IOS_PROFILE_MAIN_UUID:-}" "${IOS_PROFILE_WIDGET_UUID:-}"; do
+            if [ -n "$uuid" ]; then
+              rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/${uuid}.mobileprovision" \
+                    "$HOME/Library/MobileDevice/Provisioning Profiles/${uuid}.mobileprovision"
+            fi
+          done
           security delete-keychain "${RUNNER_TEMP}/build.keychain-db" || true
