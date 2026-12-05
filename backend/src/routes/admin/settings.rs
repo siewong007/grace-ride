@@ -53,6 +53,8 @@ pub(super) struct UpdateSystemSettingsIn {
     max_live_drivers: i64,
     session_timeout_mins: Option<i64>,
     auto_lock_mins: Option<i64>,
+    inactive_account_retention_days: Option<i64>,
+    ride_history_retention_days: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -66,7 +68,12 @@ pub(super) async fn get_system_settings(
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminSettings, Act::View)?;
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, value FROM system_settings WHERE key IN ('audit_retention_days', 'chat_retention_days', 'max_live_drivers', 'session_timeout_mins', 'seasonal_theme')",
+        "SELECT key, value FROM system_settings
+         WHERE key IN (
+             'audit_retention_days', 'chat_retention_days', 'max_live_drivers',
+             'session_timeout_mins', 'seasonal_theme',
+             'inactive_account_retention_days', 'ride_history_retention_days'
+         )",
     )
     .fetch_all(&st.db)
     .await?;
@@ -75,6 +82,8 @@ pub(super) async fn get_system_settings(
     let mut chat_days = st.cfg.chat_retention_days;
     let mut max_drivers = st.cfg.max_live_drivers;
     let mut session_timeout = st.cfg.session_timeout_mins;
+    let mut inactive_account_days = 0_i64;
+    let mut ride_history_days = 0_i64;
     let mut seasonal_theme = "normal";
 
     for (k, v) in rows {
@@ -90,6 +99,8 @@ pub(super) async fn get_system_settings(
                 "chat_retention_days" => chat_days = n,
                 "max_live_drivers" => max_drivers = n,
                 "session_timeout_mins" => session_timeout = n,
+                "inactive_account_retention_days" => inactive_account_days = n,
+                "ride_history_retention_days" => ride_history_days = n,
                 _ => {}
             }
         }
@@ -101,6 +112,8 @@ pub(super) async fn get_system_settings(
         "max_live_drivers": max_drivers,
         "session_timeout_mins": session_timeout,
         "auto_lock_mins": session_timeout,
+        "inactive_account_retention_days": inactive_account_days,
+        "ride_history_retention_days": ride_history_days,
         "seasonal_theme": seasonal_theme,
     })))
 }
@@ -158,6 +171,9 @@ pub(super) async fn update_system_settings(
         .or(req.auto_lock_mins)
         .unwrap_or(15);
 
+    let inactive_account_days = req.inactive_account_retention_days.unwrap_or(0);
+    let ride_history_days = req.ride_history_retention_days.unwrap_or(0);
+
     if !(30..=3650).contains(&req.audit_retention_days) {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
@@ -170,6 +186,12 @@ pub(super) async fn update_system_settings(
     if !(0..=1440).contains(&session_timeout) {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
+    if inactive_account_days != 0 && !(90..=3650).contains(&inactive_account_days) {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
+    if ride_history_days != 0 && !(90..=3650).contains(&ride_history_days) {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
 
     let now_str = now();
     let mut tx = st.db.begin().await?;
@@ -179,6 +201,11 @@ pub(super) async fn update_system_settings(
         ("chat_retention_days", req.chat_retention_days.to_string()),
         ("max_live_drivers", req.max_live_drivers.to_string()),
         ("session_timeout_mins", session_timeout.to_string()),
+        (
+            "inactive_account_retention_days",
+            inactive_account_days.to_string(),
+        ),
+        ("ride_history_retention_days", ride_history_days.to_string()),
     ] {
         sqlx::query(
             "INSERT INTO system_settings (key, value, updated_at, updated_by)
@@ -196,8 +223,8 @@ pub(super) async fn update_system_settings(
     tx.commit().await?;
 
     let detail = format!(
-        "audit_retention_days: {}d, chat_retention_days: {}d, max_live_drivers: {}, session_timeout_mins: {}m",
-        req.audit_retention_days, req.chat_retention_days, req.max_live_drivers, session_timeout
+        "audit_retention_days: {}d, chat_retention_days: {}d, max_live_drivers: {}, session_timeout_mins: {}m, inactive_account_retention_days: {}d, ride_history_retention_days: {}d",
+        req.audit_retention_days, req.chat_retention_days, req.max_live_drivers, session_timeout, inactive_account_days, ride_history_days
     );
     audit(
         &st.db,
@@ -253,7 +280,9 @@ pub(super) async fn get_alert_settings(
          WHERE name IN (
              'telegram_bot_token', 'telegram_bot_username',
              'alert_webhook_url', 'alert_webhook_secret', 'mobile_push_webhook_url',
-             'vapid_public_key', 'vapid_private_key'
+             'vapid_public_key', 'vapid_private_key',
+             'fcm_service_account_json', 'apns_key_p8', 'apns_key_id',
+             'apns_team_id', 'apns_bundle_id', 'apns_use_sandbox'
          )",
     )
     .fetch_all(&st.db)
@@ -266,6 +295,12 @@ pub(super) async fn get_alert_settings(
     let mut mobile_webhook_url = String::new();
     let mut vapid_public_key = String::new();
     let mut vapid_private_key = String::new();
+    let mut fcm_json = String::new();
+    let mut apns_p8 = String::new();
+    let mut apns_key_id = String::new();
+    let mut apns_team_id = String::new();
+    let mut apns_bundle_id = String::new();
+    let mut apns_use_sandbox = false;
     for (k, v) in rows {
         let plain = crate::crypto::decrypt_secret(&format!("app_secret:{k}"), &v)
             .map_err(AppError::Other)?;
@@ -277,6 +312,12 @@ pub(super) async fn get_alert_settings(
             "mobile_push_webhook_url" => mobile_webhook_url = plain,
             "vapid_public_key" => vapid_public_key = plain,
             "vapid_private_key" => vapid_private_key = plain,
+            "fcm_service_account_json" => fcm_json = plain,
+            "apns_key_p8" => apns_p8 = plain,
+            "apns_key_id" => apns_key_id = plain,
+            "apns_team_id" => apns_team_id = plain,
+            "apns_bundle_id" => apns_bundle_id = plain,
+            "apns_use_sandbox" => apns_use_sandbox = matches!(plain.trim(), "1" | "true" | "TRUE"),
             _ => {}
         }
     }
@@ -330,6 +371,24 @@ pub(super) async fn get_alert_settings(
         }
     }
 
+    let parsed_fcm = if fcm_json.trim().is_empty() {
+        None
+    } else {
+        crate::notifications::mobile_push::FcmConfig::parse(&fcm_json).ok()
+    };
+    let parsed_apns = if apns_p8.trim().is_empty() {
+        None
+    } else {
+        crate::notifications::mobile_push::ApnsConfig::parse(
+            &apns_p8,
+            &apns_key_id,
+            &apns_team_id,
+            &apns_bundle_id,
+            apns_use_sandbox,
+        )
+        .ok()
+    };
+
     Ok(Json(json!({
         "telegram_bot_configured": tg_configured,
         "telegram_bot_username": tg_username,
@@ -341,6 +400,13 @@ pub(super) async fn get_alert_settings(
         "alert_webhook_secret_configured": webhook_secret_configured,
         "mobile_push_webhook_configured": !mobile_webhook_url.trim().is_empty(),
         "mobile_push_webhook_url": mask_webhook_url(&mobile_webhook_url),
+        "fcm_configured": parsed_fcm.is_some(),
+        "fcm_project_id": parsed_fcm.as_ref().map(|c| c.project_id()).unwrap_or(""),
+        "apns_configured": parsed_apns.is_some(),
+        "apns_key_id": parsed_apns.as_ref().map(|c| c.key_id()).unwrap_or(apns_key_id.trim()),
+        "apns_team_id": parsed_apns.as_ref().map(|c| c.team_id()).unwrap_or(apns_team_id.trim()),
+        "apns_bundle_id": parsed_apns.as_ref().map(|c| c.bundle_id()).unwrap_or(apns_bundle_id.trim()),
+        "apns_use_sandbox": apns_use_sandbox,
         "mobile_push_subscriptions_count": mobile_push_subscriptions_count,
         "vapid_public_key": vapid_public_key,
         "vapid_private_configured": vapid_private_configured,
@@ -360,6 +426,14 @@ pub(super) struct UpdateAlertSettingsIn {
     clear_alert_webhook_secret: Option<bool>,
     mobile_push_webhook_url: Option<String>,
     clear_mobile_push_webhook_url: Option<bool>,
+    fcm_service_account_json: Option<String>,
+    clear_fcm_service_account_json: Option<bool>,
+    apns_key_p8: Option<String>,
+    apns_key_id: Option<String>,
+    apns_team_id: Option<String>,
+    apns_bundle_id: Option<String>,
+    apns_use_sandbox: Option<bool>,
+    clear_apns: Option<bool>,
     vapid_public_key: Option<String>,
     vapid_private_key: Option<String>,
     rotate_vapid_keys: Option<bool>,
@@ -416,6 +490,116 @@ pub(super) async fn update_alert_settings(
             {
                 return Err(bad(u.lang, ErrorKey::InvalidAction));
             }
+        }
+    }
+
+    let clear_fcm = req.clear_fcm_service_account_json.unwrap_or(false);
+    let new_fcm_json = req
+        .fcm_service_account_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if !clear_fcm {
+        if let Some(raw_json) = new_fcm_json {
+            crate::notifications::mobile_push::FcmConfig::parse(raw_json)
+                .map_err(|_| bad(u.lang, ErrorKey::InvalidAction))?;
+        }
+    }
+
+    let clear_apns = req.clear_apns.unwrap_or(false);
+    let apns_touched = !clear_apns
+        && (req
+            .apns_key_p8
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || req
+                .apns_key_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || req
+                .apns_team_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || req
+                .apns_bundle_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || req.apns_use_sandbox.is_some());
+    if apns_touched {
+        let existing: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name, value FROM app_secrets
+             WHERE name IN ('apns_key_p8', 'apns_key_id', 'apns_team_id', 'apns_bundle_id', 'apns_use_sandbox')",
+        )
+        .fetch_all(&st.db)
+        .await?;
+        let mut eff_p8 = String::new();
+        let mut eff_key_id = String::new();
+        let mut eff_team_id = String::new();
+        let mut eff_bundle_id = String::new();
+        let mut eff_sandbox = false;
+        for (k, v) in existing {
+            let plain = crate::crypto::decrypt_secret(&format!("app_secret:{k}"), &v)
+                .map_err(AppError::Other)?;
+            match k.as_str() {
+                "apns_key_p8" => eff_p8 = plain,
+                "apns_key_id" => eff_key_id = plain,
+                "apns_team_id" => eff_team_id = plain,
+                "apns_bundle_id" => eff_bundle_id = plain,
+                "apns_use_sandbox" => {
+                    eff_sandbox = matches!(plain.trim(), "1" | "true" | "TRUE");
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = req
+            .apns_key_p8
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            eff_p8 = v.to_string();
+        }
+        if let Some(v) = req
+            .apns_key_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            eff_key_id = v.to_string();
+        }
+        if let Some(v) = req
+            .apns_team_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            eff_team_id = v.to_string();
+        }
+        if let Some(v) = req
+            .apns_bundle_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            eff_bundle_id = v.to_string();
+        }
+        if let Some(v) = req.apns_use_sandbox {
+            eff_sandbox = v;
+        }
+        // Only validate complete tuple if key or metadata was supplied (allow pure apns_use_sandbox toggle when unconfigured only if complete)
+        let has_any_apns = !eff_p8.is_empty()
+            || !eff_key_id.is_empty()
+            || !eff_team_id.is_empty()
+            || !eff_bundle_id.is_empty();
+        if has_any_apns {
+            crate::notifications::mobile_push::ApnsConfig::parse(
+                &eff_p8,
+                &eff_key_id,
+                &eff_team_id,
+                &eff_bundle_id,
+                eff_sandbox,
+            )
+            .map_err(|_| bad(u.lang, ErrorKey::InvalidAction))?;
         }
     }
 
@@ -523,6 +707,85 @@ pub(super) async fn update_alert_settings(
         .bind(&enc)
         .execute(&mut *tx)
         .await?;
+    }
+
+    if clear_fcm {
+        sqlx::query("DELETE FROM app_secrets WHERE name='fcm_service_account_json'")
+            .execute(&mut *tx)
+            .await?;
+    } else if let Some(raw_json) = new_fcm_json {
+        let enc = crate::crypto::encrypt_secret("app_secret:fcm_service_account_json", raw_json)
+            .map_err(AppError::Other)?;
+        sqlx::query(
+            "INSERT INTO app_secrets (name, value) VALUES ('fcm_service_account_json', $1)
+             ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(&enc)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    if clear_apns {
+        sqlx::query(
+            "DELETE FROM app_secrets
+             WHERE name IN ('apns_key_p8', 'apns_key_id', 'apns_team_id', 'apns_bundle_id', 'apns_use_sandbox')",
+        )
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        let apns_updates: [(&str, Option<String>); 5] = [
+            (
+                "apns_key_p8",
+                req.apns_key_p8
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string),
+            ),
+            (
+                "apns_key_id",
+                req.apns_key_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string),
+            ),
+            (
+                "apns_team_id",
+                req.apns_team_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string),
+            ),
+            (
+                "apns_bundle_id",
+                req.apns_bundle_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string),
+            ),
+            (
+                "apns_use_sandbox",
+                req.apns_use_sandbox
+                    .map(|b| if b { "true" } else { "false" }.to_string()),
+            ),
+        ];
+        for (key, maybe_val) in apns_updates {
+            if let Some(val) = maybe_val {
+                let enc = crate::crypto::encrypt_secret(&format!("app_secret:{key}"), &val)
+                    .map_err(AppError::Other)?;
+                sqlx::query(
+                    "INSERT INTO app_secrets (name, value) VALUES ($1, $2)
+                     ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value",
+                )
+                .bind(key)
+                .bind(&enc)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
     }
 
     let current_pub: Option<String> =

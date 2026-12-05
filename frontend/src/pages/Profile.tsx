@@ -34,7 +34,7 @@ import { useAuth } from '../auth';
 import { parseGrokBotIcon } from '../avatarStyle';
 import { useAutoLock } from '../components/AutoLock';
 import { DisplayPreferences } from '../components/AppChrome';
-import { Avatar, Button, ErrorBox, Field, Modal, Notice, PageHeader, Pill, SheetLink, useAction, useConfirm } from '../components/ui';
+import { Avatar, Button, ErrorBox, Field, Modal, Notice, PageHeader, PasswordInput, Pill, SheetLink, useAction, useConfirm } from '../components/ui';
 import { fmtAgo, roleLabel, useFormatT } from '../format';
 import { clearDevicePasskey, passkeySupported, registerPasskey, withRecentSignIn } from '../webauthn';
 import { WaitingRoom } from '../components/Onboarding';
@@ -56,7 +56,7 @@ import { useTranslation } from 'react-i18next';
 type SectionKey = 'personal' | 'preferences' | 'places' | 'calendar' | 'security';
 
 export default function Profile() {
-  const { t } = useTranslation('profile');
+  const { t, i18n } = useTranslation('profile');
   const ft = useFormatT();
   const confirm = useConfirm();
   const { me, refresh, clearLocalAuth, can } = useAuth();
@@ -493,7 +493,7 @@ export default function Profile() {
 
   const handleSavePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (newPw.length < 10) {
+    if (Array.from(newPw).length < 15) {
       setPwFormErr(apiMessage({ code: 'PASSWORD_TOO_SHORT' }, 'network'));
       return;
     }
@@ -1204,9 +1204,8 @@ export default function Profile() {
                   <form className="stack-sm" onSubmit={handleSavePassword}>
                     {me.has_password && (
                       <Field label={t('currentPassword')}>
-                        <input
+                        <PasswordInput
                           className="input"
-                          type="password"
                           autoComplete="current-password"
                           required
                           value={curPw}
@@ -1215,11 +1214,10 @@ export default function Profile() {
                       </Field>
                     )}
                     <Field label={t('newPassword')} hint={t('passwordMinHint')}>
-                      <input
+                      <PasswordInput
                         className="input"
-                        type="password"
                         autoComplete="new-password"
-                        minLength={10}
+                        minLength={15}
                         required
                         value={newPw}
                         onChange={(e) => {
@@ -1229,11 +1227,10 @@ export default function Profile() {
                       />
                     </Field>
                     <Field label={t('confirmPassword')}>
-                      <input
+                      <PasswordInput
                         className="input"
-                        type="password"
                         autoComplete="new-password"
-                        minLength={10}
+                        minLength={15}
                         required
                         value={confirmPw}
                         onChange={(e) => {
@@ -1344,7 +1341,7 @@ export default function Profile() {
                         }}
                       >
                         <option value={0}>{t('autoLockDefault', { mins: me.session_timeout_mins ?? 15 })}</option>
-                        <option value={-1}>{t('autoLockNever')}</option>
+                        {!me.privileged && <option value={-1}>{t('autoLockNever')}</option>}
                         <option value={15}>{t('autoLock15m')}</option>
                         <option value={30}>{t('autoLock30m')}</option>
                         <option value={60}>{t('autoLock60m')}</option>
@@ -1356,11 +1353,51 @@ export default function Profile() {
                         </Button>
                       )}
                     </div>
+                    {me.privileged && <p className="muted tiny">{t('autoLockStaffHint')}</p>}
                     {!canLock && <p className="muted small">{t('autoLockNeedsPasskey')}</p>}
                   </div>
 
                   <div className="divider" />
                   <div className="stack-sm">
+                    <div className="bold">{t('exportDataTitle')}</div>
+                    <p className="muted small">{t('exportDataDesc')}</p>
+                    <div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            const res = await fetch('/api/me/export', {
+                              method: 'GET',
+                              credentials: 'same-origin',
+                              headers: { 'Accept-Language': i18n.language || 'zh' },
+                            });
+                            if (!res.ok) {
+                              throw new Error(`HTTP ${res.status}`);
+                            }
+                            const blob = await res.blob();
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = 'graceride-my-data.json';
+                            document.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                            URL.revokeObjectURL(url);
+                          }, t('exportDataDone'))
+                        }
+                      >
+                        {t('exportDataBtn')}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="divider" />
+                  <div className="stack-sm">
+                    {typeof me.active_sessions_count === 'number' && me.active_sessions_count > 0 && (
+                      <p className="muted small no-margin">{t('activeSessionsCount', { count: me.active_sessions_count })}</p>
+                    )}
                     <Button variant="ghost" onClick={handleLogoutAll}>
                       <LogOut size={16} />
                       {t('logoutAll')}

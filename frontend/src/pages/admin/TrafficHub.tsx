@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import '../../styles/planTransport.css';
 import {
@@ -159,6 +159,10 @@ export default function TrafficHub() {
   }, [staffNav.fromContext, canDash, reloadDash]);
   const plans = useApi<TrafficEventPlan[]>(canPlans ? '/admin/traffic/plans' : null, 30000);
   const rideDrafts = useApi<HubRideDraft[]>(canRides ? '/admin/ride-drafts' : null, 30000);
+  const unmatched24h = useApi<{
+    total: number;
+    by_group: { group_id: number | null; group_name: string; count: number; event_ids: number[] }[];
+  }>(canRides ? '/admin/traffic/unmatched-24h' : null, 30000);
 
   const pendingPlanCount = useMemo(
     () =>
@@ -420,6 +424,34 @@ export default function TrafficHub() {
               <span>{t('trafficHub.memberBanner', { count: totalReturnedForMember })}</span>
               <Button size="sm" variant="secondary" onClick={handleReturnedBannerClick}>
                 {t('trafficHub.reviewNow')}
+              </Button>
+            </div>
+          </Notice>
+        )}
+
+        {canRides && (unmatched24h.data?.total ?? 0) > 0 && (
+          <Notice tone="warning" icon={<Clock size={16} />}>
+            <div className="row between items-center wrap gap-sm">
+              <div className="stack-xs">
+                <span>{t('dashboard.unmatched24hTitle', { count: unmatched24h.data?.total ?? 0 })}</span>
+                <div className="row wrap gap-xs">
+                  {unmatched24h.data?.by_group.map((g) => (
+                    <Link
+                      key={g.group_id ?? 0}
+                      to={g.event_ids.length === 1 ? `/admin/events/${g.event_ids[0]}/plan` : '/admin/rides?status=pending_driver'}
+                      className="pill warning"
+                    >
+                      {g.group_name || t('dashboard.unmatched24hNoGroup')}: {g.count}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setTab('rides', { status: 'pending_driver' })}
+              >
+                {t('dashboard.unmatched24hAction')}
               </Button>
             </div>
           </Notice>

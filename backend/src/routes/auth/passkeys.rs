@@ -562,6 +562,17 @@ pub(super) async fn passkey_register_finish(
         &label,
     )
     .await;
+    super::notify_security_event(
+        &st,
+        u.id,
+        "passkey_added",
+        ("安全提醒：已新增通行密钥", "Security alert: Passkey added"),
+        (
+            &format!("您的账号已新增通行密钥「{label}」。如非本人操作，请立即联系管理员。"),
+            &format!("A new passkey ({label}) was added to your account. Contact an admin immediately if this was not you."),
+        ),
+    )
+    .await;
     Ok((jar, Json(json!({ "ok": true }))))
 }
 
@@ -602,6 +613,17 @@ pub(super) async fn delete_passkey(
             "user",
             Some(u.id),
             format!("passkey {id} ({label})"),
+        )
+        .await;
+        super::notify_security_event(
+            &st,
+            u.id,
+            "passkey_removed",
+            ("安全提醒：已移除通行密钥", "Security alert: Passkey removed"),
+            (
+                &format!("通行密钥「{label}」已从您的账号移除，其他设备已登出。如非本人操作，请立即联系管理员。"),
+                &format!("Passkey \"{label}\" was removed from your account and other sessions were signed out. Contact an admin immediately if this was not you."),
+            ),
         )
         .await;
     }

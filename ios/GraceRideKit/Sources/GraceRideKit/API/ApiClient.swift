@@ -19,6 +19,7 @@ public enum AuthEvent: Equatable, Sendable {
     case unauthorized
     case locked
     case pending
+    case termsRequired
 }
 
 /// Broadcasts global session transitions (401 → sign-in, 423 → unlock, 403 ACCOUNT_PENDING → approval screen).
@@ -141,10 +142,25 @@ public final class HTTPClient: @unchecked Sendable {
         try await request(method: "GET", path: path, query: query, bodyData: nil, contentType: nil, headers: headers)
     }
 
+    public func getRawData(_ path: String, query: [URLQueryItem] = [], headers: [String: String] = [:]) async throws -> Data {
+        try await performRawRequest(method: "GET", path: path, query: query, bodyData: nil, contentType: nil, headers: headers)
+    }
+
     public func post<T: Decodable>(_ path: String, body: (any Encodable)? = nil) async throws -> T {
         let data = try encodeOptional(body)
         return try await request(
             method: "POST",
+            path: path,
+            query: [],
+            bodyData: data,
+            contentType: data == nil ? nil : "application/json"
+        )
+    }
+
+    public func patch<T: Decodable>(_ path: String, body: (any Encodable)? = nil) async throws -> T {
+        let data = try encodeOptional(body)
+        return try await request(
+            method: "PATCH",
             path: path,
             query: [],
             bodyData: data,
@@ -232,14 +248,14 @@ public final class HTTPClient: @unchecked Sendable {
         return try JSONEncoder().encode(AnyEncodable(value))
     }
 
-    private func request<T: Decodable>(
+    private func performRawRequest(
         method: String,
         path: String,
         query: [URLQueryItem],
         bodyData: Data?,
         contentType: String?,
         headers: [String: String] = [:]
-    ) async throws -> T {
+    ) async throws -> Data {
         let url = try resolveURL(path: path, query: query)
         let req = buildRequest(method: method, url: url, bodyData: bodyData, contentType: contentType, headers: headers)
 
@@ -275,9 +291,31 @@ public final class HTTPClient: @unchecked Sendable {
                 authEvents.emit(.locked)
             } else if http.statusCode == 403 && code == "ACCOUNT_PENDING" {
                 authEvents.emit(.pending)
+            } else if http.statusCode == 403 && code == "TERMS_REQUIRED" {
+                authEvents.emit(.termsRequired)
             }
             throw ApiException(status: http.statusCode, code: code, message: message)
         }
+
+        return data
+    }
+
+    private func request<T: Decodable>(
+        method: String,
+        path: String,
+        query: [URLQueryItem],
+        bodyData: Data?,
+        contentType: String?,
+        headers: [String: String] = [:]
+    ) async throws -> T {
+        let data = try await performRawRequest(
+            method: method,
+            path: path,
+            query: query,
+            bodyData: bodyData,
+            contentType: contentType,
+            headers: headers
+        )
 
         if T.self == OkResponse.self && data.isEmpty {
             return OkResponse(ok: true) as! T

@@ -282,6 +282,33 @@ describe('AutoLockProvider', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('enforces 60-minute AAL2 idle lock ceiling on privileged staff accounts even if auto_lock_mins is -1 or 240', () => {
+    currentMe = {
+      ...defaultMockMe,
+      privileged: true,
+      auto_lock_mins: -1,
+      session_timeout_mins: 240,
+    };
+
+    render(
+      <MemoryRouter>
+        <AutoLockProvider>
+          <TestConsumer />
+        </AutoLockProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('status')).toHaveTextContent('unlocked');
+
+    act(() => {
+      vi.advanceTimersByTime(60 * 60 * 1000 + 5000);
+    });
+
+    expect(screen.queryByTestId('status')).toBeNull();
+    expect(document.querySelector('[data-autolock-state="locked"]')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   const renderProvider = () =>
     render(
       <MemoryRouter>

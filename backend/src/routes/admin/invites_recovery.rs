@@ -340,6 +340,17 @@ pub(super) async fn approve_recovery(
         format!("user_id={uid}; email={email}"),
     )
     .await;
+    crate::routes::auth::notify_security_event(
+        &st,
+        uid,
+        "recovery_approved",
+        ("安全提醒：账号恢复已批准", "Security alert: Account recovery approved"),
+        (
+            "管理员已批准您的账号恢复申请，此前的所有会话与验证器已被清除。",
+            "An administrator approved account recovery for your profile; all prior sessions and authenticators were cleared.",
+        ),
+    )
+    .await;
     Ok(Json(
         json!({"url": format!("{}/invite/{}", st.cfg.public_url, token)}),
     ))

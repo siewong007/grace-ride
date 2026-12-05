@@ -15,6 +15,8 @@ public struct GraceRideAppRoot: View {
     public let locationManager: LiveTripLocationManager
     @Binding public var pendingLinkPath: String?
     @State private var inviteToken: String?
+    @State private var visitToken: String?
+    @State private var careToken: String?
 
     public init(
         container: AppContainer,
@@ -56,6 +58,16 @@ public struct GraceRideAppRoot: View {
                     self.inviteToken = nil
                 }
             }
+            if let visitToken {
+                VisitScreen(container: container, token: visitToken) {
+                    self.visitToken = nil
+                }
+            }
+            if let careToken {
+                CarePassScreen(container: container, token: careToken) {
+                    self.careToken = nil
+                }
+            }
         }
         .tint(GrColors.primary)
         .preferredColorScheme(container.themeMode.colorScheme)
@@ -72,30 +84,46 @@ public struct GraceRideAppRoot: View {
             SeasonalColorStore.shared.season = next
         }
         .onOpenURL { url in
-            if let token = NotifLinkRouter.inviteToken(from: url.absoluteString) {
+            let raw = url.absoluteString
+            if let token = NotifLinkRouter.inviteToken(from: raw) {
                 inviteToken = token
                 return
             }
+            if let token = NotifLinkRouter.visitToken(from: raw) {
+                visitToken = token
+                return
+            }
+            if let token = NotifLinkRouter.careToken(from: raw) {
+                careToken = token
+                return
+            }
             if let path = NotifLinkRouter.extractPathFromIntentUri(
-                url.absoluteString,
+                raw,
                 extraTrustedHosts: Set([container.baseURL.host?.lowercased()].compactMap { $0 })
             ) {
                 pendingLinkPath = path
             }
         }
         .onChange(of: pendingLinkPath) { _, newPath in
-            captureInvite(newPath)
+            capturePublicToken(newPath)
         }
         .onAppear {
             SeasonalColorStore.shared.season = container.effectiveSeasonalTheme
-            captureInvite(pendingLinkPath)
+            capturePublicToken(pendingLinkPath)
         }
     }
 
-    private func captureInvite(_ path: String?) {
-        guard let token = NotifLinkRouter.inviteToken(from: path) else { return }
-        inviteToken = token
-        pendingLinkPath = nil
+    private func capturePublicToken(_ path: String?) {
+        if let token = NotifLinkRouter.inviteToken(from: path) {
+            inviteToken = token
+            pendingLinkPath = nil
+        } else if let token = NotifLinkRouter.visitToken(from: path) {
+            visitToken = token
+            pendingLinkPath = nil
+        } else if let token = NotifLinkRouter.careToken(from: path) {
+            careToken = token
+            pendingLinkPath = nil
+        }
     }
 }
 
@@ -161,13 +189,21 @@ private struct MainShellView: View {
         }
         .onChange(of: pendingLinkPath) { _, newPath in
             guard let newPath else { return }
-            if NotifLinkRouter.inviteToken(from: newPath) != nil { return }
+            if NotifLinkRouter.inviteToken(from: newPath) != nil
+                || NotifLinkRouter.visitToken(from: newPath) != nil
+                || NotifLinkRouter.careToken(from: newPath) != nil {
+                return
+            }
             pendingLinkPath = nil
             handleLinkPath(newPath)
         }
         .onAppear {
             if let initial = pendingLinkPath {
-                if NotifLinkRouter.inviteToken(from: initial) != nil { return }
+                if NotifLinkRouter.inviteToken(from: initial) != nil
+                    || NotifLinkRouter.visitToken(from: initial) != nil
+                    || NotifLinkRouter.careToken(from: initial) != nil {
+                    return
+                }
                 pendingLinkPath = nil
                 handleLinkPath(initial)
             }
@@ -365,11 +401,56 @@ private struct MainShellView: View {
                     color: color ?? "blue"
                 )
             )
+        case .visit(let token):
+            VisitScreen(container: container, token: token)
+        case .carePass(let token):
+            CarePassScreen(container: container, token: token)
+        case .family:
+            FamilyScreen(container: container)
+        case .reimbursements:
+            ReimbursementsScreen(container: container) { push($0, on: tab) }
+        case .reimbursementDetail(let id):
+            ReimbursementDetailScreen(container: container, reimbursementId: id)
+        case .reimbursementNew(let editId):
+            ReimbursementFormScreen(container: container, editId: editId) {
+                popLast(on: tab)
+            }
+        case .settlements, .settlementNew:
+            SettlementsScreen(container: container) { push($0, on: tab) }
+        case .settlementDetail(let id):
+            SettlementDetailScreen(container: container, settlementId: id)
+        case .helpCenter:
+            HelpCenterScreen(container: container) { push($0, on: tab) }
+        case .guideDetail(let key):
+            GuideDetailScreen(container: container, guideKey: key)
+        case .ticketDetail(let id):
+            TicketDetailScreen(container: container, ticketId: id)
+        case .report:
+            ReportScreen(container: container)
+        case .passkeyResets:
+            PasskeyResetsScreen(container: container)
+        }
+    }
+
+    private func popLast(on tab: MainTab) {
+        switch tab {
+        case .home: if !homeStack.isEmpty { homeStack.removeLast() }
+        case .rides: if !ridesStack.isEmpty { ridesStack.removeLast() }
+        case .events: if !eventsStack.isEmpty { eventsStack.removeLast() }
+        case .profile: if !profileStack.isEmpty { profileStack.removeLast() }
         }
     }
 
     private func push(_ route: AppRoute, on tab: MainTab) {
         guard Routes.isPermitted(route, me: me) else { return }
+        if let syncPath = canonicalReadPath(for: route) {
+            NotificationTraySync.clearDelivered(matchingPath: syncPath)
+            Task {
+                if let resp = try? await container.community.readPath(syncPath) {
+                    container.auth.updateUnread(resp.unread)
+                }
+            }
+        }
         switch route {
         case .home:
             selectedTab = .home
@@ -387,6 +468,17 @@ private struct MainShellView: View {
             case .events: eventsStack.append(route)
             case .profile: profileStack.append(route)
             }
+        }
+    }
+
+    private func canonicalReadPath(for route: AppRoute) -> String? {
+        switch route {
+        case .rideDetail(let id, _): return "/rides/\(id)"
+        case .eventDetail(let id, _): return "/events/\(id)"
+        case .reimbursementDetail(let id): return "/reimbursements/\(id)"
+        case .settlementDetail(let id): return "/settlements/\(id)"
+        case .ticketDetail(let id): return "/help/\(id)"
+        default: return nil
         }
     }
 

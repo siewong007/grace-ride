@@ -237,8 +237,8 @@ async fn bug_regressions_vehicles_null_fks_visitors_readiness_checkin_housekeepi
 
     // 2. Nullable FKs after user/group deletion (event_plan_drafts, ride_change_drafts, visitor_passes).
     let (disposable_uid,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (name, email, roles, status, webauthn_uuid)
-         VALUES ('Temp Editor', 'tempeditor@example.org', 'transport', 'active', $1) RETURNING id",
+        "INSERT INTO users (name, email, roles, status, webauthn_uuid, terms_accepted_at)
+         VALUES ('Temp Editor', 'tempeditor@example.org', 'transport', 'active', $1, '2026-01-01T00:00:00') RETURNING id",
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .fetch_one(&st.db)

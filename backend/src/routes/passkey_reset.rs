@@ -163,6 +163,20 @@ pub(super) async fn issue(
     }
     tx.commit().await?;
 
+    if !awaiting_second {
+        crate::routes::auth::notify_security_event(
+            &st,
+            target,
+            "passkey_reset_issued",
+            ("安全提醒：已签发通行密钥重置连结", "Security alert: Passkey reset link issued"),
+            (
+                "管理员已为您的账号生成一次性通行密钥重置连结。如非本人申请，请立即联系管理员。",
+                "An administrator issued a one-time passkey reset link for your account. Contact an admin immediately if you did not request this.",
+            ),
+        )
+        .await;
+    }
+
     let headers = HeaderMap::from_iter([(header::CACHE_CONTROL, "no-store".parse().unwrap())]);
     let url = token.map(|token| {
         format!(
@@ -322,5 +336,16 @@ pub(super) async fn finish(
     .await?;
     tx.commit().await?;
     crate::stream::revoke_user(user_id);
+    crate::routes::auth::notify_security_event(
+        &st,
+        user_id,
+        "passkey_reset_completed",
+        ("安全提醒：已完成通行密钥重置", "Security alert: Passkey reset completed"),
+        (
+            "您的账号已通过重置连结注册新的通行密钥，所有旧会话与旧通行密钥已撤销。如非本人操作，请立即联系管理员。",
+            "A new passkey was enrolled via your reset link and all prior passkeys and sessions were revoked. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
     Ok(Json(json!({"ok": true})))
 }

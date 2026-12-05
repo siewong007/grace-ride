@@ -14,7 +14,9 @@ graceride.saliminn.my {
 	#           trust_pool file /etc/caddy/certs/cloudflare-origin-pull-ca.pem
 	#       }
 	#   }
-	tls {$ORIGIN_CERT:/etc/caddy/certs/graceride-origin.pem} {$ORIGIN_KEY:/etc/caddy/certs/graceride-origin.key}
+	tls {$ORIGIN_CERT:/etc/caddy/certs/graceride-origin.pem} {$ORIGIN_KEY:/etc/caddy/certs/graceride-origin.key} {
+		protocols tls1.2 tls1.3
+	}
 	# Recommended when host Caddy has Cloudflare Origin Pull CA provisioned:
 	#   client_auth {
 	#       mode require_and_verify

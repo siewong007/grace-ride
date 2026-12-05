@@ -62,26 +62,39 @@ final class NotifLinkRouterTests: XCTestCase {
             id: 1,
             name: "Member",
             email: "member@example.org",
-            permissions: ["rides.view", "rides.create", "events.view", "costs.view", "settlements.view"]
+            permissions: ["rides.view", "rides.create", "events.view", "costs.view", "settlements.view", "reimbursements.view", "help.view", "report.view"]
         )
         let staff = Me(
             id: 2,
             name: "Staff",
             email: "staff@example.org",
-            permissions: ["rides.view", "events.view", "admin_plan.view", "admin_rides.view", "settlements.update"]
+            permissions: ["rides.view", "events.view", "admin_plan.view", "admin_rides.view", "settlements.update", "admin_recovery.update"]
         )
 
         XCTAssertEqual(NotifLinkRouter.resolveFor("/rides/12", me: member), .native(route: "ride/12"))
         XCTAssertEqual(NotifLinkRouter.resolveFor("/events/8/checkin?code=XYZ", me: member), .native(route: "event/8?code=XYZ"))
         XCTAssertEqual(NotifLinkRouter.resolveFor("/settlements/5", me: member), .native(route: "costs"))
-        XCTAssertEqual(NotifLinkRouter.resolveFor("/me/family", me: member), .native(route: "proxy-riders"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/me/family", me: member), .native(route: "family"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/reimbursements", me: member), .native(route: "reimbursements"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/reimbursements/12", me: member), .native(route: "reimbursement/12"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/help", me: member), .native(route: "help"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/help/4", me: member), .native(route: "ticket/4"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/report", me: member), .native(route: "report"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/admin/recovery", me: member), .none)
         XCTAssertEqual(NotifLinkRouter.resolveFor("/drive", me: member), .none)
         XCTAssertEqual(NotifLinkRouter.resolveFor("/admin/traffic", me: member), .none)
 
-        XCTAssertEqual(NotifLinkRouter.resolveFor("/settlements/5", me: staff), .web(path: "/settlements/5"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/settlements/5", me: staff), .native(route: "settlement/5"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/admin/recovery", me: staff), .native(route: "passkey-resets"))
         XCTAssertEqual(NotifLinkRouter.resolveFor("/admin/traffic", me: staff), .web(path: "/admin/traffic"))
         XCTAssertEqual(NotifLinkRouter.resolveFor("https://external.example/path", me: staff), .none)
         XCTAssertEqual(NotifLinkRouter.resolveFor("/api/rides/1", me: staff), .none)
+
+        let tok = "Abcd1234EFGH5678ijkl9012"
+        XCTAssertEqual(NotifLinkRouter.visitToken(from: "https://graceride.saliminn.my/visit/\(tok)"), tok)
+        XCTAssertEqual(NotifLinkRouter.careToken(from: "/care/\(tok)"), tok)
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/visit/\(tok)", me: member), .native(route: "visit/\(tok)"))
+        XCTAssertEqual(NotifLinkRouter.resolveFor("/care/\(tok)", me: member), .native(route: "care/\(tok)"))
     }
 
     func testNotificationQuietHoursAndPriorityFiltering() {

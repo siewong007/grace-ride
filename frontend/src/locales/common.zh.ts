@@ -85,6 +85,8 @@ export default {
   unlockFailed: '通行密钥验证失败，请重试。',
   lockNow: '锁定屏幕',
   logout: '登出',
+  showPassword: '显示密码',
+  hidePassword: '隐藏密码',
   clearFilters: '清除筛选',
   noAccessHome: '回到首页',
   areaPhotos: {

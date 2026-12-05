@@ -39,6 +39,12 @@ public final class AppContainer {
     public let events: EventsRepository
     public let shares: SharesRepository
     public let community: CommunityRepository
+    public let publicFlows: PublicFlowsRepository
+    public let family: FamilyRepository
+    public let finance: FinanceRepository
+    public let helpAndReports: HelpAndReportsRepository
+    public let recovery: RecoveryRepository
+    public let offlineQueue: OfflineActionQueue
     public let realtimeStream: RealtimeStreamClient
     public let widgetUserDefaults: UserDefaults?
 
@@ -60,6 +66,7 @@ public final class AppContainer {
     private let sessionConfig: URLSessionConfiguration?
     private var currentHttpClient: HTTPClient!
     private var authEventTask: Task<Void, Never>?
+    private var networkQueueTask: Task<Void, Never>?
 
     public var lang: String {
         didSet {
@@ -208,15 +215,33 @@ public final class AppContainer {
         let eventsRepo = EventsRepository(apiProvider: provider)
         let sharesRepo = SharesRepository(apiProvider: provider)
         let communityRepo = CommunityRepository(apiProvider: provider)
+        let publicFlowsRepo = PublicFlowsRepository(apiProvider: provider)
+        let familyRepo = FamilyRepository(apiProvider: provider)
+        let financeRepo = FinanceRepository(apiProvider: provider)
+        let helpRepo = HelpAndReportsRepository(apiProvider: provider)
+        let recoveryRepo = RecoveryRepository(apiProvider: provider)
         self.rides = ridesRepo
         self.events = eventsRepo
         self.shares = sharesRepo
         self.community = communityRepo
+        self.publicFlows = publicFlowsRepo
+        self.family = familyRepo
+        self.finance = financeRepo
+        self.helpAndReports = helpRepo
+        self.recovery = recoveryRepo
 
         final class ContainerWeakBox: @unchecked Sendable {
             weak var container: AppContainer?
         }
         let weakBox = ContainerWeakBox()
+
+        self.offlineQueue = OfflineActionQueue(store: store, sessionReady: {
+            guard let c = weakBox.container else { return false }
+            if case .signedIn(let m) = c.auth.state, m.termsAccepted, !m.locked {
+                return true
+            }
+            return false
+        })
 
         let authRepo = AuthRepository(
             apiProvider: provider,
@@ -228,6 +253,7 @@ public final class AppContainer {
                 Task { @MainActor in
                     guard let container = weakBox.container else { return }
                     container.offlineCache.clearAll()
+                    container.offlineQueue.clear()
                     NotificationCenter.default.post(name: Self.clearImageCacheNotification, object: nil)
                     URLCache.shared.removeAllCachedResponses()
                     container.onStopLiveLocation?(false)
@@ -277,6 +303,18 @@ public final class AppContainer {
 
         weakBox.container = self
         startAuthEventListener()
+        startOfflineQueueFlushListener()
+    }
+
+    private func startOfflineQueueFlushListener() {
+        networkQueueTask?.cancel()
+        let stream = networkMonitor.onlineStream()
+        networkQueueTask = Task { [weak self] in
+            for await online in stream where online {
+                guard let self else { break }
+                _ = await self.offlineQueue.flush(rides: self.rides)
+            }
+        }
     }
 
     private func startAuthEventListener() {
@@ -298,6 +336,9 @@ public final class AppContainer {
                     self.realtimeStream.onAuthChanged()
                 case .pending:
                     self.auth.onPending()
+                    self.realtimeStream.onAuthChanged()
+                case .termsRequired:
+                    self.auth.onTermsRequired()
                     self.realtimeStream.onAuthChanged()
                 }
             }
@@ -344,6 +385,8 @@ public final class AppContainer {
     public func invalidate() {
         authEventTask?.cancel()
         authEventTask = nil
+        networkQueueTask?.cancel()
+        networkQueueTask = nil
         realtimeStream.stop()
         currentHttpClient?.invalidate()
     }

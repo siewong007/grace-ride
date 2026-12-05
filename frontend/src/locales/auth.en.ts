@@ -60,7 +60,7 @@ export default {
   resetPasswordHint: 'Google account verified for {email}. Enter a new password for your account.',
   newPassword: 'New password',
   confirmPassword: 'Confirm password',
-  passwordMinHint: 'At least 10 characters',
+  passwordMinHint: 'At least 15 characters (a passphrase with spaces works best; no symbol rules required)',
   passwordsDoNotMatch: 'Passwords do not match.',
   resetPasswordSubmit: 'Reset password',
   passwordResetDone: 'Password updated. You can now sign in with your email and new password.',

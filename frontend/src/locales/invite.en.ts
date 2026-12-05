@@ -41,7 +41,7 @@ export default {
   setupPasswordTitle: 'Set a backup password',
   newPassword: 'New password',
   confirmPassword: 'Confirm password',
-  passwordMinHint: 'At least 10 characters',
+  passwordMinHint: 'At least 15 characters (a passphrase with spaces works best; no symbol rules required)',
   passwordsDoNotMatch: 'Passwords do not match.',
   savePassword: 'Save password',
   passwordSaved: 'Password saved',

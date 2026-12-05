@@ -22,16 +22,16 @@ async fn single_ride_draft_lifecycle_locking_and_lead_review() {
     let (app, st) = setup().await;
 
     let (m1_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Ride Member 1', 'rdm1@example.org', '012-400 0011', 'traffic_member', 'active', 'hash', 'uuid-rdm1')
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Ride Member 1', 'rdm1@example.org', '012-400 0011', 'traffic_member', 'active', 'hash', 'uuid-rdm1', '2026-01-01T00:00:00')
          RETURNING id",
     )
     .fetch_one(&st.db)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Ride Member 2', 'rdm2@example.org', '012-400 0022', 'traffic_member', 'active', 'hash', 'uuid-rdm2')",
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Ride Member 2', 'rdm2@example.org', '012-400 0022', 'traffic_member', 'active', 'hash', 'uuid-rdm2', '2026-01-01T00:00:00')",
     )
     .execute(&st.db)
     .await
@@ -308,8 +308,8 @@ async fn reimbursement_excluded_suppresses_auto_reimb_and_routes_post_event_to_p
     let (app, st) = setup().await;
 
     sqlx::query(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Reimb Check Member', 'rcm@example.org', '012-400 0033', 'traffic_member', 'active', 'hash', 'uuid-rcm')",
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Reimb Check Member', 'rcm@example.org', '012-400 0033', 'traffic_member', 'active', 'hash', 'uuid-rcm', '2026-01-01T00:00:00')",
     )
     .execute(&st.db)
     .await

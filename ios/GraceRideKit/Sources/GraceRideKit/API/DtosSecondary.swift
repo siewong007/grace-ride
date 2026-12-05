@@ -259,6 +259,32 @@ public struct ReadAllReq: Codable, Equatable, Sendable {
     public init(category: String? = nil) { self.category = category }
 }
 
+public struct ReadPathReq: Codable, Equatable, Sendable {
+    public var path: String
+    public init(path: String) { self.path = path }
+}
+
+public struct ReadPathResp: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var changed: Bool
+    public var unread: Int
+
+    public init(ok: Bool = true, changed: Bool = false, unread: Int = 0) {
+        self.ok = ok
+        self.changed = changed
+        self.unread = unread
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeOrDefault(Bool.self, forKey: .ok, default: true)
+        changed = try c.decodeOrDefault(Bool.self, forKey: .changed, default: false)
+        unread = try c.decodeOrDefault(Int.self, forKey: .unread, default: 0)
+    }
+
+    enum CodingKeys: String, CodingKey { case ok, changed, unread }
+}
+
 public struct NotificationPrefsDto: Codable, Equatable, Sendable {
     public var pushOptIn: Bool
     public var whatsappOptIn: Bool
@@ -1635,4 +1661,129 @@ public struct MemberReportResp: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey { case badges }
+}
+
+// MARK: - Native Google OAuth
+
+public struct GoogleConfigDto: Codable, Equatable, Sendable {
+    public var enabled: Bool
+
+    public init(enabled: Bool = false) {
+        self.enabled = enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeOrDefault(Bool.self, forKey: .enabled, default: false)
+    }
+
+    enum CodingKeys: String, CodingKey { case enabled }
+}
+
+public struct GoogleStartReq: Codable, Sendable {
+    public var purpose: String
+    public var email: String?
+    public var client: String?
+    public var redirect: String?
+
+    public init(purpose: String = "login", email: String? = nil, client: String? = "native", redirect: String? = nil) {
+        self.purpose = purpose
+        self.email = email
+        self.client = client
+        self.redirect = redirect
+    }
+}
+
+public struct GoogleLinkStartReq: Codable, Sendable {
+    public var client: String?
+    public var redirect: String?
+
+    public init(client: String? = "native", redirect: String? = nil) {
+        self.client = client
+        self.redirect = redirect
+    }
+}
+
+public struct GoogleStartResp: Codable, Equatable, Sendable {
+    public var url: String
+    public var nativeVerifier: String?
+
+    public init(url: String = "", nativeVerifier: String? = nil) {
+        self.url = url
+        self.nativeVerifier = nativeVerifier
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case nativeVerifier = "native_verifier"
+    }
+}
+
+public struct GoogleNativeExchangeReq: Codable, Sendable {
+    public var exchange: String
+    public var nativeVerifier: String
+
+    public init(exchange: String, nativeVerifier: String) {
+        self.exchange = exchange
+        self.nativeVerifier = nativeVerifier
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case exchange
+        case nativeVerifier = "native_verifier"
+    }
+}
+
+public struct GoogleNativeExchangeResp: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var mfaRequired: Bool
+    public var challengeId: String?
+    public var linked: Bool
+    public var googleEmail: String?
+
+    public init(
+        ok: Bool = true,
+        mfaRequired: Bool = false,
+        challengeId: String? = nil,
+        linked: Bool = false,
+        googleEmail: String? = nil
+    ) {
+        self.ok = ok
+        self.mfaRequired = mfaRequired
+        self.challengeId = challengeId
+        self.linked = linked
+        self.googleEmail = googleEmail
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeOrDefault(Bool.self, forKey: .ok, default: true)
+        mfaRequired = try c.decodeOrDefault(Bool.self, forKey: .mfaRequired, default: false)
+        challengeId = try c.decodeIfPresent(String.self, forKey: .challengeId)
+        linked = try c.decodeOrDefault(Bool.self, forKey: .linked, default: false)
+        googleEmail = try c.decodeIfPresent(String.self, forKey: .googleEmail)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case mfaRequired = "mfa_required"
+        case challengeId = "challenge_id"
+        case linked
+        case googleEmail = "google_email"
+    }
+}
+
+public struct GoogleTotpCompleteReq: Codable, Sendable {
+    public var code: String
+    public var challengeId: String?
+
+    public init(code: String, challengeId: String? = nil) {
+        self.code = code
+        self.challengeId = challengeId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case challengeId = "challenge_id"
+    }
 }

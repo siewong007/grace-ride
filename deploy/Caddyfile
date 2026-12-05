@@ -7,6 +7,9 @@
 }
 
 {$DOMAIN} {
+	tls {
+		protocols tls1.2 tls1.3
+	}
 	# Server-sent events (/api/stream) must not be buffered or compressed.
 	@notsse not path /api/stream
 	encode @notsse zstd gzip

@@ -98,6 +98,10 @@ pub fn render(lang: Lang, key: &ErrorKey) -> String {
         ErrorKey::StartSetupFirst => auth::render(lang, AuthError::StartSetupFirst),
         ErrorKey::PasswordTooShort => auth::render(lang, AuthError::PasswordTooShort),
         ErrorKey::PasswordTooLong => auth::render(lang, AuthError::PasswordTooLong),
+        ErrorKey::PasswordCompromised => auth::render(lang, AuthError::PasswordCompromised),
+        ErrorKey::PrivilegedIdleLockRequired => {
+            auth::render(lang, AuthError::PrivilegedIdleLockRequired)
+        }
         ErrorKey::CurrentPasswordIncorrect => {
             auth::render(lang, AuthError::CurrentPasswordIncorrect)
         }
@@ -577,6 +581,8 @@ mod tests {
             ErrorKey::StartSetupFirst => ErrorKey::StartSetupFirst,
             ErrorKey::PasswordTooShort => ErrorKey::PasswordTooShort,
             ErrorKey::PasswordTooLong => ErrorKey::PasswordTooLong,
+            ErrorKey::PasswordCompromised => ErrorKey::PasswordCompromised,
+            ErrorKey::PrivilegedIdleLockRequired => ErrorKey::PrivilegedIdleLockRequired,
             ErrorKey::CurrentPasswordIncorrect => ErrorKey::CurrentPasswordIncorrect,
             ErrorKey::InviteExpired => ErrorKey::InviteExpired,
             ErrorKey::InviteAlreadyUsed => ErrorKey::InviteAlreadyUsed,

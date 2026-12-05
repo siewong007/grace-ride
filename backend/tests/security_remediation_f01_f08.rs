@@ -950,7 +950,7 @@ async fn f05_f06_biometric_attestation_strict_prod_and_locked_session_closes_zer
 
     let uid: i64 = sqlx::query_scalar(
         "INSERT INTO users (name, email, phone, roles, status, webauthn_uuid, terms_accepted_at, terms_version)
-         VALUES ('Prod Member', 'prod@example.org', '0129990001', '', 'active', $1, app_now(), 3)
+         VALUES ('Prod Member', 'prod@example.org', '0129990001', '', 'active', $1, app_now(), 4)
          RETURNING id",
     )
     .bind(uuid::Uuid::new_v4().to_string())

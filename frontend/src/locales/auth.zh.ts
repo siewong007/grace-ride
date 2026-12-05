@@ -60,7 +60,7 @@ export default {
   resetPasswordHint: '已通过 Google 验证 {email}。请为您的账号设置新密码。',
   newPassword: '新密码',
   confirmPassword: '确认新密码',
-  passwordMinHint: '至少 10 个字符',
+  passwordMinHint: '至少 15 个字符（建议使用短语，允许空格，无需强制符号）',
   passwordsDoNotMatch: '两次输入的密码不一致。',
   resetPasswordSubmit: '重设密码',
   passwordResetDone: '密码已更新，现在可以使用电邮和新密码登入。',

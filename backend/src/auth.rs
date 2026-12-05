@@ -103,6 +103,8 @@ struct SessionRow {
     expires_at: String,
     created_at: String,
     lang: String,
+    terms_accepted_at: Option<String>,
+    terms_version: i32,
     granted: String,
 }
 
@@ -179,6 +181,7 @@ impl FromRequestParts<AppState> for CurrentUser {
         // Fallback path when CurrentUser is extracted without `security::session_guard`.
         let row: Option<SessionRow> = sqlx::query_as(
             "SELECT u.id, u.name, u.email, u.roles, u.status, s.mfa_ok, s.expires_at, s.created_at, u.lang,
+                    u.terms_accepted_at, u.terms_version,
                     COALESCE((SELECT string_agg(rp.permission, ',') FROM role_permissions rp
                               WHERE rp.role_key = $2
                                  OR rp.role_key IN (SELECT role_key FROM member_roles WHERE user_id = u.id)), '') AS granted
@@ -195,6 +198,16 @@ impl FromRequestParts<AppState> for CurrentUser {
         crate::error::set_request_lang(user_lang);
         if srow.expires_at < now() {
             return Err(unauthorized(user_lang));
+        }
+        if srow.status == "active"
+            && !(srow.terms_accepted_at.is_some()
+                && srow.terms_version >= crate::routes::auth::TERMS_VERSION)
+            && !crate::security::terms_bypass_path(parts.uri.path())
+        {
+            return Err(crate::error::forbidden(
+                user_lang,
+                crate::i18n::ErrorKey::TermsRequired,
+            ));
         }
         let perms = if srow.status == "active" {
             PermSet::from_keys(srow.granted.split(','))

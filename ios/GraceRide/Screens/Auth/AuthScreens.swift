@@ -6,8 +6,10 @@ public struct LoginScreen: View {
     @Bindable public var container: AppContainer
     @State private var vm: LoginViewModel
     @State private var passkeyManager = PasskeyAuthManager()
+    @State private var googleAuthManager = GoogleAuthManager()
     @State private var showServerConfig = false
     @State private var serverInput: String = ""
+    @State private var showPassword = false
 
     public init(container: AppContainer) {
         self.container = container
@@ -80,14 +82,35 @@ public struct LoginScreen: View {
                                 Text(L10n.tr("login_password_label", lang: lang))
                                     .font(GrTypography.label)
                                     .foregroundStyle(GrColors.text)
-                                SecureField(L10n.tr("login_password_label", lang: lang), text: Binding(
-                                    get: { vm.password },
-                                    set: { vm.setPassword($0) }
-                                ))
-                                .textContentType(.password)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(12)
+                                HStack(spacing: 8) {
+                                    Group {
+                                        if showPassword {
+                                            TextField(L10n.tr("login_password_label", lang: lang), text: Binding(
+                                                get: { vm.password },
+                                                set: { vm.setPassword($0) }
+                                            ))
+                                        } else {
+                                            SecureField(L10n.tr("login_password_label", lang: lang), text: Binding(
+                                                get: { vm.password },
+                                                set: { vm.setPassword($0) }
+                                            ))
+                                        }
+                                    }
+                                    .textContentType(.password)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    Button {
+                                        showPassword.toggle()
+                                    } label: {
+                                        Image(systemName: showPassword ? "eye.slash" : "eye")
+                                            .foregroundStyle(GrColors.muted)
+                                            .frame(minWidth: 32, minHeight: 32)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(L10n.tr(showPassword ? "a11y_hide_password" : "a11y_show_password", lang: lang))
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
                                 .background(GrColors.surface2)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
@@ -139,6 +162,25 @@ public struct LoginScreen: View {
                         }
                         .buttonStyle(GrPrimaryButtonStyle())
                         .disabled(vm.signingIn)
+
+                        if vm.googleEnabled && !vm.googleTotpRequired {
+                            Button {
+                                Task {
+                                    await vm.signInWithGoogle { authURL in
+                                        let cb = try await googleAuthManager.authenticate(urlString: authURL)
+                                        return (exchange: cb.exchange, error: cb.error)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "globe")
+                                    Text(L10n.tr("login_google_btn", lang: lang))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(GrOutlineButtonStyle())
+                            .disabled(vm.signingIn)
+                        }
                     }
                     .grCard()
 
@@ -249,6 +291,47 @@ public struct LoginScreen: View {
                     )
                 }
             }
+            .sheet(isPresented: Binding(
+                get: { vm.googleTotpRequired },
+                set: { if !$0 { vm.cancelGoogleTotp() } }
+            )) {
+                NavigationStack {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(L10n.tr("login_google_totp_desc", lang: lang))
+                            .font(GrTypography.caption)
+                            .foregroundStyle(GrColors.muted)
+                        TextField(L10n.tr("login_totp_label", lang: lang), text: $vm.totpCode)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                            .padding(12)
+                            .background(GrColors.surface2)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        if let err = vm.error ?? vm.errorKey.map({ L10n.tr($0, lang: lang) }) {
+                            ErrorBannerView(message: err, onDismiss: { vm.clearError() })
+                        }
+                        Button {
+                            Task { await vm.completeGoogleTotp() }
+                        } label: {
+                            Text(L10n.tr("login_google_totp_submit", lang: lang))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(GrPrimaryButtonStyle())
+                        .disabled(vm.signingIn)
+                        Spacer()
+                    }
+                    .padding()
+                    .navigationTitle(L10n.tr("login_google_totp_title", lang: lang))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(L10n.tr("common_cancel", lang: lang)) {
+                                vm.cancelGoogleTotp()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -278,6 +361,7 @@ public struct TermsScreen: View {
         ("terms_see_title", "terms_see_body"),
         ("terms_third_title", "terms_third_body"),
         ("terms_external_title", "terms_external_body"),
+        ("terms_security_title", "terms_security_body"),
         ("terms_retention_title", "terms_retention_body"),
         ("terms_rights_title", "terms_rights_body"),
         ("terms_conduct_title", "terms_conduct_body"),
@@ -612,6 +696,7 @@ public struct InviteJoinScreen: View {
         ("terms_see_title", "terms_see_body"),
         ("terms_third_title", "terms_third_body"),
         ("terms_external_title", "terms_external_body"),
+        ("terms_security_title", "terms_security_body"),
         ("terms_retention_title", "terms_retention_body"),
         ("terms_rights_title", "terms_rights_body"),
         ("terms_conduct_title", "terms_conduct_body"),

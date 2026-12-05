@@ -57,6 +57,9 @@ async function parseApiResponse<T>(
     ) {
       window.dispatchEvent(new Event('gr:unauthorized'));
     }
+    if (res.status === 403 && data?.code === 'TERMS_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('gr:terms-required'));
+    }
     if ((res.status === 423 || data?.code === 'SESSION_LOCKED') && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('gr:session-locked'));
     }

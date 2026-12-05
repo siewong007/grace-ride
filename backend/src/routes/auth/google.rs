@@ -23,6 +23,7 @@ use crate::util::{audit, in_minutes, minutes_ago, now, random_token, Lang};
 
 const OAUTH_NONCE_COOKIE: &str = "gr_oauth_nonce";
 const OAUTH_NONCE_COOKIE_SECURE: &str = "__Host-gr_oauth_nonce";
+pub(crate) const NATIVE_GOOGLE_REDIRECT: &str = "graceride://auth/google";
 pub(crate) const PW_RESET_COOKIE: &str = "gr_pw_reset";
 pub(crate) const PW_RESET_COOKIE_SECURE: &str = "__Host-gr_pw_reset";
 pub(crate) const GOOGLE_TOTP_COOKIE: &str = "gr_google_totp";
@@ -119,6 +120,12 @@ pub(super) struct GoogleStartReq {
     email: Option<String>,
     #[serde(default)]
     turnstile_token: Option<String>,
+    #[serde(default)]
+    client: Option<String>,
+}
+
+fn is_native_client(client: Option<&str>) -> bool {
+    client.is_some_and(|c| c.trim().eq_ignore_ascii_case("native"))
 }
 
 pub(super) async fn google_start(
@@ -157,12 +164,17 @@ pub(super) async fn google_start(
     if !email_hint.is_empty() && (!email_hint.contains('@') || email_hint.len() > 254) {
         return Err(bad(lang, ErrorKey::EmailInvalid));
     }
+    let native = is_native_client(req.client.as_deref());
     let fallback_redirect = if purpose == "password_reset" {
         "/login"
     } else {
         "/"
     };
-    let redirect_to = safe_redirect(req.redirect.as_deref(), fallback_redirect);
+    let redirect_to = if native {
+        NATIVE_GOOGLE_REDIRECT.to_string()
+    } else {
+        safe_redirect(req.redirect.as_deref(), fallback_redirect)
+    };
 
     let state_raw = random_token(48);
     let nonce_raw = random_token(48);
@@ -199,6 +211,12 @@ pub(super) async fn google_start(
         st.google_oauth
             .authorization_url(&state_raw, &verifier, hint_opt)?
     };
+    if native {
+        return Ok((
+            jar,
+            Json(json!({ "url": auth_url, "native_verifier": nonce_raw })),
+        ));
+    }
     let jar = jar.add(build_ephemeral_cookie(
         st.cfg.secure_cookies(),
         OAUTH_NONCE_COOKIE,
@@ -213,6 +231,8 @@ pub(super) async fn google_start(
 pub(super) struct GoogleLinkStartReq {
     #[serde(default)]
     redirect: Option<String>,
+    #[serde(default)]
+    client: Option<String>,
 }
 
 pub(super) async fn google_link_start(
@@ -226,7 +246,12 @@ pub(super) async fn google_link_start(
     }
     super::passkeys::require_recent_sign_in(&st, &u).await?;
     let req = body.map(|Json(b)| b).unwrap_or_default();
-    let redirect_to = safe_redirect(req.redirect.as_deref(), "/me?section=security");
+    let native = is_native_client(req.client.as_deref());
+    let redirect_to = if native {
+        NATIVE_GOOGLE_REDIRECT.to_string()
+    } else {
+        safe_redirect(req.redirect.as_deref(), "/me?section=security")
+    };
     let state_raw = random_token(48);
     let nonce_raw = random_token(48);
     let verifier = random_token(64);
@@ -252,6 +277,12 @@ pub(super) async fn google_link_start(
     let auth_url =
         st.google_oauth
             .authorization_url(&state_raw, &verifier, Some(u.email.as_str()))?;
+    if native {
+        return Ok((
+            jar,
+            Json(json!({ "url": auth_url, "native_verifier": nonce_raw })),
+        ));
+    }
     let jar = jar.add(build_ephemeral_cookie(
         st.cfg.secure_cookies(),
         OAUTH_NONCE_COOKIE,
@@ -330,7 +361,10 @@ pub(super) async fn google_callback(
         ));
     };
 
-    let err_base = if row.purpose == "link" {
+    let is_native = row.redirect_to == NATIVE_GOOGLE_REDIRECT;
+    let err_base = if is_native {
+        NATIVE_GOOGLE_REDIRECT
+    } else if row.purpose == "link" {
         "/me?section=security"
     } else {
         "/login"
@@ -345,16 +379,18 @@ pub(super) async fn google_callback(
         ));
     }
 
-    let valid_nonce = !row.nonce_hash.is_empty()
-        && cookie_nonce
-            .as_deref()
-            .is_some_and(|n| n.len() == 48 && hash_token(n) == row.nonce_hash);
-    if !valid_nonce {
-        return Ok(redirect_err(
-            jar,
-            err_base,
-            ErrorKey::ChallengeMismatch.code(),
-        ));
+    if !is_native {
+        let valid_nonce = !row.nonce_hash.is_empty()
+            && cookie_nonce
+                .as_deref()
+                .is_some_and(|n| n.len() == 48 && hash_token(n) == row.nonce_hash);
+        if !valid_nonce {
+            return Ok(redirect_err(
+                jar,
+                err_base,
+                ErrorKey::ChallengeMismatch.code(),
+            ));
+        }
     }
 
     let Some(code) = q.code.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
@@ -385,6 +421,49 @@ pub(super) async fn google_callback(
         ));
     }
 
+    if is_native {
+        if !matches!(row.purpose.as_str(), "login" | "link") {
+            return Ok(redirect_err(
+                jar,
+                NATIVE_GOOGLE_REDIRECT,
+                ErrorKey::GoogleAuthFailed.code(),
+            ));
+        }
+        let raw_exchange = random_token(48);
+        let state_json = serde_json::to_string(&GoogleNativeChallenge {
+            mode: row.purpose.clone(),
+            user_id: row.user_id,
+            google_sub: identity.sub,
+            google_email: identity.email,
+            nonce_hash: row.nonce_hash,
+        })
+        .unwrap_or_default();
+        let mut tx = st.db.begin().await?;
+        sqlx::query("DELETE FROM auth_challenges WHERE kind = 'google_native' AND created_at < $1")
+            .bind(minutes_ago(2))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO auth_challenges (id, user_id, kind, state, created_at)
+             VALUES ($1, $2, 'google_native', $3, $4)",
+        )
+        .bind(hash_token(&raw_exchange))
+        .bind(row.user_id.unwrap_or(0))
+        .bind(state_json)
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok((
+            jar,
+            Redirect::to(&append_query_param(
+                NATIVE_GOOGLE_REDIRECT,
+                "exchange",
+                &raw_exchange,
+            )),
+        ));
+    }
+
     match row.purpose.as_str() {
         "link" => handle_link_callback(&st, &headers, jar, &row, &identity, err_base).await,
         "login" => handle_login_callback(&st, jar, &row, &identity).await,
@@ -394,6 +473,363 @@ pub(super) async fn google_callback(
             "/login",
             ErrorKey::GoogleAuthFailed.code(),
         )),
+    }
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct GoogleNativeChallenge {
+    mode: String,
+    user_id: Option<i64>,
+    google_sub: String,
+    google_email: String,
+    nonce_hash: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct GoogleNativeExchangeReq {
+    exchange: String,
+    native_verifier: String,
+}
+
+enum GoogleLinkOutcome {
+    Linked,
+    EmailMismatch,
+    Disabled,
+    AlreadyLinked,
+}
+
+async fn perform_google_link(
+    st: &AppState,
+    uid: i64,
+    user_email: &str,
+    google_sub: &str,
+    google_email: &str,
+) -> AppResult<GoogleLinkOutcome> {
+    if !google_email.eq_ignore_ascii_case(user_email) {
+        audit(
+            &st.db,
+            Some(uid),
+            "google.link_failed",
+            "user",
+            Some(uid),
+            "email mismatch",
+        )
+        .await;
+        return Ok(GoogleLinkOutcome::EmailMismatch);
+    }
+
+    let mut tx = st.db.begin().await?;
+    let user_status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM users WHERE id = $1 FOR UPDATE")
+            .bind(uid)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if !matches!(user_status.as_deref(), Some("active" | "pending")) {
+        return Ok(GoogleLinkOutcome::Disabled);
+    }
+
+    let existing_owner: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM oauth_accounts WHERE provider = 'google' AND provider_user_id = $1 FOR UPDATE",
+    )
+    .bind(google_sub)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if existing_owner.is_some_and(|other| other != uid) {
+        return Ok(GoogleLinkOutcome::AlreadyLinked);
+    }
+
+    if let Err(err) = sqlx::query(
+        "INSERT INTO oauth_accounts (user_id, provider, provider_user_id, email, created_at)
+         VALUES ($1, 'google', $2, $3, $4)
+         ON CONFLICT (user_id, provider) DO UPDATE
+           SET provider_user_id = EXCLUDED.provider_user_id,
+               email = EXCLUDED.email",
+    )
+    .bind(uid)
+    .bind(google_sub)
+    .bind(google_email)
+    .bind(now())
+    .execute(&mut *tx)
+    .await
+    {
+        if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
+            return Ok(GoogleLinkOutcome::AlreadyLinked);
+        }
+        return Err(err.into());
+    }
+    sqlx::query("DELETE FROM password_reset_tokens WHERE user_id = $1")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM auth_challenges WHERE user_id = $1 AND kind = 'google_totp'")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    audit(&st.db, Some(uid), "google.link", "user", Some(uid), "").await;
+    super::notify_security_event(
+        st,
+        uid,
+        "google_linked",
+        ("安全提醒：已绑定 Google 账号", "Security alert: Google account linked"),
+        (
+            "您的账号已绑定 Google 登录验证。如非本人操作，请立即联系管理员。",
+            "A Google account was linked to your Grace Ride profile. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
+    Ok(GoogleLinkOutcome::Linked)
+}
+
+enum GoogleLoginOutcome {
+    Authenticated { uid: i64 },
+    TotpRequired { challenge: String },
+    Error(ErrorKey),
+}
+
+async fn perform_google_login(
+    st: &AppState,
+    redirect_target: &str,
+    google_sub: &str,
+    google_email: &str,
+) -> AppResult<GoogleLoginOutcome> {
+    let linked: Option<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT oa.user_id, u.email, u.status, u.totp_enabled
+         FROM oauth_accounts oa
+         JOIN users u ON u.id = oa.user_id
+         WHERE oa.provider = 'google' AND oa.provider_user_id = $1",
+    )
+    .bind(google_sub)
+    .fetch_optional(&st.db)
+    .await?;
+
+    if let Some((uid, user_email, status, totp_enabled)) = linked {
+        if !matches!(status.as_str(), "active" | "pending") {
+            audit(
+                &st.db,
+                None,
+                "login.failed",
+                "user",
+                Some(uid),
+                "google login account disabled",
+            )
+            .await;
+            return Ok(GoogleLoginOutcome::Error(ErrorKey::AuthDisabled));
+        }
+        if !user_email.eq_ignore_ascii_case(google_email) {
+            audit(
+                &st.db,
+                None,
+                "login.failed",
+                "user",
+                Some(uid),
+                "google email mismatch",
+            )
+            .await;
+            return Ok(GoogleLoginOutcome::Error(ErrorKey::GoogleEmailMismatch));
+        }
+        if totp_enabled == 1 {
+            let raw_challenge = random_token(48);
+            let state_json = json!({ "redirect": redirect_target, "attempts": 0 }).to_string();
+            let mut tx = st.db.begin().await?;
+            sqlx::query(
+                "DELETE FROM auth_challenges WHERE (user_id = $1 AND kind = 'google_totp') OR created_at < $2",
+            )
+            .bind(uid)
+            .bind(minutes_ago(10))
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO auth_challenges (id, user_id, kind, state, created_at)
+                 VALUES ($1, $2, 'google_totp', $3, $4)",
+            )
+            .bind(hash_token(&raw_challenge))
+            .bind(uid)
+            .bind(state_json)
+            .bind(now())
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(GoogleLoginOutcome::TotpRequired {
+                challenge: raw_challenge,
+            });
+        }
+        return Ok(GoogleLoginOutcome::Authenticated { uid });
+    }
+
+    let member: Option<(i64, String)> =
+        sqlx::query_as("SELECT id, status FROM users WHERE email = $1")
+            .bind(google_email)
+            .fetch_optional(&st.db)
+            .await?;
+    Ok(GoogleLoginOutcome::Error(match member {
+        Some((uid, status)) if status == "disabled" => {
+            audit(
+                &st.db,
+                None,
+                "login.failed",
+                "user",
+                Some(uid),
+                "account disabled",
+            )
+            .await;
+            ErrorKey::AuthDisabled
+        }
+        Some((uid, _)) => {
+            audit(
+                &st.db,
+                None,
+                "login.failed",
+                "user",
+                Some(uid),
+                "google account not verified",
+            )
+            .await;
+            ErrorKey::GoogleNotVerified
+        }
+        None => {
+            audit(
+                &st.db,
+                None,
+                "login.failed",
+                "user",
+                None,
+                "google login non-member",
+            )
+            .await;
+            ErrorKey::GoogleNotMember
+        }
+    }))
+}
+
+pub(super) async fn google_native_exchange(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Json(req): Json<GoogleNativeExchangeReq>,
+) -> AppResult<(CookieJar, Json<Value>)> {
+    let lang = visitor_lang(&headers);
+    let raw_exchange = req.exchange.trim();
+    let raw_verifier = req.native_verifier.trim();
+    if raw_exchange.len() != 48 || raw_verifier.len() != 48 {
+        return Err(bad(lang, ErrorKey::ChallengeMismatch));
+    }
+    let state_json: Option<String> = sqlx::query_scalar(
+        "DELETE FROM auth_challenges
+         WHERE id = $1 AND kind = 'google_native' AND created_at >= $2
+         RETURNING state",
+    )
+    .bind(hash_token(raw_exchange))
+    .bind(minutes_ago(2))
+    .fetch_optional(&st.db)
+    .await?;
+    let Some(state_json) = state_json else {
+        return Err(bad(lang, ErrorKey::VerificationExpired));
+    };
+    let payload: GoogleNativeChallenge =
+        serde_json::from_str(&state_json).map_err(|_| bad(lang, ErrorKey::GoogleAuthFailed))?;
+    let provided_hash = hash_token(raw_verifier);
+    let hashes_match = provided_hash.len() == payload.nonce_hash.len()
+        && provided_hash
+            .as_bytes()
+            .iter()
+            .zip(payload.nonce_hash.as_bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    if !hashes_match {
+        return Err(bad(lang, ErrorKey::ChallengeMismatch));
+    }
+
+    match payload.mode.as_str() {
+        "link" => {
+            let Some(sess_token) =
+                extract_session_token(&headers, st.cfg.secure_cookies()).filter(|t| t.len() == 48)
+            else {
+                return Err(bad(lang, ErrorKey::ChallengeMismatch));
+            };
+            let session_hash = hash_token(&sess_token);
+            if !crate::security::evaluate_session_alive_and_lock_checked(&st, &session_hash).await?
+            {
+                return Err(bad(lang, ErrorKey::ChallengeMismatch));
+            }
+            let sess_row: Option<(i64, String)> = sqlx::query_as(
+                "SELECT u.id, u.email
+                 FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token = $1
+                   AND s.expires_at > $2
+                   AND s.locked_at IS NULL
+                   AND u.status IN ('active', 'pending')",
+            )
+            .bind(&session_hash)
+            .bind(now())
+            .fetch_optional(&st.db)
+            .await?;
+            let Some((sess_uid, sess_email)) = sess_row else {
+                return Err(bad(lang, ErrorKey::ChallengeMismatch));
+            };
+            if payload.user_id != Some(sess_uid) {
+                return Err(bad(lang, ErrorKey::ChallengeMismatch));
+            }
+            match perform_google_link(
+                &st,
+                sess_uid,
+                &sess_email,
+                &payload.google_sub,
+                &payload.google_email,
+            )
+            .await?
+            {
+                GoogleLinkOutcome::Linked => Ok((
+                    jar,
+                    Json(json!({
+                        "ok": true,
+                        "linked": true,
+                        "google_email": payload.google_email,
+                    })),
+                )),
+                GoogleLinkOutcome::EmailMismatch => Err(bad(lang, ErrorKey::GoogleEmailMismatch)),
+                GoogleLinkOutcome::Disabled => Err(forbidden(lang, ErrorKey::AuthDisabled)),
+                GoogleLinkOutcome::AlreadyLinked => Err(bad(lang, ErrorKey::GoogleAlreadyLinked)),
+            }
+        }
+        "login" => {
+            match perform_google_login(&st, "/", &payload.google_sub, &payload.google_email).await?
+            {
+                GoogleLoginOutcome::Authenticated { uid } => {
+                    let jar = create_session(&st, jar, uid, false).await?;
+                    audit(
+                        &st.db,
+                        Some(uid),
+                        "login.google",
+                        "user",
+                        Some(uid),
+                        "native",
+                    )
+                    .await;
+                    Ok((jar, Json(json!({ "ok": true, "mfa_required": false }))))
+                }
+                GoogleLoginOutcome::TotpRequired { challenge } => {
+                    let jar = jar.add(build_ephemeral_cookie(
+                        st.cfg.secure_cookies(),
+                        GOOGLE_TOTP_COOKIE,
+                        GOOGLE_TOTP_COOKIE_SECURE,
+                        challenge.clone(),
+                        600,
+                    ));
+                    Ok((
+                        jar,
+                        Json(json!({
+                            "ok": true,
+                            "mfa_required": true,
+                            "challenge_id": challenge,
+                        })),
+                    ))
+                }
+                GoogleLoginOutcome::Error(key) => Err(bad(lang, key)),
+            }
+        }
+        _ => Err(bad(lang, ErrorKey::GoogleAuthFailed)),
     }
 }
 
@@ -452,96 +888,29 @@ async fn handle_link_callback(
         ));
     }
 
-    if !identity.email.eq_ignore_ascii_case(&sess_email) {
-        audit(
-            &st.db,
-            Some(sess_uid),
-            "google.link_failed",
-            "user",
-            Some(sess_uid),
-            "email mismatch",
-        )
-        .await;
-        return Ok(redirect_err(
+    match perform_google_link(st, sess_uid, &sess_email, &identity.sub, &identity.email).await? {
+        GoogleLinkOutcome::Linked => {
+            let target = append_query_param(
+                &safe_redirect(Some(&row.redirect_to), "/me?section=security"),
+                "google",
+                "linked",
+            );
+            Ok((jar, Redirect::to(&target)))
+        }
+        GoogleLinkOutcome::EmailMismatch => Ok(redirect_err(
             jar,
             err_base,
             ErrorKey::GoogleEmailMismatch.code(),
-        ));
-    }
-
-    let mut tx = st.db.begin().await?;
-    let user_status: Option<String> =
-        sqlx::query_scalar("SELECT status FROM users WHERE id = $1 FOR UPDATE")
-            .bind(sess_uid)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if !matches!(user_status.as_deref(), Some("active" | "pending")) {
-        return Ok(redirect_err(jar, err_base, ErrorKey::AuthDisabled.code()));
-    }
-
-    let existing_owner: Option<i64> = sqlx::query_scalar(
-        "SELECT user_id FROM oauth_accounts WHERE provider = 'google' AND provider_user_id = $1 FOR UPDATE",
-    )
-    .bind(&identity.sub)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if existing_owner.is_some_and(|other| other != sess_uid) {
-        return Ok(redirect_err(
+        )),
+        GoogleLinkOutcome::Disabled => {
+            Ok(redirect_err(jar, err_base, ErrorKey::AuthDisabled.code()))
+        }
+        GoogleLinkOutcome::AlreadyLinked => Ok(redirect_err(
             jar,
             err_base,
             ErrorKey::GoogleAlreadyLinked.code(),
-        ));
+        )),
     }
-
-    if let Err(err) = sqlx::query(
-        "INSERT INTO oauth_accounts (user_id, provider, provider_user_id, email, created_at)
-         VALUES ($1, 'google', $2, $3, $4)
-         ON CONFLICT (user_id, provider) DO UPDATE
-           SET provider_user_id = EXCLUDED.provider_user_id,
-               email = EXCLUDED.email",
-    )
-    .bind(sess_uid)
-    .bind(&identity.sub)
-    .bind(&identity.email)
-    .bind(now())
-    .execute(&mut *tx)
-    .await
-    {
-        if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
-            return Ok(redirect_err(
-                jar,
-                err_base,
-                ErrorKey::GoogleAlreadyLinked.code(),
-            ));
-        }
-        return Err(err.into());
-    }
-    sqlx::query("DELETE FROM password_reset_tokens WHERE user_id = $1")
-        .bind(sess_uid)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM auth_challenges WHERE user_id = $1 AND kind = 'google_totp'")
-        .bind(sess_uid)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-
-    audit(
-        &st.db,
-        Some(sess_uid),
-        "google.link",
-        "user",
-        Some(sess_uid),
-        "",
-    )
-    .await;
-
-    let target = append_query_param(
-        &safe_redirect(Some(&row.redirect_to), "/me?section=security"),
-        "google",
-        "linked",
-    );
-    Ok((jar, Redirect::to(&target)))
 }
 
 async fn handle_login_callback(
@@ -550,133 +919,24 @@ async fn handle_login_callback(
     row: &OAuthStateRow,
     identity: &crate::google_oauth::GoogleIdentity,
 ) -> AppResult<(CookieJar, Redirect)> {
-    let linked: Option<(i64, String, String, i64)> = sqlx::query_as(
-        "SELECT oa.user_id, u.email, u.status, u.totp_enabled
-         FROM oauth_accounts oa
-         JOIN users u ON u.id = oa.user_id
-         WHERE oa.provider = 'google' AND oa.provider_user_id = $1",
-    )
-    .bind(&identity.sub)
-    .fetch_optional(&st.db)
-    .await?;
-
-    if let Some((uid, user_email, status, totp_enabled)) = linked {
-        if !matches!(status.as_str(), "active" | "pending") {
-            audit(
-                &st.db,
-                None,
-                "login.failed",
-                "user",
-                Some(uid),
-                "google login account disabled",
-            )
-            .await;
-            return Ok(redirect_err(jar, "/login", ErrorKey::AuthDisabled.code()));
+    let target = safe_redirect(Some(&row.redirect_to), "/");
+    match perform_google_login(st, &target, &identity.sub, &identity.email).await? {
+        GoogleLoginOutcome::Authenticated { uid } => {
+            let jar = create_session(st, jar, uid, false).await?;
+            audit(&st.db, Some(uid), "login.google", "user", Some(uid), "").await;
+            Ok((jar, Redirect::to(&target)))
         }
-        if !user_email.eq_ignore_ascii_case(&identity.email) {
-            audit(
-                &st.db,
-                None,
-                "login.failed",
-                "user",
-                Some(uid),
-                "google email mismatch",
-            )
-            .await;
-            return Ok(redirect_err(
-                jar,
-                "/login",
-                ErrorKey::GoogleEmailMismatch.code(),
-            ));
-        }
-        let target = safe_redirect(Some(&row.redirect_to), "/");
-        if totp_enabled == 1 {
-            let raw_challenge = random_token(48);
-            let state_json = json!({ "redirect": target, "attempts": 0 }).to_string();
-            let mut tx = st.db.begin().await?;
-            sqlx::query(
-                "DELETE FROM auth_challenges WHERE (user_id = $1 AND kind = 'google_totp') OR created_at < $2",
-            )
-            .bind(uid)
-            .bind(minutes_ago(10))
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "INSERT INTO auth_challenges (id, user_id, kind, state, created_at)
-                 VALUES ($1, $2, 'google_totp', $3, $4)",
-            )
-            .bind(hash_token(&raw_challenge))
-            .bind(uid)
-            .bind(state_json)
-            .bind(now())
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
+        GoogleLoginOutcome::TotpRequired { challenge } => {
             let jar = jar.add(build_ephemeral_cookie(
                 st.cfg.secure_cookies(),
                 GOOGLE_TOTP_COOKIE,
                 GOOGLE_TOTP_COOKIE_SECURE,
-                raw_challenge,
+                challenge,
                 600,
             ));
-            return Ok((jar, Redirect::to("/login?google_totp=1")));
+            Ok((jar, Redirect::to("/login?google_totp=1")))
         }
-        let jar = create_session(st, jar, uid, false).await?;
-        audit(&st.db, Some(uid), "login.google", "user", Some(uid), "").await;
-        return Ok((jar, Redirect::to(&target)));
-    }
-
-    let member: Option<(i64, String)> =
-        sqlx::query_as("SELECT id, status FROM users WHERE email = $1")
-            .bind(&identity.email)
-            .fetch_optional(&st.db)
-            .await?;
-
-    match member {
-        Some((uid, status)) if status == "disabled" => {
-            audit(
-                &st.db,
-                None,
-                "login.failed",
-                "user",
-                Some(uid),
-                "account disabled",
-            )
-            .await;
-            Ok(redirect_err(jar, "/login", ErrorKey::AuthDisabled.code()))
-        }
-        Some((uid, _)) => {
-            audit(
-                &st.db,
-                None,
-                "login.failed",
-                "user",
-                Some(uid),
-                "google account not verified",
-            )
-            .await;
-            Ok(redirect_err(
-                jar,
-                "/login",
-                ErrorKey::GoogleNotVerified.code(),
-            ))
-        }
-        None => {
-            audit(
-                &st.db,
-                None,
-                "login.failed",
-                "user",
-                None,
-                "google login non-member",
-            )
-            .await;
-            Ok(redirect_err(
-                jar,
-                "/login",
-                ErrorKey::GoogleNotMember.code(),
-            ))
-        }
+        GoogleLoginOutcome::Error(key) => Ok(redirect_err(jar, "/login", key.code())),
     }
 }
 
@@ -829,6 +1089,17 @@ pub(super) async fn google_unlink(
     tx.commit().await?;
     crate::stream::revoke_other_sessions(u.id, &u.session_id);
     audit(&st.db, Some(u.id), "google.unlink", "user", Some(u.id), "").await;
+    super::notify_security_event(
+        &st,
+        u.id,
+        "google_unlinked",
+        ("安全提醒：已解除 Google 账号绑定", "Security alert: Google account unlinked"),
+        (
+            "您的账号已解除 Google 登录绑定，其他设备已登出。如非本人操作，请立即联系管理员。",
+            "Your Google account link was removed and other sessions were signed out. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -879,6 +1150,8 @@ pub(super) async fn google_totp_status(
 #[derive(Deserialize)]
 pub(super) struct GoogleTotpCompleteReq {
     code: String,
+    #[serde(default)]
+    challenge_id: Option<String>,
 }
 
 pub(super) async fn google_totp_complete(
@@ -898,6 +1171,12 @@ pub(super) async fn google_totp_complete(
         GOOGLE_TOTP_COOKIE,
         GOOGLE_TOTP_COOKIE_SECURE,
     )
+    .or_else(|| {
+        req.challenge_id
+            .as_deref()
+            .map(str::trim)
+            .map(ToString::to_string)
+    })
     .filter(|t| t.len() == 48) else {
         return Err(bad(lang, ErrorKey::VerificationExpired));
     };
@@ -1076,9 +1355,6 @@ pub(super) async fn password_reset_complete(
     Json(req): Json<PasswordResetCompleteReq>,
 ) -> AppResult<(CookieJar, Json<Value>)> {
     let lang = visitor_lang(&headers);
-    if req.new_password.chars().count() < 10 {
-        return Err(bad(lang, ErrorKey::PasswordTooShort));
-    }
     if req.new_password.len() > super::MAX_PASSWORD_BYTES {
         return Err(bad(lang, ErrorKey::PasswordTooLong));
     }
@@ -1093,8 +1369,8 @@ pub(super) async fn password_reset_complete(
     };
     let token_hash = hash_token(&raw);
 
-    let precheck: Option<(i64, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT u.id, u.email, u.status, oa.email
+    let precheck: Option<(i64, String, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT u.id, u.name, u.email, u.phone, u.status, oa.email
          FROM password_reset_tokens t
          JOIN users u ON u.id = t.user_id
          LEFT JOIN oauth_accounts oa ON oa.user_id = u.id AND oa.provider = 'google'
@@ -1105,7 +1381,7 @@ pub(super) async fn password_reset_complete(
     .fetch_optional(&st.db)
     .await?;
 
-    let Some((_uid, pre_email, pre_status, pre_oa_email)) = precheck else {
+    let Some((_uid, pre_name, pre_email, pre_phone, pre_status, pre_oa_email)) = precheck else {
         return Err(bad(lang, ErrorKey::PasswordResetInvalid));
     };
     if !matches!(pre_status.as_str(), "active" | "pending") {
@@ -1118,7 +1394,17 @@ pub(super) async fn password_reset_complete(
         return Err(bad(lang, ErrorKey::GoogleNotVerified));
     }
 
-    let new_hash = hash_password_async(req.new_password).await?;
+    let normalized_pw = crate::password_policy::validate_new_password(
+        &req.new_password,
+        &crate::password_policy::PasswordContext {
+            email: &pre_email,
+            name: &pre_name,
+            phone: &pre_phone,
+        },
+    )
+    .map_err(|key| bad(lang, key))?;
+
+    let new_hash = hash_password_async(normalized_pw).await?;
     let mut tx = st.db.begin().await?;
     let consumed: Option<i64> = sqlx::query_scalar(
         "DELETE FROM password_reset_tokens
@@ -1181,5 +1467,16 @@ pub(super) async fn password_reset_complete(
 
     let jar = clear_pending_auth_cookies(jar);
     audit(&st.db, Some(uid), "password.reset", "user", Some(uid), "").await;
+    super::notify_security_event(
+        &st,
+        uid,
+        "password_reset",
+        ("安全提醒：密码已重设", "Security alert: Password reset"),
+        (
+            "您的账号已通过 Google 验证完成密码重设，所有旧会话已登出。如非本人操作，请立即联系管理员。",
+            "Your password was reset via Google verification and all previous sessions were signed out. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
     Ok((jar, Json(json!({ "ok": true }))))
 }

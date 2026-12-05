@@ -312,6 +312,15 @@ async fn google_link_requires_matching_email_and_allows_invited_member_signin() 
     let (app, st) = setup_with_google(&mock_url, false).await;
 
     let admin_cookie = login(&st, "admin@example.org").await;
+    let accept_terms = call(
+        &app,
+        Method::POST,
+        "/api/auth/terms",
+        Some(&admin_cookie),
+        Some(json!({ "accepted": true })),
+    )
+    .await;
+    assert_eq!(accept_terms.status, StatusCode::OK, "{}", accept_terms.json);
     let inv = call(
         &app,
         Method::POST,
@@ -724,7 +733,7 @@ async fn forgot_password_requires_verified_google_account() {
     assert_eq!(short_res.json["code"], "PASSWORD_TOO_SHORT");
 
     // Valid new password succeeds, revokes prior sessions, and cannot be replayed.
-    let new_pw = "NewGraceRide2026!";
+    let new_pw = "MapleLanternBridge2026!";
     let done_res = call(
         &app,
         Method::POST,
@@ -784,7 +793,7 @@ async fn google_login_enforces_totp_when_enabled() {
 
     sqlx::query(
         "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at, terms_version)
-         VALUES ('Member TOTP', 'member@example.org', '0123450002', '', 'active', $1, $2, app_now(), 3)",
+         VALUES ('Member TOTP', 'member@example.org', '0123450002', '', 'active', $1, $2, app_now(), 4)",
     )
     .bind(grace_ride::routes::auth::hash_password(PW).unwrap())
     .bind(uuid::Uuid::new_v4().to_string())
@@ -984,7 +993,7 @@ async fn security_audit_regressions_recent_signin_locked_link_and_recovery() {
 
     let pw_uid: i64 = sqlx::query_scalar(
         "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at, terms_version)
-         VALUES ('PW Only', 'pwonly@example.org', '0123450003', '', 'active', $1, $2, app_now(), 3)
+         VALUES ('PW Only', 'pwonly@example.org', '0123450003', '', 'active', $1, $2, app_now(), 4)
          RETURNING id",
     )
     .bind(grace_ride::routes::auth::hash_password(PW).unwrap())
@@ -1060,7 +1069,7 @@ async fn security_audit_regressions_recent_signin_locked_link_and_recovery() {
     // 3. Fresh session with strong factor (TOTP) and mfa_ok=false gets MFA_REQUIRED on require_recent_sign_in.
     let mfa_uid: i64 = sqlx::query_scalar(
         "INSERT INTO users (name, email, phone, roles, status, password_hash, totp_enabled, webauthn_uuid, terms_accepted_at, terms_version)
-         VALUES ('MFA User', 'mfauser@example.org', '0123450004', '', 'active', $1, 1, $2, app_now(), 3)
+         VALUES ('MFA User', 'mfauser@example.org', '0123450004', '', 'active', $1, 1, $2, app_now(), 4)
          RETURNING id",
     )
     .bind(grace_ride::routes::auth::hash_password(PW).unwrap())
@@ -1122,6 +1131,15 @@ async fn security_audit_regressions_recent_signin_locked_link_and_recovery() {
     .await
     .unwrap();
     let admin_cookie = login(&st, "admin@example.org").await;
+    let accept_terms = call(
+        &app,
+        Method::POST,
+        "/api/auth/terms",
+        Some(&admin_cookie),
+        Some(json!({ "accepted": true })),
+    )
+    .await;
+    assert_eq!(accept_terms.status, StatusCode::OK, "{}", accept_terms.json);
     let approve = call(
         &app,
         Method::POST,
@@ -1215,7 +1233,7 @@ async fn deep_audit_hardening_atomic_totp_lifecycle_and_password_cap() {
 
     let uid: i64 = sqlx::query_scalar(
         "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at, terms_version)
-         VALUES ('Hardened User', 'hardened@example.org', '0123450010', '', 'active', $1, $2, app_now(), 3)
+         VALUES ('Hardened User', 'hardened@example.org', '0123450010', '', 'active', $1, $2, app_now(), 4)
          RETURNING id",
     )
     .bind(grace_ride::routes::auth::hash_password(PW).unwrap())
@@ -1599,7 +1617,7 @@ async fn deep_audit_hardening_atomic_totp_lifecycle_and_password_cap() {
     // 5. Idle-locked session (last_seen_at overdue while locked_at IS NULL) is blocked from finishing Google link.
     let idle_uid: i64 = sqlx::query_scalar(
         "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at, terms_version)
-         VALUES ('Idle Linker', 'idlelink@example.org', '0123450011', '', 'active', $1, $2, app_now(), 3)
+         VALUES ('Idle Linker', 'idlelink@example.org', '0123450011', '', 'active', $1, $2, app_now(), 4)
          RETURNING id",
     )
     .bind(grace_ride::routes::auth::hash_password(PW).unwrap())
@@ -1655,6 +1673,160 @@ async fn deep_audit_hardening_atomic_totp_lifecycle_and_password_cap() {
             .await
             .unwrap();
     assert_eq!(idle_links, 0);
+
+    h.abort();
+}
+
+#[tokio::test]
+async fn native_google_login_link_exchange_and_replay_rejection() {
+    let (mock_url, mock_id, h) = start_mock_google(MockGoogleIdentity {
+        sub: "google-sub-native-1".into(),
+        email: "member@example.org".into(),
+        email_verified: true,
+        fail_token: false,
+    })
+    .await;
+    let (app, st) = setup_with_google(&mock_url, true).await;
+
+    // 1. Native link start -> callback -> graceride://auth/google?exchange=... -> /native/exchange.
+    let member_ck = login_mfa(&st, "member@example.org", true).await;
+    let link_start = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/link/start",
+        Some(&member_ck),
+        Some(json!({ "client": "native" })),
+    )
+    .await;
+    assert_eq!(link_start.status, StatusCode::OK, "{}", link_start.json);
+    let link_verifier = link_start.json["native_verifier"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(link_verifier.len() >= 16);
+    let link_state = query_param(link_start.json["url"].as_str().unwrap(), "state").unwrap();
+
+    let (status, _hdrs, loc) = get_redirect(
+        &app,
+        &format!("/api/auth/google/callback?code=c_link&state={link_state}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(
+        loc.starts_with("graceride://auth/google?exchange="),
+        "loc={loc}"
+    );
+    let link_exchange = query_param(&loc, "exchange").unwrap();
+
+    // Missing or wrong verifier is rejected with CHALLENGE_MISMATCH and does not link.
+    let bad_ex = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/native/exchange",
+        Some(&member_ck),
+        Some(json!({ "exchange": link_exchange, "native_verifier": "wrong-verifier" })),
+    )
+    .await;
+    assert_eq!(bad_ex.status, StatusCode::BAD_REQUEST, "{}", bad_ex.json);
+    assert_eq!(bad_ex.json["code"], "CHALLENGE_MISMATCH");
+
+    // Re-run link flow cleanly and exchange with the matching verifier.
+    let link_start2 = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/link/start",
+        Some(&member_ck),
+        Some(json!({ "client": "native" })),
+    )
+    .await;
+    assert_eq!(link_start2.status, StatusCode::OK, "{}", link_start2.json);
+    let link_verifier2 = link_start2.json["native_verifier"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let link_state2 = query_param(link_start2.json["url"].as_str().unwrap(), "state").unwrap();
+    let (_, _, loc2) = get_redirect(
+        &app,
+        &format!("/api/auth/google/callback?code=c_link2&state={link_state2}"),
+        None,
+    )
+    .await;
+    let link_exchange2 = query_param(&loc2, "exchange").unwrap();
+    let ok_link = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/native/exchange",
+        Some(&member_ck),
+        Some(json!({ "exchange": link_exchange2, "native_verifier": link_verifier2 })),
+    )
+    .await;
+    assert_eq!(ok_link.status, StatusCode::OK, "{}", ok_link.json);
+    assert_eq!(ok_link.json["linked"], true);
+    assert_eq!(ok_link.json["google_email"], "member@example.org");
+
+    // 2. Native login start -> callback -> graceride://auth/google?exchange=... -> /native/exchange -> session.
+    {
+        let g = mock_id.lock().unwrap();
+        assert_eq!(g.email, "member@example.org");
+    }
+    let login_start = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/start",
+        None,
+        Some(json!({ "purpose": "login", "client": "native", "email": "member@example.org" })),
+    )
+    .await;
+    assert_eq!(login_start.status, StatusCode::OK, "{}", login_start.json);
+    let login_verifier = login_start.json["native_verifier"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let login_state = query_param(login_start.json["url"].as_str().unwrap(), "state").unwrap();
+
+    let (lstatus, lhdrs, lloc) = get_redirect(
+        &app,
+        &format!("/api/auth/google/callback?code=c_login&state={login_state}"),
+        None,
+    )
+    .await;
+    assert_eq!(lstatus, StatusCode::SEE_OTHER);
+    assert!(
+        lloc.starts_with("graceride://auth/google?exchange="),
+        "lloc={lloc}"
+    );
+    assert!(cookie_value(&lhdrs, "gr_session").is_none());
+    let login_exchange = query_param(&lloc, "exchange").unwrap();
+
+    let ok_login = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/native/exchange",
+        None,
+        Some(json!({ "exchange": login_exchange, "native_verifier": login_verifier })),
+    )
+    .await;
+    assert_eq!(ok_login.status, StatusCode::OK, "{}", ok_login.json);
+    assert_eq!(ok_login.json["mfa_required"], false);
+    let session_ck =
+        cookie_value(&ok_login.headers, "gr_session").expect("native exchange sets gr_session");
+    let me = call(&app, Method::GET, "/api/auth/me", Some(&session_ck), None).await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(me.json["email"], "member@example.org");
+    assert_eq!(me.json["google_verified"], true);
+
+    // 3. Replaying the single-use exchange code is rejected with VERIFICATION_EXPIRED.
+    let replay = call(
+        &app,
+        Method::POST,
+        "/api/auth/google/native/exchange",
+        None,
+        Some(json!({ "exchange": login_exchange, "native_verifier": login_verifier })),
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::BAD_REQUEST, "{}", replay.json);
+    assert_eq!(replay.json["code"], "VERIFICATION_EXPIRED");
 
     h.abort();
 }

@@ -41,7 +41,7 @@ export default {
   setupPasswordTitle: '设置登入密码',
   newPassword: '新密码',
   confirmPassword: '确认新密码',
-  passwordMinHint: '至少 10 个字符',
+  passwordMinHint: '至少 15 个字符（建议使用短语，允许空格，无需强制符号）',
   passwordsDoNotMatch: '两次输入的密码不一致。',
   savePassword: '保存密码',
   passwordSaved: '密码已保存',

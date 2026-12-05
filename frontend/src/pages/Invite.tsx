@@ -10,7 +10,7 @@ import { SwipeBackGesture } from '../components/BackNavigation';
 import { PublicDisplayBar } from '../components/AppChrome';
 import { TermsOptIn, TermsText } from '../components/Terms';
 import TurnstileWidget from '../components/TurnstileWidget';
-import { Button, ErrorBox, Field, Notice, Spinner, useAction, useConfirm } from '../components/ui';
+import { Button, ErrorBox, Field, Notice, PasswordInput, Spinner, useAction, useConfirm } from '../components/ui';
 import { nativeInviteHandoff } from '../androidInviteHandoff';
 import { detectInAppBrowser, inAppBrowserName } from '../inAppBrowser';
 import { useTurnstile } from '../turnstile';
@@ -214,7 +214,7 @@ export default function Invite() {
 
   const saveInvitePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 10) {
+    if (Array.from(newPassword).length < 15) {
       setPwValidationErr(apiMessage({ code: 'PASSWORD_TOO_SHORT' }, 'network'));
       return;
     }
@@ -468,11 +468,10 @@ export default function Invite() {
               <form className="stack-sm" onSubmit={saveInvitePassword}>
                 <div className="bold">{t('setupPasswordTitle')}</div>
                 <Field label={t('newPassword')} hint={t('passwordMinHint')}>
-                  <input
+                  <PasswordInput
                     className="input"
-                    type="password"
                     autoComplete="new-password"
-                    minLength={10}
+                    minLength={15}
                     required
                     value={newPassword}
                     onChange={(e) => {
@@ -482,11 +481,10 @@ export default function Invite() {
                   />
                 </Field>
                 <Field label={t('confirmPassword')}>
-                  <input
+                  <PasswordInput
                     className="input"
-                    type="password"
                     autoComplete="new-password"
-                    minLength={10}
+                    minLength={15}
                     required
                     value={confirmPassword}
                     onChange={(e) => {

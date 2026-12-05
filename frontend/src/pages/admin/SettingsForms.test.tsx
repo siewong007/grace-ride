@@ -116,6 +116,8 @@ describe('Settings forms', () => {
       expect(mocks.put).toHaveBeenCalledWith('/admin/settings/system', {
         audit_retention_days: 365,
         chat_retention_days: 180,
+        inactive_account_retention_days: 0,
+        ride_history_retention_days: 0,
         max_live_drivers: 10,
         session_timeout_mins: 15,
       }),

@@ -25,6 +25,7 @@
 		D6DD5B5DD00C42BD3242934F /* ImageUploadPrep.swift */ = {isa = PBXBuildFile; fileRef = 34995A6D5B5F177D94FE75A7 /* ImageUploadPrep.swift */; };
 		40F10F34BBE6756958A1B38D /* LiveTripLocationManager.swift */ = {isa = PBXBuildFile; fileRef = B15C7B8F36B3097AD4C8B131 /* LiveTripLocationManager.swift */; };
 		350503821A98340B202E1D0B /* PasskeyAuthManager.swift */ = {isa = PBXBuildFile; fileRef = 8AD9424BAFB04383A9F37DAF /* PasskeyAuthManager.swift */; };
+		6611A0010000000000000001 /* GoogleAuthManager.swift */ = {isa = PBXBuildFile; fileRef = 6611B0010000000000000001 /* GoogleAuthManager.swift */; };
 		597CE06F3B70356ABC8AB181 /* QrCodeTools.swift */ = {isa = PBXBuildFile; fileRef = C166B719B68B1D15415ED8E3 /* QrCodeTools.swift */; };
 		D4302468D82BF7EB68EC1140 /* AuthScreens.swift */ = {isa = PBXBuildFile; fileRef = B1EB34F668AE7A4F8EFFEF54 /* AuthScreens.swift */; };
 		2FBA6E94DB41F4D2AE7763E3 /* CostsAndNotificationsScreens.swift */ = {isa = PBXBuildFile; fileRef = 5B07A400DFDB1444946D9BEA /* CostsAndNotificationsScreens.swift */; };
@@ -33,6 +34,11 @@
 		AC26489E55936B99B185D9AD /* HomeScreen.swift */ = {isa = PBXBuildFile; fileRef = 51AAD3DBE20331AA710353F0 /* HomeScreen.swift */; };
 		B847DE85A49469D78C70E58B /* AvatarStudioScreens.swift */ = {isa = PBXBuildFile; fileRef = F7CF624595CCFB419611E6DD /* AvatarStudioScreens.swift */; };
 		6AF1E6E66E8BC79322576949 /* ProfileAndSubScreens.swift */ = {isa = PBXBuildFile; fileRef = FE9E30EFCC50BA200B3B0E2E /* ProfileAndSubScreens.swift */; };
+		6622A0010000000000000001 /* PublicFlowScreens.swift */ = {isa = PBXBuildFile; fileRef = 6622B0010000000000000001 /* PublicFlowScreens.swift */; };
+		6622A0010000000000000002 /* FamilyScreen.swift */ = {isa = PBXBuildFile; fileRef = 6622B0010000000000000002 /* FamilyScreen.swift */; };
+		6622A0010000000000000003 /* FinanceScreens.swift */ = {isa = PBXBuildFile; fileRef = 6622B0010000000000000003 /* FinanceScreens.swift */; };
+		6622A0010000000000000004 /* HelpAndReportScreens.swift */ = {isa = PBXBuildFile; fileRef = 6622B0010000000000000004 /* HelpAndReportScreens.swift */; };
+		6633A0010000000000000001 /* GraceRideUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6633B0010000000000000001 /* GraceRideUITests.swift */; };
 		EF66CAF9E23262ACCD5EFF2B /* RideDetailAndChatScreens.swift */ = {isa = PBXBuildFile; fileRef = CADF5C65051902D7FA735B0F /* RideDetailAndChatScreens.swift */; };
 		29683658C7B210EAF4931C56 /* RidesAndWizardScreens.swift */ = {isa = PBXBuildFile; fileRef = A9F23AAC28F390FC189A85F0 /* RidesAndWizardScreens.swift */; };
 		8A1DF745DE21B0E37418FD2B /* GraceRideWidget.swift */ = {isa = PBXBuildFile; fileRef = 57A064D5C42F282B007CC412 /* GraceRideWidget.swift */; };
@@ -55,6 +61,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 5FA24ACBC35A697ADCD947BA;
 			remoteInfo = GraceRideWidgetExtension;
+		};
+		6633F0040000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1E8D267BB15946287A8A01F8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BF698598AD04FBAE79799322;
+			remoteInfo = GraceRide;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -91,6 +104,7 @@
 		34995A6D5B5F177D94FE75A7 /* ImageUploadPrep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ImageUploadPrep.swift"; path = "GraceRide/Platform/ImageUploadPrep.swift"; sourceTree = SOURCE_ROOT; };
 		B15C7B8F36B3097AD4C8B131 /* LiveTripLocationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LiveTripLocationManager.swift"; path = "GraceRide/Platform/LiveTripLocationManager.swift"; sourceTree = SOURCE_ROOT; };
 		8AD9424BAFB04383A9F37DAF /* PasskeyAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PasskeyAuthManager.swift"; path = "GraceRide/Platform/PasskeyAuthManager.swift"; sourceTree = SOURCE_ROOT; };
+		6611B0010000000000000001 /* GoogleAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GoogleAuthManager.swift"; path = "GraceRide/Platform/GoogleAuthManager.swift"; sourceTree = SOURCE_ROOT; };
 		C166B719B68B1D15415ED8E3 /* QrCodeTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QrCodeTools.swift"; path = "GraceRide/Platform/QrCodeTools.swift"; sourceTree = SOURCE_ROOT; };
 		B1EB34F668AE7A4F8EFFEF54 /* AuthScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AuthScreens.swift"; path = "GraceRide/Screens/Auth/AuthScreens.swift"; sourceTree = SOURCE_ROOT; };
 		5B07A400DFDB1444946D9BEA /* CostsAndNotificationsScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CostsAndNotificationsScreens.swift"; path = "GraceRide/Screens/CostsAndNotifications/CostsAndNotificationsScreens.swift"; sourceTree = SOURCE_ROOT; };
@@ -99,6 +113,11 @@
 		51AAD3DBE20331AA710353F0 /* HomeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeScreen.swift"; path = "GraceRide/Screens/Home/HomeScreen.swift"; sourceTree = SOURCE_ROOT; };
 		F7CF624595CCFB419611E6DD /* AvatarStudioScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AvatarStudioScreens.swift"; path = "GraceRide/Screens/Profile/AvatarStudioScreens.swift"; sourceTree = SOURCE_ROOT; };
 		FE9E30EFCC50BA200B3B0E2E /* ProfileAndSubScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProfileAndSubScreens.swift"; path = "GraceRide/Screens/Profile/ProfileAndSubScreens.swift"; sourceTree = SOURCE_ROOT; };
+		6622B0010000000000000001 /* PublicFlowScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PublicFlowScreens.swift"; path = "GraceRide/Screens/Public/PublicFlowScreens.swift"; sourceTree = SOURCE_ROOT; };
+		6622B0010000000000000002 /* FamilyScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FamilyScreen.swift"; path = "GraceRide/Screens/Profile/FamilyScreen.swift"; sourceTree = SOURCE_ROOT; };
+		6622B0010000000000000003 /* FinanceScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FinanceScreens.swift"; path = "GraceRide/Screens/Finance/FinanceScreens.swift"; sourceTree = SOURCE_ROOT; };
+		6622B0010000000000000004 /* HelpAndReportScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HelpAndReportScreens.swift"; path = "GraceRide/Screens/Help/HelpAndReportScreens.swift"; sourceTree = SOURCE_ROOT; };
+		6633B0010000000000000001 /* GraceRideUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GraceRideUITests.swift"; path = "GraceRideUITests/GraceRideUITests.swift"; sourceTree = SOURCE_ROOT; };
 		CADF5C65051902D7FA735B0F /* RideDetailAndChatScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RideDetailAndChatScreens.swift"; path = "GraceRide/Screens/Rides/RideDetailAndChatScreens.swift"; sourceTree = SOURCE_ROOT; };
 		A9F23AAC28F390FC189A85F0 /* RidesAndWizardScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RidesAndWizardScreens.swift"; path = "GraceRide/Screens/Rides/RidesAndWizardScreens.swift"; sourceTree = SOURCE_ROOT; };
 		57A064D5C42F282B007CC412 /* GraceRideWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GraceRideWidget.swift"; path = "GraceRideWidget/GraceRideWidget.swift"; sourceTree = SOURCE_ROOT; };
@@ -116,6 +135,7 @@
 		A1B2C3D4E5F6012345678903 /* GraceRide.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "GraceRide.Release.entitlements"; path = "GraceRide/Resources/GraceRide.Release.entitlements"; sourceTree = SOURCE_ROOT; };
 		E1EB9376230DAF8BE2FE8D55 /* GraceRide.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GraceRide.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		78090CBEC2E7EA4E59560055 /* GraceRideWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GraceRideWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		6633E0010000000000000001 /* GraceRideUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GraceRideUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -132,6 +152,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				CD396004991B3F26B35F592E /* GraceRideKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6633F0020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -171,6 +198,7 @@
 				34995A6D5B5F177D94FE75A7 /* ImageUploadPrep.swift */,
 				B15C7B8F36B3097AD4C8B131 /* LiveTripLocationManager.swift */,
 				8AD9424BAFB04383A9F37DAF /* PasskeyAuthManager.swift */,
+				6611B0010000000000000001 /* GoogleAuthManager.swift */,
 				C166B719B68B1D15415ED8E3 /* QrCodeTools.swift */,
 			);
 			name = "Platform";
@@ -233,9 +261,34 @@
 			isa = PBXGroup;
 			children = (
 				F7CF624595CCFB419611E6DD /* AvatarStudioScreens.swift */,
+				6622B0010000000000000002 /* FamilyScreen.swift */,
 				FE9E30EFCC50BA200B3B0E2E /* ProfileAndSubScreens.swift */,
 			);
 			name = "Profile";
+			sourceTree = "<group>";
+		};
+		6622C0010000000000000001 /* Public */ = {
+			isa = PBXGroup;
+			children = (
+				6622B0010000000000000001 /* PublicFlowScreens.swift */,
+			);
+			name = "Public";
+			sourceTree = "<group>";
+		};
+		6622C0010000000000000003 /* Finance */ = {
+			isa = PBXGroup;
+			children = (
+				6622B0010000000000000003 /* FinanceScreens.swift */,
+			);
+			name = "Finance";
+			sourceTree = "<group>";
+		};
+		6622C0010000000000000004 /* Help */ = {
+			isa = PBXGroup;
+			children = (
+				6622B0010000000000000004 /* HelpAndReportScreens.swift */,
+			);
+			name = "Help";
 			sourceTree = "<group>";
 		};
 		932BC238902C118F9271E746 /* Rides */ = {
@@ -254,8 +307,11 @@
 				D9B0FD45D182FEB2BD6B920F /* CostsAndNotifications */,
 				9417B7336A3DBF966E35B1BF /* Drive */,
 				A588FF1E4BE04B49CD85B7B1 /* Events */,
+				6622C0010000000000000003 /* Finance */,
+				6622C0010000000000000004 /* Help */,
 				F0D872E6B6D27D934656570D /* Home */,
 				2F6C98F078CB86422A627AF1 /* Profile */,
+				6622C0010000000000000001 /* Public */,
 				932BC238902C118F9271E746 /* Rides */,
 			);
 			name = "Screens";
@@ -293,14 +349,24 @@
 			children = (
 				E1EB9376230DAF8BE2FE8D55 /* GraceRide.app */,
 				78090CBEC2E7EA4E59560055 /* GraceRideWidgetExtension.appex */,
+				6633E0010000000000000001 /* GraceRideUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		6633C0010000000000000001 /* GraceRideUITests */ = {
+			isa = PBXGroup;
+			children = (
+				6633B0010000000000000001 /* GraceRideUITests.swift */,
+			);
+			name = "GraceRideUITests";
 			sourceTree = "<group>";
 		};
 		0D5D91345795D3093A02EE22 = {
 			isa = PBXGroup;
 			children = (
 				5F96AF6FC42AEF845C3C7915 /* GraceRide */,
+				6633C0010000000000000001 /* GraceRideUITests */,
 				4E086CA9F5F2CDAB434B7C6B /* GraceRideWidget */,
 				FE09FC8ADF379301B19F0D84 /* Products */,
 			);
@@ -351,6 +417,24 @@
 			productReference = 78090CBEC2E7EA4E59560055 /* GraceRideWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		6633D0010000000000000001 /* GraceRideUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6633F0060000000000000001 /* Build configuration list for PBXNativeTarget "GraceRideUITests" */;
+			buildPhases = (
+				6633F0010000000000000001 /* Sources */,
+				6633F0020000000000000001 /* Frameworks */,
+				6633F0030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6633F0050000000000000001 /* PBXTargetDependency */,
+			);
+			name = GraceRideUITests;
+			productName = GraceRideUITests;
+			productReference = 6633E0010000000000000001 /* GraceRideUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -366,6 +450,10 @@
 					};
 					5FA24ACBC35A697ADCD947BA = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					6633D0010000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = BF698598AD04FBAE79799322;
 					};
 				};
 			};
@@ -388,6 +476,7 @@
 			targets = (
 				BF698598AD04FBAE79799322 /* GraceRide */,
 				5FA24ACBC35A697ADCD947BA /* GraceRideWidgetExtension */,
+				6633D0010000000000000001 /* GraceRideUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -409,6 +498,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B2C3D4E5F6012345678901 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6633F0030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -437,6 +533,7 @@
 				D6DD5B5DD00C42BD3242934F /* ImageUploadPrep.swift in Sources */,
 				40F10F34BBE6756958A1B38D /* LiveTripLocationManager.swift in Sources */,
 				350503821A98340B202E1D0B /* PasskeyAuthManager.swift in Sources */,
+				6611A0010000000000000001 /* GoogleAuthManager.swift in Sources */,
 				597CE06F3B70356ABC8AB181 /* QrCodeTools.swift in Sources */,
 				D4302468D82BF7EB68EC1140 /* AuthScreens.swift in Sources */,
 				2FBA6E94DB41F4D2AE7763E3 /* CostsAndNotificationsScreens.swift in Sources */,
@@ -445,6 +542,10 @@
 				AC26489E55936B99B185D9AD /* HomeScreen.swift in Sources */,
 				B847DE85A49469D78C70E58B /* AvatarStudioScreens.swift in Sources */,
 				6AF1E6E66E8BC79322576949 /* ProfileAndSubScreens.swift in Sources */,
+				6622A0010000000000000001 /* PublicFlowScreens.swift in Sources */,
+				6622A0010000000000000002 /* FamilyScreen.swift in Sources */,
+				6622A0010000000000000003 /* FinanceScreens.swift in Sources */,
+				6622A0010000000000000004 /* HelpAndReportScreens.swift in Sources */,
 				EF66CAF9E23262ACCD5EFF2B /* RideDetailAndChatScreens.swift in Sources */,
 				29683658C7B210EAF4931C56 /* RidesAndWizardScreens.swift in Sources */,
 			);
@@ -460,6 +561,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6633F0010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6633A0010000000000000001 /* GraceRideUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -467,6 +576,11 @@
 			isa = PBXTargetDependency;
 			target = 5FA24ACBC35A697ADCD947BA /* GraceRideWidgetExtension */;
 			targetProxy = CC6037DBF2224EBBAED1C2D3 /* PBXContainerItemProxy */;
+		};
+		6633F0050000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BF698598AD04FBAE79799322 /* GraceRide */;
+			targetProxy = 6633F0040000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -612,6 +726,44 @@
 			};
 			name = Release;
 		};
+		6633F0070000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.pjstatecm.graceride.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = GraceRide;
+			};
+			name = Debug;
+		};
+		6633F0080000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.pjstatecm.graceride.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = GraceRide;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -638,6 +790,15 @@
 			buildConfigurations = (
 				CA5AF8C0076B0CAA91B5C57F /* Debug */,
 				767A0FF512D6E42C3BD5FE05 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6633F0060000000000000001 /* Build configuration list for PBXNativeTarget "GraceRideUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6633F0070000000000000001 /* Debug */,
+				6633F0080000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

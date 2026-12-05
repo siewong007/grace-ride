@@ -76,6 +76,34 @@ public enum NotifLinkRouter {
         }
     }
 
+    public static func visitToken(from link: String?) -> String? {
+        tokenFromPrefix("/visit/", link: link)
+    }
+
+    public static func careToken(from link: String?) -> String? {
+        tokenFromPrefix("/care/", link: link)
+    }
+
+    private static func tokenFromPrefix(_ prefix: String, link: String?) -> String? {
+        guard let raw = link?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let path: String
+        if raw.hasPrefix("/") {
+            guard let clean = Routes.sanitizeCleanPath(raw) else { return nil }
+            path = clean
+        } else if let extracted = extractPathFromIntentUri(raw),
+                  let clean = Routes.sanitizeCleanPath(extracted) {
+            path = clean
+        } else {
+            return nil
+        }
+        guard path.hasPrefix(prefix) else { return nil }
+        let token = String(path.dropFirst(prefix.count))
+        guard !token.isEmpty, !token.contains("/"), token.count <= 128 else { return nil }
+        return token
+    }
+
     public static func resolve(_ link: String?) -> NotifDestination {
         guard let raw = link?.trimmingCharacters(in: .whitespacesAndNewlines),
               let clean = Routes.sanitizeCleanPath(raw) else {
@@ -98,6 +126,27 @@ public enum NotifLinkRouter {
         if let eventId = matchSingleId(clean, pattern: #"^/events/(\d+)$"#) {
             return .native(route: Routes.eventDetail(id: eventId))
         }
+        if let token = visitToken(from: clean) {
+            return .native(route: "visit/\(token)")
+        }
+        if let token = careToken(from: clean) {
+            return .native(route: "care/\(token)")
+        }
+        if let sid = matchSingleId(clean, pattern: #"^/settlements/(\d+)$"#) {
+            return .native(route: "settlement/\(sid)")
+        }
+        if let eid = matchSingleId(clean, pattern: #"^/events/(\d+)/settle$"#) {
+            return .native(route: "settlement-new?event=\(eid)")
+        }
+        if let rid = matchSingleId(clean, pattern: #"^/reimbursements/(\d+)$"#) {
+            return .native(route: "reimbursement/\(rid)")
+        }
+        if let tid = matchSingleId(clean, pattern: #"^/help/(\d+)$"#) {
+            return .native(route: "ticket/\(tid)")
+        }
+        if let gKey = matchFirstCapture(clean, pattern: #"^/help/guides/([^/]+)$"#), gKey != "new" {
+            return .native(route: "guide/\(gKey)")
+        }
 
         switch clean {
         case "/": return .native(route: "home")
@@ -111,6 +160,14 @@ public enum NotifLinkRouter {
         case "/costs": return .native(route: "costs")
         case "/history": return .native(route: "history")
         case "/me", "/profile": return .native(route: "profile")
+        case "/me/family", "/family": return .native(route: "family")
+        case "/reimbursements": return .native(route: "reimbursements")
+        case "/reimbursements/new":
+            return .native(route: params["edit"].flatMap(Int64.init).map { "reimbursement-new?edit=\($0)" } ?? "reimbursement-new")
+        case "/settlements": return .native(route: "settlements")
+        case "/help": return .native(route: "help")
+        case "/report": return .native(route: "report")
+        case "/admin/recovery", "/admin/passkey-resets": return .native(route: "passkey-resets")
         case "/notifications": return .native(route: "notifications")
         case "/drive": return .native(route: "drive-hub")
         case "/driver": return .native(route: "driver-settings")
@@ -121,17 +178,12 @@ public enum NotifLinkRouter {
     public static func resolveFor(_ link: String?, me: Me) -> NotifDestination {
         switch resolve(link) {
         case .native(let route):
-            return Routes.isLegacyRoutePermitted(route, me: me) ? .native(route: route) : .none
-        case .web(let path):
-            var clean = path.components(separatedBy: "?").first?.components(separatedBy: "#").first ?? path
-            while clean.count > 1 && clean.hasSuffix("/") { clean.removeLast() }
-            if clean.range(of: #"^/settlements(?:/\d+)?$"#, options: .regularExpression) != nil,
+            if route == "settlements" || route.hasPrefix("settlement/"),
                !Routes.canManageSettlements(me), me.can("costs") {
                 return .native(route: "costs")
             }
-            if clean == "/me/family" && me.can("rides") {
-                return .native(route: "proxy-riders")
-            }
+            return Routes.isLegacyRoutePermitted(route, me: me) ? .native(route: route) : .none
+        case .web(let path):
             return Routes.isWebPathPermitted(path, me: me) ? .web(path: path) : .none
         case .none:
             return .none
@@ -139,12 +191,16 @@ public enum NotifLinkRouter {
     }
 
     private static func matchSingleId(_ text: String, pattern: String) -> Int64? {
+        matchFirstCapture(text, pattern: pattern).flatMap(Int64.init)
+    }
+
+    private static func matchFirstCapture(_ text: String, pattern: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
               match.numberOfRanges >= 2,
               let range = Range(match.range(at: 1), in: text) else {
             return nil
         }
-        return Int64(text[range])
+        return String(text[range])
     }
 }

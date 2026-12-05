@@ -14,6 +14,8 @@ pub enum AuthError<'a> {
     StartSetupFirst,
     PasswordTooShort,
     PasswordTooLong,
+    PasswordCompromised,
+    PrivilegedIdleLockRequired,
     CurrentPasswordIncorrect,
     InviteExpired,
     InviteAlreadyUsed,
@@ -78,13 +80,23 @@ pub fn render(lang: Lang, key: AuthError<'_>) -> String {
         AuthError::StartSetupFirst => pair(lang, "请先开始设置", "Please start setup first"),
         AuthError::PasswordTooShort => pair(
             lang,
-            "密码至少需要 10 个字符",
-            "Password must be at least 10 characters",
+            "密码至少需要 15 个字符（建议使用易于记忆的短语，允许空格，无需强制符号）",
+            "Password must be at least 15 characters (a memorable passphrase with spaces works best; no symbol rules required)",
         ),
         AuthError::PasswordTooLong => pair(
             lang,
             "密码不能超过 1024 个字符",
             "Password cannot exceed 1024 characters",
+        ),
+        AuthError::PasswordCompromised => pair(
+            lang,
+            "此密码过于常见、重复或包含您的账号/应用信息，不符合 NIST 安全标准，请改用更独特的短语密码",
+            "This password is too common, repetitive, or contains your account or app details. Please choose a more unique passphrase.",
+        ),
+        AuthError::PrivilegedIdleLockRequired => pair(
+            lang,
+            "管理人员账号须启用自动锁屏，且闲置锁定时间不可超过 60 分钟（NIST AAL2 安全要求）",
+            "Staff accounts must keep idle screen lock enabled with a timeout of at most 60 minutes (NIST AAL2 requirement).",
         ),
         AuthError::CurrentPasswordIncorrect => {
             pair(lang, "目前密码不正确", "Current password is incorrect")

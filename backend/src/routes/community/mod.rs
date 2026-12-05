@@ -33,6 +33,7 @@ pub(super) fn like_pattern(q: &str) -> String {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/me", axum::routing::put(profile::update_profile))
+        .route("/me/export", get(profile::export_my_data))
         .route(
             "/me/family",
             get(family::get_family)

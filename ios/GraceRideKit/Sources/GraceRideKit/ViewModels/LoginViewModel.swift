@@ -22,6 +22,9 @@ public final class LoginViewModel {
     public var turnstileSiteKey: String?
     public var turnstilePrompted: Bool = false
     public var turnstileAction: String = "passkey_login"
+    public var googleEnabled: Bool = false
+    public var googleTotpRequired: Bool = false
+    public var googleTotpChallengeId: String?
 
     public init(container: AppContainer, devAvailable: Bool? = nil) {
         self.container = container
@@ -49,6 +52,7 @@ public final class LoginViewModel {
             turnstileSiteKey = nil
             turnstilePrompted = false
         }
+        googleEnabled = (try? await container.auth.googleConfig().enabled) ?? false
     }
 
     public func setEmail(_ value: String) {
@@ -245,6 +249,108 @@ public final class LoginViewModel {
             error = e.message
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    public func signInWithGoogle(
+        performOAuth: (_ authURL: String) async throws -> (exchange: String?, error: String?)
+    ) async {
+        if signingIn { return }
+        signingIn = true
+        error = nil
+        errorKey = nil
+        noPasskeyHint = false
+        googleTotpRequired = false
+        googleTotpChallengeId = nil
+        defer { signingIn = false }
+
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let start = try await container.auth.startNativeGoogleLogin(
+                email: cleanEmail.contains("@") ? cleanEmail : nil
+            )
+            let verifier = start.nativeVerifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !start.url.isEmpty, !verifier.isEmpty else {
+                errorKey = "google_err_failed"
+                return
+            }
+            let callback = try await performOAuth(start.url)
+            if let errCode = callback.error, !errCode.isEmpty {
+                setGoogleError(code: errCode, fallbackMessage: nil)
+                return
+            }
+            guard let exchange = callback.exchange, !exchange.isEmpty else {
+                errorKey = "google_err_failed"
+                return
+            }
+            let res = try await container.auth.exchangeNativeGoogle(exchange: exchange, verifier: verifier)
+            if res.mfaRequired {
+                googleTotpRequired = true
+                googleTotpChallengeId = res.challengeId
+                totpCode = ""
+            } else {
+                container.realtimeStream.onAuthChanged()
+            }
+        } catch PasskeyFlowError.cancelled {
+            return
+        } catch let e as PasskeyFlowError {
+            if case .failed(let msg) = e {
+                error = msg
+            }
+        } catch let e as ApiException {
+            setGoogleError(code: e.code, fallbackMessage: e.message)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    public func completeGoogleTotp() async {
+        if signingIn { return }
+        let clean = totpCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            error = nil
+            errorKey = "login_totp_required"
+            return
+        }
+        signingIn = true
+        error = nil
+        errorKey = nil
+        defer { signingIn = false }
+        do {
+            try await container.auth.completeGoogleTotp(code: clean, challengeId: googleTotpChallengeId)
+            googleTotpRequired = false
+            googleTotpChallengeId = nil
+            totpCode = ""
+            container.realtimeStream.onAuthChanged()
+        } catch let e as ApiException {
+            error = e.message
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    public func cancelGoogleTotp() {
+        googleTotpRequired = false
+        googleTotpChallengeId = nil
+        totpCode = ""
+        error = nil
+        errorKey = nil
+    }
+
+    private func setGoogleError(code: String?, fallbackMessage: String?) {
+        switch code?.uppercased() {
+        case "GOOGLE_AUTH_CANCELLED": errorKey = "google_err_cancelled"
+        case "GOOGLE_NOT_MEMBER": errorKey = "google_err_not_member"
+        case "GOOGLE_NOT_VERIFIED": errorKey = "google_err_not_verified"
+        case "GOOGLE_EMAIL_MISMATCH": errorKey = "google_err_email_mismatch"
+        case "GOOGLE_ALREADY_LINKED": errorKey = "google_err_already_linked"
+        case "GOOGLE_AUTH_FAILED": errorKey = "google_err_failed"
+        default:
+            if let fallbackMessage, !fallbackMessage.isEmpty {
+                error = fallbackMessage
+            } else {
+                errorKey = "google_err_failed"
+            }
         }
     }
 }

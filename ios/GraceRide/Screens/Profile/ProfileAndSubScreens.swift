@@ -9,6 +9,7 @@ public struct ProfileScreen: View {
 
     @State private var vm: ProfileViewModel
     @State private var passkeyManager = PasskeyAuthManager()
+    @State private var googleAuthManager = GoogleAuthManager()
 
     @State private var showEditProfile = false
     @State private var editName = ""
@@ -20,7 +21,10 @@ public struct ProfileScreen: View {
     @State private var notifAllowed = false
 
     @State private var confirmDeletePasskey: PasskeyInfo?
+    @State private var confirmUnlinkGoogle = false
     @State private var confirmLogoutAll = false
+    @State private var exportedShareURL: URL?
+    @State private var showExportShare = false
 
     public init(
         container: AppContainer,
@@ -153,6 +157,14 @@ public struct ProfileScreen: View {
                 Text(L10n.tr("profile_passkey_delete_confirm", lang: lang, pk.label.isEmpty ? L10n.tr("profile_passkey_default", lang: lang, pk.id) : pk.label))
             }
         }
+        .alert(L10n.tr("profile_google_title", lang: lang), isPresented: $confirmUnlinkGoogle) {
+            Button(L10n.tr("common_cancel", lang: lang), role: .cancel) {}
+            Button(L10n.tr("common_confirm", lang: lang), role: .destructive) {
+                Task { await vm.unlinkGoogle() }
+            }
+        } message: {
+            Text(L10n.tr("profile_google_unlink_confirm", lang: lang))
+        }
         .alert(L10n.tr("profile_logout_all", lang: lang), isPresented: $confirmLogoutAll) {
             Button(L10n.tr("common_cancel", lang: lang), role: .cancel) {}
             Button(L10n.tr("common_confirm", lang: lang), role: .destructive) {
@@ -161,6 +173,11 @@ public struct ProfileScreen: View {
         } message: {
             Text(L10n.tr("profile_logout_all_confirm", lang: lang))
         }
+        .sheet(isPresented: $showExportShare) {
+            if let exportedShareURL {
+                ShareSheet(items: [exportedShareURL])
+            }
+        }
     }
 
     private func loadAll() async {
@@ -168,7 +185,8 @@ public struct ProfileScreen: View {
         async let p: () = vm.loadPasskeys()
         async let b: () = vm.loadBadges()
         async let n: () = vm.loadNotificationPrefs()
-        _ = await (p, b, n)
+        async let g: () = vm.loadGoogleConfig()
+        _ = await (p, b, n, g)
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         notifAllowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
@@ -246,8 +264,11 @@ public struct ProfileScreen: View {
                 }
             }
             if me.can("rides") {
-                navRow(icon: "person.2.fill", title: L10n.tr("profile_family", lang: lang)) {
+                navRow(icon: "person.2.fill", title: L10n.tr("profile_proxy_riders", lang: lang)) {
                     onNavigate(.proxyRiders)
+                }
+                navRow(icon: "person.3.fill", title: L10n.tr("family_title", lang: lang)) {
+                    onNavigate(.family)
                 }
                 navRow(icon: "mappin.and.ellipse", title: L10n.tr("saved_addresses_title", lang: lang)) {
                     onNavigate(.savedAddresses)
@@ -259,6 +280,11 @@ public struct ProfileScreen: View {
             if me.can("costs") {
                 navRow(icon: "banknote", title: L10n.tr("costs_title", lang: lang)) {
                     onNavigate(.costs)
+                }
+            }
+            if me.can("reimbursements") || me.can("admin_reimb_review") || me.can("admin_reimb_pay") {
+                navRow(icon: "receipt", title: L10n.tr("reimb_title", lang: lang)) {
+                    onNavigate(.reimbursements)
                 }
             }
             navRow(icon: "sparkles", title: L10n.tr("profile_open_grok_studio", lang: lang)) {
@@ -411,6 +437,44 @@ public struct ProfileScreen: View {
             }
             .buttonStyle(GrOutlineButtonStyle())
             .disabled(vm.busy)
+
+            if vm.googleEnabled || me.googleVerified {
+                Divider()
+                Text(L10n.tr("profile_google_title", lang: lang))
+                    .font(GrTypography.label)
+                    .foregroundStyle(GrColors.muted)
+                if me.googleVerified {
+                    Text(L10n.tr("profile_google_linked_desc", lang: lang, me.googleEmail ?? me.email))
+                        .font(GrTypography.caption)
+                        .foregroundStyle(GrColors.muted)
+                    Button(L10n.tr("profile_google_unlink_btn", lang: lang)) {
+                        confirmUnlinkGoogle = true
+                    }
+                    .buttonStyle(GrOutlineButtonStyle(tint: GrColors.danger))
+                    .disabled(vm.busy)
+                } else {
+                    Text(L10n.tr("profile_google_unlinked_desc", lang: lang))
+                        .font(GrTypography.caption)
+                        .foregroundStyle(GrColors.muted)
+                    Button {
+                        Task {
+                            await vm.linkGoogle(
+                                performOAuth: { authURL in
+                                    let cb = try await googleAuthManager.authenticate(urlString: authURL)
+                                    return (exchange: cb.exchange, error: cb.error)
+                                },
+                                performReauth: { start in
+                                    try await passkeyManager.signIn(start: start, fallbackRpId: container.baseURL.host)
+                                }
+                            )
+                        }
+                    } label: {
+                        Label(L10n.tr("profile_google_link_btn", lang: lang), systemImage: "globe")
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
+                    .disabled(vm.busy)
+                }
+            }
         }
         .grCard()
     }
@@ -429,12 +493,12 @@ public struct ProfileScreen: View {
             if me.can("admin_members") && me.can("admin_recovery", act: "update")
                 && !Set(me.roles).isDisjoint(with: ["superadmin", "president", "vice_president", "admin"]) {
                 navRow(icon: "key", title: L10n.tr("profile_web_passkey_resets", lang: lang)) {
-                    onOpenWeb("/admin/members")
+                    onNavigate(.passkeyResets)
                 }
             }
             if Routes.canManageSettlements(me) {
                 navRow(icon: "doc.text.magnifyingglass", title: L10n.tr("profile_settlements", lang: lang)) {
-                    onOpenWeb("/settlements")
+                    onNavigate(.settlements)
                 }
             }
         }
@@ -445,10 +509,18 @@ public struct ProfileScreen: View {
     private func moreAndSessionCard(lang: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             navRow(icon: "questionmark.circle", title: L10n.tr("profile_help", lang: lang)) {
-                onOpenWeb("/help")
+                onNavigate(.helpCenter)
             }
             navRow(icon: "exclamationmark.bubble", title: L10n.tr("profile_report", lang: lang)) {
-                onOpenWeb("/report")
+                onNavigate(.report)
+            }
+            navRow(icon: "square.and.arrow.down", title: L10n.tr("profile_export_data", lang: lang)) {
+                Task {
+                    if let url = await vm.exportMyData() {
+                        exportedShareURL = url
+                        showExportShare = true
+                    }
+                }
             }
             Divider()
             Button(L10n.tr("profile_logout", lang: lang)) {

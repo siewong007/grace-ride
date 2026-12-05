@@ -120,9 +120,12 @@ public final class AuthRepository {
         nowUptime: TimeInterval? = nil
     ) -> Bool {
         let resolvedUptime = nowUptime ?? uptimeProvider()
-        let effectiveMins = m.autoLockMins > 0
+        let rawMins = m.autoLockMins > 0
             ? m.autoLockMins
             : (m.autoLockMins == -1 ? 0 : m.sessionTimeoutMins)
+        let effectiveMins = m.privileged
+            ? (rawMins <= 0 ? 60 : min(rawMins, 60))
+            : rawMins
         guard effectiveMins > 0 else { return false }
         guard let savedStr = store?.getString(Self.cachedMeAtKey),
               let savedAt = Int64(savedStr) else {
@@ -256,6 +259,13 @@ public final class AuthRepository {
         state = .pending(pendingMe)
     }
 
+    public func onTermsRequired() {
+        guard var termsMe = me else { return }
+        termsMe.termsAccepted = false
+        cacheMe(termsMe)
+        state = .signedIn(termsMe)
+    }
+
     public func updateUnread(_ count: Int) {
         let safe = max(0, count)
         switch state {
@@ -357,5 +367,52 @@ public final class AuthRepository {
     public func acceptTerms() async throws {
         _ = try await api.acceptTerms(TermsReq(accepted: true))
         try await refresh(throwOnError: true)
+    }
+
+    public func googleConfig() async throws -> GoogleConfigDto {
+        try await api.googleConfig()
+    }
+
+    public func startNativeGoogleLogin(email: String? = nil) async throws -> GoogleStartResp {
+        let cleanEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await api.googleStart(
+            GoogleStartReq(
+                purpose: "login",
+                email: (cleanEmail?.isEmpty == false) ? cleanEmail : nil,
+                client: "native"
+            )
+        )
+    }
+
+    public func startNativeGoogleLink() async throws -> GoogleStartResp {
+        try await api.googleLinkStart(GoogleLinkStartReq(client: "native"))
+    }
+
+    public func exchangeNativeGoogle(exchange: String, verifier: String) async throws -> GoogleNativeExchangeResp {
+        let res = try await api.googleNativeExchange(
+            GoogleNativeExchangeReq(
+                exchange: exchange.trimmingCharacters(in: .whitespacesAndNewlines),
+                nativeVerifier: verifier
+            )
+        )
+        if res.linked || !res.mfaRequired {
+            try await refresh(throwOnError: !res.linked)
+        }
+        return res
+    }
+
+    public func completeGoogleTotp(code: String, challengeId: String?) async throws {
+        _ = try await api.googleTotpComplete(
+            GoogleTotpCompleteReq(
+                code: code.trimmingCharacters(in: .whitespacesAndNewlines),
+                challengeId: challengeId
+            )
+        )
+        try await refresh(throwOnError: true)
+    }
+
+    public func unlinkGoogle() async throws {
+        _ = try await api.googleUnlink()
+        try? await refresh(throwOnError: false)
     }
 }

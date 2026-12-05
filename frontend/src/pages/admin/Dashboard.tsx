@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   ClipboardList,
+  Clock,
   HeartHandshake,
   KeyRound,
   LifeBuoy,
@@ -25,6 +26,7 @@ import {
   EmptyState,
   ErrorBox,
   NoAccess,
+  Notice,
   Page,
   PageHeader,
   Pill,
@@ -60,6 +62,14 @@ interface Dash {
   next_no_driver_at: string | null;
   oldest_help_at: string | null;
   help_claimed_by_me?: number;
+  unmatched_24h_total?: number;
+  unmatched_24h_by_group?: {
+    group_id: number | null;
+    group_name: string;
+    count: number;
+    earliest_pickup_at: string | null;
+    event_ids: number[];
+  }[];
 }
 
 /** How many rides each preview card lists; the queue above is the place to work through the rest. */
@@ -411,6 +421,36 @@ export default function Dashboard() {
           to={rides ? '/admin/rides?attention=true' : undefined}
         />
       </section>
+
+      {/* 24h pre-pickup unmatched in-group alert */}
+      {rides && (d.unmatched_24h_total ?? 0) > 0 && (
+        <Notice tone="warning" icon={<Clock size={18} />}>
+          <div className="stack-xs">
+            <div className="row between items-center wrap gap-sm">
+              <div>
+                <div className="bold">{t('dashboard.unmatched24hTitle', { count: d.unmatched_24h_total })}</div>
+                <div className="muted small">{t('dashboard.unmatched24hDesc')}</div>
+              </div>
+              <Link className="btn sm primary" to="/admin/rides?status=pending_driver">
+                {t('dashboard.unmatched24hAction')}
+              </Link>
+            </div>
+            {(d.unmatched_24h_by_group?.length ?? 0) > 0 && (
+              <div className="row wrap gap-xs">
+                {d.unmatched_24h_by_group?.map((g) => (
+                  <Link
+                    key={g.group_id ?? 0}
+                    to={g.event_ids.length === 1 ? `/admin/events/${g.event_ids[0]}/plan` : '/admin/rides?status=pending_driver'}
+                    className="pill warning"
+                  >
+                    {g.group_name || t('dashboard.unmatched24hNoGroup')}: {g.count}
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </Notice>
+      )}
 
       {/* Work queue: what is waiting on staff, most urgent first; each row goes to the filtered list. */}
       <Card className="stack work-queue">

@@ -134,8 +134,8 @@ jobs:
         with: { persist-credentials: false }
       - name: Run GraceRideKit unit tests
         run: swift test --package-path ios/GraceRideKit
-      - name: Build GraceRide iOS app & WidgetKit extension
-        run: xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Build GraceRide iOS app, WidgetKit extension, and UITests
+        run: xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
 
   image:
     runs-on: ubuntu-latest

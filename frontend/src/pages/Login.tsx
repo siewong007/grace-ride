@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { LogoMark, Wordmark } from '../components/Brand';
 import { PublicDisplayBar } from '../components/AppChrome';
 import TurnstileWidget from '../components/TurnstileWidget';
-import { Button, ErrorBox, Field, Modal, Notice, useAction } from '../components/ui';
+import { Button, ErrorBox, Field, Modal, Notice, PasswordInput, useAction } from '../components/ui';
 import { useTurnstile } from '../turnstile';
 import { getDevicePasskey, loginWithPasskey, passkeySupported, type DevicePasskeyInfo } from '../webauthn';
 import { clearAutoLock } from '../components/AutoLock';
@@ -325,7 +325,7 @@ export default function Login() {
 
   const submitPasswordReset = async (e: FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 10) {
+    if (Array.from(newPassword).length < 15) {
       setResetValidationErr(apiMessage({ code: 'PASSWORD_TOO_SHORT' }, 'network'));
       return;
     }
@@ -538,9 +538,8 @@ export default function Login() {
                 />
               </Field>
               <Field label={t('passwordLabel')}>
-                <input
+                <PasswordInput
                   className="input"
-                  type="password"
                   autoComplete="current-password"
                   placeholder={t('passwordPlaceholder')}
                   required
@@ -726,11 +725,10 @@ export default function Login() {
           <form className="stack" onSubmit={submitPasswordReset}>
             <p className="muted small no-margin">{t('resetPasswordHint', { email: resetEmail })}</p>
             <Field label={t('newPassword')} hint={t('passwordMinHint')}>
-              <input
+              <PasswordInput
                 className="input"
-                type="password"
                 autoComplete="new-password"
-                minLength={10}
+                minLength={15}
                 required
                 value={newPassword}
                 onChange={(e) => {
@@ -740,11 +738,10 @@ export default function Login() {
               />
             </Field>
             <Field label={t('confirmPassword')}>
-              <input
+              <PasswordInput
                 className="input"
-                type="password"
                 autoComplete="new-password"
-                minLength={10}
+                minLength={15}
                 required
                 value={confirmPassword}
                 onChange={(e) => {

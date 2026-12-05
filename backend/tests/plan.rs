@@ -338,8 +338,8 @@ async fn traffic_group_member_can_save_draft_and_request_traffic_lead_approval()
 
     // Create a traffic group member user with role 'traffic_member'
     let (tmember_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Traffic Member Bob', 'tmember@example.org', '012-300 0088', 'traffic_member', 'active', 'hash', 'uuid-tmember')
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Traffic Member Bob', 'tmember@example.org', '012-300 0088', 'traffic_member', 'active', 'hash', 'uuid-tmember', '2026-01-01T00:00:00')
          RETURNING id",
     )
     .fetch_one(&st.db)
@@ -558,16 +558,16 @@ async fn multi_draft_versions_and_single_editor_lock() {
     let f = fixture(&st).await;
 
     let (m1_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Member One', 'tm1@example.org', '012-300 0011', 'traffic_member', 'active', 'hash', 'uuid-tm1')
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Member One', 'tm1@example.org', '012-300 0011', 'traffic_member', 'active', 'hash', 'uuid-tm1', '2026-01-01T00:00:00')
          RETURNING id",
     )
     .fetch_one(&st.db)
     .await
     .unwrap();
     let (m2_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Member Two', 'tm2@example.org', '012-300 0022', 'traffic_member', 'active', 'hash', 'uuid-tm2')
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Member Two', 'tm2@example.org', '012-300 0022', 'traffic_member', 'active', 'hash', 'uuid-tm2', '2026-01-01T00:00:00')
          RETURNING id",
     )
     .fetch_one(&st.db)
@@ -716,8 +716,8 @@ async fn approving_draft_syncs_snapshot_supersedes_others_and_supports_zero_diff
     let (app, st) = setup().await;
     let f = fixture(&st).await;
     sqlx::query(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Member Three', 'tm3@example.org', '012-300 0033', 'traffic_member', 'active', 'hash', 'uuid-tm3')",
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Member Three', 'tm3@example.org', '012-300 0033', 'traffic_member', 'active', 'hash', 'uuid-tm3', '2026-01-01T00:00:00')",
     )
     .execute(&st.db)
     .await
@@ -829,8 +829,8 @@ async fn draft_visitors_commit_on_lead_approval_while_direct_remains_forbidden()
     let (app, st) = setup().await;
     let f = fixture(&st).await;
     sqlx::query(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Member Four', 'tm4@example.org', '012-300 0044', 'traffic_member', 'active', 'hash', 'uuid-tm4')",
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Member Four', 'tm4@example.org', '012-300 0044', 'traffic_member', 'active', 'hash', 'uuid-tm4', '2026-01-01T00:00:00')",
     )
     .execute(&st.db)
     .await
@@ -929,16 +929,16 @@ async fn draft_visitors_commit_on_lead_approval_while_direct_remains_forbidden()
 async fn traffic_plans_endpoint_shows_cross_group_events_and_dashboard_draft_counts() {
     let (app, st) = setup().await;
     let (cell_id,): (i64,) = sqlx::query_as(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Cell Lead Other', 'cellother@example.org', '012-300 0055', 'cell_leader', 'active', 'hash', 'uuid-cellother')
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Cell Lead Other', 'cellother@example.org', '012-300 0055', 'cell_leader', 'active', 'hash', 'uuid-cellother', '2026-01-01T00:00:00')
          RETURNING id",
     )
     .fetch_one(&st.db)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid)
-         VALUES ('Member Five', 'tm5@example.org', '012-300 0066', 'traffic_member', 'active', 'hash', 'uuid-tm5')",
+        "INSERT INTO users (name, email, phone, roles, status, password_hash, webauthn_uuid, terms_accepted_at)
+         VALUES ('Member Five', 'tm5@example.org', '012-300 0066', 'traffic_member', 'active', 'hash', 'uuid-tm5', '2026-01-01T00:00:00')",
     )
     .execute(&st.db)
     .await

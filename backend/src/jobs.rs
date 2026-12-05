@@ -76,6 +76,7 @@ pub fn spawn_with_shutdown(
             tokio::spawn(async move {
                 if let Ok(client) = reqwest::Client::builder()
                     .use_rustls_tls()
+                    .min_tls_version(reqwest::tls::Version::TLS_1_2)
                     .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(Duration::from_secs(5))
                     .timeout(Duration::from_secs(10))
@@ -117,6 +118,7 @@ pub fn spawn_with_shutdown(
                 if !cfg.dev_mode {
                     if let Ok(client) = reqwest::Client::builder()
                         .use_rustls_tls()
+                        .min_tls_version(reqwest::tls::Version::TLS_1_2)
                         .redirect(reqwest::redirect::Policy::none())
                         .connect_timeout(Duration::from_secs(5))
                         .timeout(Duration::from_secs(10))
@@ -166,6 +168,7 @@ pub async fn run_reminders(db: &PgPool) -> anyhow::Result<()> {
     }
     run_step!("ride_reminders", ride_reminders(db));
     run_step!("event_reminders", event_reminders(db));
+    run_step!("alert_unmatched_24h", alert_unmatched_24h(db));
     run_step!("escalate_unmatched", escalate_unmatched(db));
     run_step!("expire_stale_requests", expire_stale_requests(db));
     run_step!(
@@ -446,6 +449,92 @@ async fn event_reminders(db: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn alert_unmatched_24h(db: &PgPool) -> anyhow::Result<()> {
+    let rows: Vec<(i64, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+        "SELECT r.id, p.name, r.pickup_at, e.created_by, g.name
+         FROM rides r
+         JOIN users p ON p.id = r.passenger_id
+         LEFT JOIN events e ON e.id = r.event_id
+         LEFT JOIN groups g ON g.id = r.as_group_id
+         WHERE r.status = 'pending_driver'
+           AND r.pickup_at > $1
+           AND r.pickup_at <= $2
+           AND NOT EXISTS (
+               SELECT 1 FROM notifications n
+               WHERE n.entity_type = 'ride'
+                 AND n.entity_id = r.id
+                 AND n.event_type = 'unmatched_24h'
+           )",
+    )
+    .bind(ts_in(12 * 60))
+    .bind(ts_in(24 * 60))
+    .fetch_all(db)
+    .await?;
+
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let global_staff_ids: Vec<i64> = sqlx::query_scalar(crate::dyn_sql!(
+        "SELECT u.id FROM users u WHERE u.status = 'active' AND {} AND {}",
+        crate::perms::sql_holds("u", crate::perms::Perm(Page::AdminRides, Act::View)),
+        crate::perms::sql_holds("u", crate::perms::Perm(Page::AdminDashboard, Act::View))
+    ))
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+
+    let all_ride_updaters: std::collections::HashSet<i64> =
+        sqlx::query_scalar::<_, i64>(crate::dyn_sql!(
+            "SELECT u.id FROM users u WHERE u.status = 'active' AND {}",
+            crate::perms::sql_holds("u", crate::perms::Perm(Page::AdminRides, Act::Update))
+        ))
+        .fetch_all(db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+
+    let mut batch = Vec::new();
+    for (id, name, at, event_created_by, group_name) in rows {
+        let group_prefix_zh = group_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|g| format!("[{g}] "))
+            .unwrap_or_default();
+        let body = format!("{group_prefix_zh}{name} · {}", at.replace('T', " "));
+        let link = format!("/admin/rides/{id}");
+        let mut recipients: Vec<i64> = global_staff_ids.clone();
+        if let Some(cid) = event_created_by {
+            if all_ride_updaters.contains(&cid) && !recipients.contains(&cid) {
+                recipients.push(cid);
+            }
+        }
+        for sid in recipients {
+            batch.push(BatchNotifItem {
+                user_id: sid,
+                title_zh: "24 小时内待配司机".into(),
+                title_en: "Unmatched ride (<24h)".into(),
+                body_zh: body.clone(),
+                body_en: body.clone(),
+                link: link.clone(),
+                meta: NotifMeta {
+                    category: "ride",
+                    event_type: "unmatched_24h".into(),
+                    priority: "normal",
+                    entity_type: "ride",
+                    entity_id: Some(id),
+                    tag: format!("ride-24h-{id}"),
+                },
+            });
+        }
+    }
+    if !batch.is_empty() {
+        notify_batch(db, batch).await;
+    }
+    Ok(())
+}
+
 async fn escalate_unmatched(db: &PgPool) -> anyhow::Result<()> {
     let rows: Vec<(i64, String, String, Option<i64>)> = sqlx::query_as(
         "WITH due AS (
@@ -560,7 +649,7 @@ async fn housekeeping(db: &PgPool, cfg: &Config) -> anyhow::Result<()> {
         .execute(db)
         .await?;
     sqlx::query("DELETE FROM login_failures WHERE created_at < $1")
-        .bind(t(-24 * 60))
+        .bind(t(-30 * 24 * 60))
         .execute(db)
         .await?;
     // GPS is only meaningful while a trip is underway.
@@ -585,19 +674,29 @@ async fn housekeeping(db: &PgPool, cfg: &Config) -> anyhow::Result<()> {
     .await?;
 
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, value FROM system_settings WHERE key IN ('audit_retention_days', 'chat_retention_days')",
+        "SELECT key, value FROM system_settings
+         WHERE key IN (
+             'audit_retention_days', 'chat_retention_days',
+             'inactive_account_retention_days', 'ride_history_retention_days'
+         )",
     )
     .fetch_all(db)
     .await
     .unwrap_or_default();
     let mut audit_days = cfg.audit_retention_days;
     let mut chat_days = cfg.chat_retention_days;
+    let mut inactive_account_days = 0_i64;
+    let mut ride_history_days = 0_i64;
     for (k, v) in rows {
         if let Ok(n) = v.parse::<i64>() {
             if k == "audit_retention_days" && (30..=3650).contains(&n) {
                 audit_days = n;
             } else if k == "chat_retention_days" && (7..=3650).contains(&n) {
                 chat_days = n;
+            } else if k == "inactive_account_retention_days" && (90..=3650).contains(&n) {
+                inactive_account_days = n;
+            } else if k == "ride_history_retention_days" && (90..=3650).contains(&n) {
+                ride_history_days = n;
             }
         }
     }
@@ -658,6 +757,123 @@ async fn housekeeping(db: &PgPool, cfg: &Config) -> anyhow::Result<()> {
         .bind(now())
         .execute(db)
         .await?;
+
+    if inactive_account_days >= 90 {
+        let user_cutoff = ts_in(-inactive_account_days * 24 * 60);
+        let candidate_uids: Vec<i64> = sqlx::query_scalar(
+            "SELECT u.id FROM users u
+             WHERE u.status = 'disabled'
+               AND u.created_at < $1
+               AND u.email NOT LIKE 'deleted-%@invalid.local'
+               AND NOT EXISTS (
+                   SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.last_seen_at >= $1
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM rides r
+                   WHERE (r.passenger_id = u.id OR r.driver_id = u.id)
+                     AND r.pickup_at >= $1
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM reimbursements rb
+                   WHERE rb.user_id = u.id AND rb.status IN ('pending', 'approved')
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM settlement_shares ss
+                   WHERE ss.user_id = u.id AND ss.status IN ('unpaid', 'pending', 'needs_info')
+               )
+             ORDER BY u.id
+             LIMIT 200",
+        )
+        .bind(&user_cutoff)
+        .fetch_all(db)
+        .await?;
+
+        if !candidate_uids.is_empty() {
+            let mut tx = db.begin().await?;
+            let anonymized_ids: Vec<i64> = sqlx::query_scalar(
+                "UPDATE users
+                 SET name = 'Deleted member #' || id,
+                     email = 'deleted-' || id || '@invalid.local',
+                     phone = '',
+                     photo_file_id = NULL,
+                     avatar_color = NULL,
+                     avatar_icon = NULL,
+                     telegram_chat_id = ''
+                 WHERE id = ANY($1)
+                   AND status = 'disabled'
+                   AND email NOT LIKE 'deleted-%@invalid.local'
+                 RETURNING id",
+            )
+            .bind(&candidate_uids)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            if !anonymized_ids.is_empty() {
+                for stmt in [
+                    "DELETE FROM saved_places WHERE user_id = ANY($1)",
+                    "DELETE FROM proxy_riders WHERE user_id = ANY($1)",
+                    "DELETE FROM push_subscriptions WHERE user_id = ANY($1)",
+                    "DELETE FROM mobile_push_tokens WHERE user_id = ANY($1)",
+                    "DELETE FROM oauth_accounts WHERE user_id = ANY($1)",
+                    "DELETE FROM passkeys WHERE user_id = ANY($1)",
+                    "DELETE FROM biometric_credentials WHERE user_id = ANY($1)",
+                ] {
+                    sqlx::query(stmt)
+                        .bind(&anonymized_ids)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+            tx.commit().await?;
+            if !anonymized_ids.is_empty() {
+                audit_many(
+                    db,
+                    None,
+                    "retention.anonymise_user",
+                    "user",
+                    &anonymized_ids,
+                    &format!("inactive > {inactive_account_days}d"),
+                )
+                .await?;
+            }
+        }
+    }
+
+    if ride_history_days >= 90 {
+        let ride_cutoff = ts_in(-ride_history_days * 24 * 60);
+        let scrubbed_ids: Vec<i64> = sqlx::query_scalar(
+            "UPDATE rides
+             SET pickup_address = '',
+                 destination = '',
+                 notes = '',
+                 rider_phone = ''
+             WHERE id IN (
+                 SELECT id FROM rides
+                 WHERE status IN ('completed', 'cancelled', 'no_show', 'alt_transport')
+                   AND pickup_at < $1
+                   AND (pickup_address <> '' OR destination <> '' OR notes <> '' OR rider_phone <> '')
+                 ORDER BY id
+                 LIMIT 500
+             )
+             RETURNING id",
+        )
+        .bind(&ride_cutoff)
+        .fetch_all(db)
+        .await?;
+
+        if !scrubbed_ids.is_empty() {
+            audit_many(
+                db,
+                None,
+                "retention.scrub_rides",
+                "ride",
+                &scrubbed_ids,
+                &format!("terminal ride > {ride_history_days}d"),
+            )
+            .await?;
+        }
+    }
+
     purge_orphan_files(db, &cfg.upload_dir).await?;
     Ok(())
 }

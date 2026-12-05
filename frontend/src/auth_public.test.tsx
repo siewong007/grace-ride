@@ -83,7 +83,8 @@ describe('Terms and TermsGate', () => {
     expect(screen.getByRole('heading', { level: 2 })).toBeInTheDocument();
     const headings = screen.getAllByRole('heading', { level: 3 });
     expect(headings).toHaveLength(TERMS_SECTIONS.length);
-    expect(screen.getByText(/Version 3/i)).toBeInTheDocument();
+    expect(screen.getByText(/Version 4/i)).toBeInTheDocument();
+    expect(screen.getByText(/NIST SP 800-63-4/i)).toBeInTheDocument();
     expect(screen.getByText(/foreground location service/i)).toBeInTheDocument();
     expect(screen.getByText(/waiting-spot pin/i)).toBeInTheDocument();
     expect(screen.getByText(/Use my current location/i)).toBeInTheDocument();
@@ -93,7 +94,8 @@ describe('Terms and TermsGate', () => {
     expect(screen.getByText(/Care Link/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Bahasa Malaysia' }));
-    expect(screen.getByText(/Versi 3/i)).toBeInTheDocument();
+    expect(screen.getByText(/Versi 4/i)).toBeInTheDocument();
+    expect(screen.getByText(/NIST SP 800-63-4/i)).toBeInTheDocument();
     expect(screen.getByText(/Pautan Prihatin/i)).toBeInTheDocument();
   });
 

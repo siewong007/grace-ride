@@ -1,0 +1,120 @@
+name: iOS TestFlight
+
+# Manual only. Archives GraceRide (Release) and uploads to App Store Connect / TestFlight.
+# Actions -> iOS TestFlight -> Run workflow.
+#
+# Required repository secrets (never commit certificates or .p8 keys):
+#   ASC_KEY_ID                    App Store Connect API Key ID
+#   ASC_ISSUER_ID                 App Store Connect Issuer ID
+#   ASC_KEY_P8                    Contents of AuthKey_<ID>.p8
+#   APPLE_TEAM_ID                 Apple Developer Team ID
+#   IOS_BUILD_CERTIFICATE_BASE64  Base64 PKCS#12 Apple Distribution certificate
+#   IOS_P12_PASSWORD              Password for IOS_BUILD_CERTIFICATE_BASE64
+#   IOS_KEYCHAIN_PASSWORD         Temporary runner keychain password
+#   IOS_PROFILE_MAIN_BASE64       Base64 provisioning profile for org.pjstatecm.graceride
+#   IOS_PROFILE_WIDGET_BASE64     Base64 provisioning profile for org.pjstatecm.graceride.widget
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type upload to submit build to TestFlight (unless validate_only is true)
+        type: string
+        required: false
+        default: ""
+      validate_only:
+        description: Upload for App Store Connect validation/processing without TestFlight external submission
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: ios
+
+      - name: Require confirmation
+        env:
+          IOS_CONFIRM: ${{ inputs.confirm }}
+          IOS_VALIDATE_ONLY: ${{ inputs.validate_only }}
+        run: |
+          set -euo pipefail
+          if [ "$IOS_VALIDATE_ONLY" = "true" ]; then
+            exit 0
+          fi
+          if [ "$IOS_CONFIRM" != "upload" ]; then
+            echo "Refusing TestFlight upload. Re-run with confirm=upload or validate_only=true." >&2
+            exit 1
+          fi
+
+      - name: Install signing certificate, provisioning profiles, and ASC key
+        env:
+          IOS_BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+          IOS_PROFILE_MAIN_BASE64: ${{ secrets.IOS_PROFILE_MAIN_BASE64 }}
+          IOS_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_PROFILE_WIDGET_BASE64 }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for var in IOS_BUILD_CERTIFICATE_BASE64 IOS_P12_PASSWORD IOS_KEYCHAIN_PASSWORD IOS_PROFILE_MAIN_BASE64 IOS_PROFILE_WIDGET_BASE64 ASC_KEY_P8; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing required secret: $var" >&2
+              exit 1
+            fi
+          done
+
+          cert_path="${RUNNER_TEMP}/dist.p12"
+          keychain_path="${RUNNER_TEMP}/build.keychain-db"
+          asc_key_path="${RUNNER_TEMP}/AuthKey.p8"
+          profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$profiles_dir"
+
+          printf '%s' "$IOS_BUILD_CERTIFICATE_BASE64" | base64 --decode > "$cert_path"
+          printf '%s' "$IOS_PROFILE_MAIN_BASE64" | base64 --decode > "${profiles_dir}/GraceRideMain.mobileprovision"
+          printf '%s' "$IOS_PROFILE_WIDGET_BASE64" | base64 --decode > "${profiles_dir}/GraceRideWidget.mobileprovision"
+          printf '%s\n' "$ASC_KEY_P8" > "$asc_key_path"
+
+          security create-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security import "$cert_path" -P "$IOS_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple: -k "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security list-keychains -d user -s "$keychain_path"
+
+          echo "ASC_KEY_FILEPATH=${asc_key_path}" >> "$GITHUB_ENV"
+
+      - name: Build and upload via Fastlane
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_CONFIRM: ${{ inputs.confirm }}
+          IOS_VALIDATE_ONLY: ${{ inputs.validate_only }}
+        run: bundle exec fastlane ios beta
+
+      - name: Clean up temporary credentials
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/dist.p12" "${RUNNER_TEMP}/AuthKey.p8"
+          rm -rf "$HOME/Library/MobileDevice/Provisioning Profiles/GraceRideMain.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/GraceRideWidget.mobileprovision"
+          security delete-keychain "${RUNNER_TEMP}/build.keychain-db" || true

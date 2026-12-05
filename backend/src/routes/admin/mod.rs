@@ -28,6 +28,7 @@ pub(crate) use settings::get_public_theme;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/admin/dashboard", get(dashboard))
+        .route("/admin/traffic/unmatched-24h", get(traffic_unmatched_24h))
         .route(
             "/admin/users/{id}/passkey-reset",
             post(super::passkey_reset::issue),
@@ -218,6 +219,40 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(st.cfg.max_live_drivers);
 
+    let window_end_24h = crate::util::in_hours(24);
+    let unmatched_24h_rows: Vec<(i64, String, i64, Option<String>, Vec<i64>)> = sqlx::query_as(
+        "SELECT COALESCE(r.as_group_id, 0) AS gid,
+                COALESCE(g.name, '') AS gname,
+                COUNT(*)::BIGINT AS cnt,
+                MIN(r.pickup_at) AS earliest_pickup_at,
+                COALESCE(array_agg(DISTINCT r.event_id) FILTER (WHERE r.event_id IS NOT NULL), '{}'::BIGINT[]) AS event_ids
+         FROM rides r
+         LEFT JOIN groups g ON g.id = r.as_group_id
+         WHERE r.status = 'pending_driver'
+           AND r.pickup_at >= $1
+           AND r.pickup_at <= $2
+         GROUP BY COALESCE(r.as_group_id, 0), COALESCE(g.name, '')
+         ORDER BY cnt DESC, gid ASC",
+    )
+    .bind(&now_str)
+    .bind(&window_end_24h)
+    .fetch_all(&st.db)
+    .await?;
+
+    let unmatched_24h_total: i64 = unmatched_24h_rows.iter().map(|(_, _, c, _, _)| *c).sum();
+    let unmatched_24h_by_group: Vec<Value> = unmatched_24h_rows
+        .into_iter()
+        .map(|(gid, gname, count, earliest_pickup_at, event_ids)| {
+            json!({
+                "group_id": (gid > 0).then_some(gid),
+                "group_name": gname,
+                "count": count,
+                "earliest_pickup_at": earliest_pickup_at,
+                "event_ids": event_ids,
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "today": today, "today_total": today_total, "today_confirmed": today_confirmed, "today_changes": today_changes,
         "pending_approval": pending_approval, "no_driver": no_driver, "needs_attention": attention,
@@ -230,5 +265,59 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
         "pending_ride_drafts": pending_ride_drafts,
         "my_returned_plan_drafts": my_returned_plan_drafts,
         "my_returned_ride_drafts": my_returned_ride_drafts,
+        "unmatched_24h_total": unmatched_24h_total,
+        "unmatched_24h_by_group": unmatched_24h_by_group,
+    })))
+}
+
+async fn traffic_unmatched_24h(
+    State(st): State<AppState>,
+    u: CurrentUser,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::AdminRides, Act::View)?;
+    let now_str = now();
+    let window_end = crate::util::in_hours(24);
+    let global_scope = u.traffic_is_global();
+
+    let rows: Vec<(i64, String, i64, Option<String>, Vec<i64>)> = sqlx::query_as(
+        "SELECT COALESCE(r.as_group_id, 0) AS gid,
+                COALESCE(g.name, '') AS gname,
+                COUNT(*)::BIGINT AS cnt,
+                MIN(r.pickup_at) AS earliest_pickup_at,
+                COALESCE(array_agg(DISTINCT r.event_id) FILTER (WHERE r.event_id IS NOT NULL), '{}'::BIGINT[]) AS event_ids
+         FROM rides r
+         LEFT JOIN groups g ON g.id = r.as_group_id
+         LEFT JOIN events e ON e.id = r.event_id
+         WHERE r.status = 'pending_driver'
+           AND r.pickup_at >= $1
+           AND r.pickup_at <= $2
+           AND ($3 OR e.created_by = $4)
+         GROUP BY COALESCE(r.as_group_id, 0), COALESCE(g.name, '')
+         ORDER BY cnt DESC, gid ASC",
+    )
+    .bind(&now_str)
+    .bind(&window_end)
+    .bind(global_scope)
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?;
+
+    let total: i64 = rows.iter().map(|(_, _, c, _, _)| *c).sum();
+    let by_group: Vec<Value> = rows
+        .into_iter()
+        .map(|(gid, gname, count, earliest_pickup_at, event_ids)| {
+            json!({
+                "group_id": (gid > 0).then_some(gid),
+                "group_name": gname,
+                "count": count,
+                "earliest_pickup_at": earliest_pickup_at,
+                "event_ids": event_ids,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "total": total,
+        "by_group": by_group,
     })))
 }

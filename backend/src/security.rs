@@ -38,6 +38,8 @@ pub(crate) struct ResolvedSessionData {
     pub expires_at: String,
     pub created_at: String,
     pub lang: String,
+    pub terms_accepted_at: Option<String>,
+    pub terms_version: i32,
     pub granted: String,
     pub session_id: String,
     pub locked_at: Option<String>,
@@ -245,6 +247,7 @@ pub async fn rate_limit(State(st): State<AppState>, req: Request, next: Next) ->
     let care_link = path.starts_with("/api/care/");
     let calendar_link = path.starts_with("/api/calendar/");
     let rule: Option<(&str, u32, u64)> = if req.method() == Method::GET
+        && path != "/api/me/export"
         && !path.starts_with("/api/invites/")
         && !(path.starts_with("/api/auth/google/")
             && path != "/api/auth/google/config"
@@ -263,6 +266,7 @@ pub async fn rate_limit(State(st): State<AppState>, req: Request, next: Next) ->
     } else if path == "/api/auth/google/start"
         || path == "/api/auth/google/link/start"
         || path == "/api/auth/google/callback"
+        || path == "/api/auth/google/native/exchange"
     {
         Some(("google_oauth", 20, 60))
     } else if path.starts_with("/api/auth/passkey/reauth/")
@@ -322,6 +326,8 @@ pub async fn rate_limit(State(st): State<AppState>, req: Request, next: Next) ->
             && (path.ends_with("/checkin") || path.ends_with("/checkin/scan-member")))
     {
         Some(("checkin", 20, 60))
+    } else if path == "/api/me/export" {
+        Some(("pdpa_export", 3, 3600))
     } else if path == "/api/admin/settings/alerts/test-webhook" {
         Some(("test_webhook", 10, 600))
     } else {
@@ -336,7 +342,13 @@ pub async fn rate_limit(State(st): State<AppState>, req: Request, next: Next) ->
         // Credential/enumeration checks count per member and per address; everything else per address.
         if matches!(
             bucket,
-            "totp" | "password" | "family_add" | "checkin" | "ride_readiness" | "mfa_setup"
+            "totp"
+                | "password"
+                | "family_add"
+                | "checkin"
+                | "ride_readiness"
+                | "mfa_setup"
+                | "pdpa_export"
         ) {
             if let Some(owner) = session_user_key(&st, req.headers()).await {
                 if bucket == "family_add" {
@@ -420,6 +432,34 @@ fn pending_profile_only(path: &str) -> bool {
         || path.starts_with("/push/telegram/webhook/")
 }
 
+pub(crate) fn terms_bypass_path(path: &str) -> bool {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    path == "/health"
+        || path == "/theme"
+        || path == "/me/export"
+        || path == "/auth/me"
+        || path == "/auth/terms"
+        || path == "/auth/logout"
+        || path == "/auth/logout-all"
+        || path == "/auth/lock"
+        || path == "/auth/unlock"
+        || path == "/auth/turnstile"
+        || path == "/auth/login"
+        || path == "/auth/dev-users"
+        || path == "/auth/dev-login"
+        || path == "/auth/recovery-request"
+        || path.starts_with("/auth/passkey/")
+        || path.starts_with("/auth/biometric/")
+        || path.starts_with("/auth/totp/")
+        || path.starts_with("/auth/google/")
+        || path.starts_with("/invites/")
+        || path.starts_with("/visit/")
+        || path.starts_with("/care/")
+        || path.starts_with("/calendar/")
+        || path == "/push/telegram/webhook"
+        || path.starts_with("/push/telegram/webhook/")
+}
+
 fn lock_bypass_path(path: &str) -> bool {
     let path = path.strip_prefix("/api").unwrap_or(path);
     path == "/health"
@@ -428,6 +468,7 @@ fn lock_bypass_path(path: &str) -> bool {
         || path == "/auth/google/config"
         || path == "/auth/google/start"
         || path == "/auth/google/callback"
+        || path == "/auth/google/native/exchange"
         || path == "/auth/google/totp/status"
         || path == "/auth/google/totp/complete"
         || path == "/auth/password-reset/status"
@@ -455,6 +496,9 @@ fn lock_bypass_path(path: &str) -> bool {
         || path.starts_with("/push/telegram/webhook/")
 }
 
+/// Maximum idle timeout (minutes) permitted for privileged staff sessions (NIST SP 800-63B-4 §5.2 AAL2).
+pub const PRIVILEGED_MAX_IDLE_MINS: i64 = 60;
+
 #[derive(sqlx::FromRow)]
 struct LockRow {
     locked_at: Option<String>,
@@ -467,6 +511,7 @@ struct LockRow {
     passkey_count: i64,
     biometric_count: i64,
     org_timeout: Option<String>,
+    granted: String,
 }
 
 struct LockFields<'a> {
@@ -480,6 +525,7 @@ struct LockFields<'a> {
     passkey_count: i64,
     biometric_count: i64,
     org_timeout: Option<&'a str>,
+    privileged: bool,
 }
 
 async fn eval_lock_fields(
@@ -503,12 +549,21 @@ async fn eval_lock_fields(
         .org_timeout
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(st.cfg.session_timeout_mins);
-    let effective_mins = if fields.auto_lock_mins > 0 {
+    let raw_mins = if fields.auto_lock_mins > 0 {
         fields.auto_lock_mins
     } else if fields.auto_lock_mins == 0 {
         org_timeout
     } else {
         0
+    };
+    let effective_mins = if fields.privileged {
+        if raw_mins <= 0 {
+            PRIVILEGED_MAX_IDLE_MINS
+        } else {
+            raw_mins.min(PRIVILEGED_MAX_IDLE_MINS)
+        }
+    } else {
+        raw_mins
     };
     if effective_mins > 0
         && fields.status == "active"
@@ -552,16 +607,22 @@ pub async fn evaluate_session_lock(
                 u.status, u.totp_enabled,
                 (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count,
                 (SELECT COUNT(*) FROM biometric_credentials b WHERE b.user_id = u.id) AS biometric_count,
-                (SELECT value FROM system_settings WHERE key = 'session_timeout_mins') AS org_timeout
+                (SELECT value FROM system_settings WHERE key = 'session_timeout_mins') AS org_timeout,
+                COALESCE((SELECT string_agg(rp.permission, ',') FROM role_permissions rp
+                          WHERE rp.role_key = $2
+                             OR rp.role_key IN (SELECT role_key FROM member_roles WHERE user_id = u.id)), '') AS granted
          FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token = $1",
     )
     .bind(token_hash)
+    .bind(perms::MEMBER_ROLE)
     .fetch_optional(&st.db)
     .await
     .ok()
     .flatten();
     let row = row?;
+    let privileged =
+        row.status == "active" && PermSet::from_keys(row.granted.split(',')).privileged();
     eval_lock_fields(
         st,
         token_hash,
@@ -576,6 +637,7 @@ pub async fn evaluate_session_lock(
             passkey_count: row.passkey_count,
             biometric_count: row.biometric_count,
             org_timeout: row.org_timeout.as_deref(),
+            privileged,
         },
         touch,
     )
@@ -626,12 +688,15 @@ pub(crate) async fn evaluate_session_alive_and_lock_checked(
     let Some(row) = res else {
         return Ok(false);
     };
-    if row.status == "active" {
-        let privileged = PermSet::from_keys(row.granted.split(',')).privileged();
-        if privileged && row.created_at < crate::util::minutes_ago(12 * 60) {
+    let privileged = if row.status == "active" {
+        let p = PermSet::from_keys(row.granted.split(',')).privileged();
+        if p && row.created_at < crate::util::minutes_ago(12 * 60) {
             return Ok(false);
         }
-    }
+        p
+    } else {
+        false
+    };
     Ok(eval_lock_fields(
         st,
         token_hash,
@@ -646,6 +711,7 @@ pub(crate) async fn evaluate_session_alive_and_lock_checked(
             passkey_count: row.passkey_count,
             biometric_count: row.biometric_count,
             org_timeout: row.org_timeout.as_deref(),
+            privileged,
         },
         false,
     )
@@ -666,6 +732,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
     let row: Result<Option<ResolvedSessionData>, sqlx::Error> = sqlx::query_as(
         "WITH RECURSIVE sess AS (
              SELECT u.id, u.name, u.email, u.roles, u.status, s.mfa_ok, s.expires_at, s.created_at, u.lang,
+                    u.terms_accepted_at, u.terms_version,
                     s.token AS session_id, s.locked_at, s.last_seen_at, u.auto_lock_mins, u.totp_enabled
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token = $1 AND u.status IN ('active', 'pending')
@@ -685,6 +752,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
              SELECT g.id FROM groups g JOIN down ON g.parent_id = down.id
          )
          SELECT sess.id, sess.name, sess.email, sess.roles, sess.status, sess.mfa_ok, sess.expires_at, sess.created_at, sess.lang,
+                sess.terms_accepted_at, sess.terms_version,
                 COALESCE((SELECT string_agg(rp.permission, ',') FROM role_permissions rp
                           WHERE rp.role_key = $2
                              OR rp.role_key IN (SELECT role_key FROM member_roles WHERE user_id = sess.id)), '') AS granted,
@@ -740,6 +808,14 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         return forbidden(Lang::from_code(&data.lang), ErrorKey::AccountPending).into_response();
     }
 
+    if data.status == "active"
+        && !(data.terms_accepted_at.is_some()
+            && data.terms_version >= crate::routes::auth::TERMS_VERSION)
+        && !terms_bypass_path(&path)
+    {
+        return forbidden(user_lang, ErrorKey::TermsRequired).into_response();
+    }
+
     if !lock_bypass_path(&path) {
         let touch = req
             .headers()
@@ -747,6 +823,8 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             != Some("1");
+        let privileged =
+            data.status == "active" && PermSet::from_keys(data.granted.split(',')).privileged();
         if let Some((lang, _no_mfa)) = eval_lock_fields(
             &st,
             &token_hash,
@@ -761,6 +839,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
                 passkey_count: data.passkey_count,
                 biometric_count: data.biometric_count,
                 org_timeout: data.org_timeout.as_deref(),
+                privileged,
             },
             touch,
         )

@@ -114,8 +114,14 @@ public final class CommunityRepository: @unchecked Sendable {
     public func unregisterMobileToken(_ token: String) async throws -> OkResponse {
         try await api.unregisterMobileToken(MobilePushTokenDel(token: token))
     }
+    public func readPath(_ path: String) async throws -> ReadPathResp {
+        try await api.readPath(ReadPathReq(path: path))
+    }
     public func updateProfile(_ req: ProfileUpdateReq) async throws -> OkResponse {
         try await api.updateProfile(req)
+    }
+    public func exportMyData() async throws -> Data {
+        try await api.exportMyData()
     }
     public func upload(data: Data, filename: String, mime: String) async throws -> FileRef {
         try await api.upload(data: data, filename: filename, mime: mime)

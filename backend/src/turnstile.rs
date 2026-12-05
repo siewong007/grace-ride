@@ -138,6 +138,7 @@ impl TurnstileVerifier {
             .and_then(|u| u.host_str().map(str::to_lowercase));
         let http = reqwest::Client::builder()
             .use_rustls_tls()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .redirect(reqwest::redirect::Policy::none())
             .pool_idle_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(5))

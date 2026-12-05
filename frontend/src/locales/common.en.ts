@@ -85,6 +85,8 @@ export default {
   unlockFailed: 'Passkey verification failed. Please try again.',
   lockNow: 'Lock screen',
   logout: 'Log out',
+  showPassword: 'Show password',
+  hidePassword: 'Hide password',
   clearFilters: 'Clear filters',
   noAccessHome: 'Go to home',
   areaPhotos: {

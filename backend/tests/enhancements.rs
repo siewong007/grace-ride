@@ -286,7 +286,7 @@ async fn audit_entity_name_persists_after_deletion_and_set_password_checks_recen
         Method::POST,
         "/api/auth/password",
         Some(&member),
-        Some(json!({ "current": PW, "new_password": "NewGraceRide2027!" })),
+        Some(json!({ "current": PW, "new_password": "CedarRiverLantern2027!" })),
     )
     .await;
     assert_eq!(pw_res.status, StatusCode::FORBIDDEN);

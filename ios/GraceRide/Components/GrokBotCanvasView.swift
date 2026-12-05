@@ -8,6 +8,7 @@ public struct GrokBotCanvasView: View {
     public var move: String = "idle"
     public var interactiveGaze: CGPoint = .zero
     public var animated: Bool = true
+    public var tile: Bool = false
     public var size: CGFloat = 120
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,18 +18,25 @@ public struct GrokBotCanvasView: View {
         move: String = "idle",
         interactiveGaze: CGPoint = .zero,
         animated: Bool = true,
+        tile: Bool = false,
         size: CGFloat = 120
     ) {
         self.spec = spec
         self.move = move
         self.interactiveGaze = interactiveGaze
         self.animated = animated
+        self.tile = tile
         self.size = size
     }
 
     public var body: some View {
+        let motionAllowed = animated
+            && !tile
+            && MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion)
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+
         Group {
-            if animated && MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion) {
+            if motionAllowed {
                 TimelineView(.animation) { context in
                     let t = Float(context.date.timeIntervalSinceReferenceDate)
                     Canvas { gc, canvasSize in
@@ -38,11 +46,15 @@ public struct GrokBotCanvasView: View {
                             spec: spec,
                             move: move,
                             gaze: interactiveGaze,
-                            time: t
+                            time: t,
+                            tile: false
                         )
                     }
                 }
             } else {
+                let staticTime: Float = tile && GrokBotMotion.oneShotMoves.contains(move)
+                    ? GrokBotMotion.previewTime(move)
+                    : 0
                 Canvas { gc, canvasSize in
                     GrokBotRenderer.draw(
                         in: &gc,
@@ -50,7 +62,8 @@ public struct GrokBotCanvasView: View {
                         spec: spec,
                         move: move,
                         gaze: interactiveGaze,
-                        time: 0
+                        time: staticTime,
+                        tile: tile
                     )
                 }
             }
@@ -85,7 +98,8 @@ public enum GrokBotRenderer {
         spec: GrokBotSpec,
         move: String,
         gaze: CGPoint,
-        time: Float
+        time: Float,
+        tile: Bool = false
     ) {
         let minDim = min(size.width, size.height)
         guard minDim > 0 else { return }
@@ -95,9 +109,56 @@ public enum GrokBotRenderer {
 
         let palette = GrokBotGeometry.colorPalettes[spec.color] ?? GrokBotGeometry.colorPalettes["blue"]!
         let faceDef = GrokBotGeometry.faceDefs[spec.face] ?? GrokBotGeometry.faceDefs["neutral"]!
-
-        // Determine animated morph target, scale, rotation, translation, gaze, and blink
         let baseCoords = GrokBotGeometry.shapeCoords[spec.shape] ?? GrokBotGeometry.shapeCoords["circle"]!
+        let canvasTransform = CGAffineTransform(translationX: cx, y: cy)
+            .scaledBy(x: scaleFactor, y: scaleFactor)
+
+        if GrokBotMotion.oneShotMoves.contains(move), (time > 0 || tile) {
+            let dur = GrokBotMotion.duration(move)
+            let localT: Float
+            if tile {
+                localT = time
+            } else {
+                let cycle = max(dur + 0.5, 0.5)
+                let phase = abs(time).truncatingRemainder(dividingBy: cycle)
+                localT = min(phase, dur)
+            }
+            let (leftM, rightM) = GrokBotGeometry.computeFaceEyeTransforms(
+                face: spec.face,
+                gazeX: Float(gaze.x),
+                gazeY: Float(gaze.y),
+                blinkScaleY: 1,
+                shape: spec.shape
+            )
+            let restEyes = (
+                GrokEyePose(pill: faceDef.left, x: leftM.tx, y: leftM.ty, deg: faceDef.lDeg + Float(gaze.x) * 6, sy: faceDef.lSy),
+                GrokEyePose(pill: faceDef.right, x: rightM.tx, y: rightM.ty, deg: faceDef.rDeg + Float(gaze.x) * 6, sy: faceDef.rSy)
+            )
+            if let frame = GrokBotMotion.frame(
+                move: move,
+                t: localT,
+                rest: baseCoords,
+                faceEyes: restEyes,
+                color: spec.color,
+                tile: tile
+            ) {
+                drawStrokes(frame.backStrokes, in: &gc, transform: canvasTransform, scaleFactor: scaleFactor)
+                drawDots(frame.dotsBack, in: &gc, cx: cx, cy: cy, scaleFactor: scaleFactor)
+                fillClayBody(coords: frame.body, palette: palette, cx: cx, cy: cy, scaleFactor: scaleFactor, in: &gc)
+                if frame.eyeOpacity > 0.01 {
+                    drawEyePose(frame.eyes.0, opacity: frame.eyeOpacity, in: &gc, transform: canvasTransform)
+                    drawEyePose(frame.eyes.1, opacity: frame.eyeOpacity, in: &gc, transform: canvasTransform)
+                }
+                drawStrokes(frame.frontStrokes, in: &gc, transform: canvasTransform, scaleFactor: scaleFactor)
+                drawDots(frame.dotsFront, in: &gc, cx: cx, cy: cy, scaleFactor: scaleFactor)
+                if let alertDot = frame.alertDot {
+                    drawAlertDot(alertDot, in: &gc, transform: canvasTransform)
+                }
+                return
+            }
+        }
+
+        // Standard / idle & shape-morph moves
         var targetCoords = baseCoords
         var morphT: Float = 0
         var bodyScale: Float = 1
@@ -119,10 +180,6 @@ public enum GrokBotRenderer {
             }
 
             switch move {
-            case "thinking":
-                gazeX += 0.45 * sin(time * 1.4)
-                gazeY -= 0.35
-                rotDeg = sin(time * 1.6) * 4
             case "wink":
                 let wCycle = time.truncatingRemainder(dividingBy: 2.2)
                 if wCycle < 0.32 { rightScaleY = 0.08 }
@@ -131,21 +188,9 @@ public enum GrokBotRenderer {
                 leftScaleY = 1.25
                 rightScaleY = 1.25
                 bodyScale += 0.04 * abs(sin(time * 4))
-            case "alert":
-                offsetY = -4 * abs(sin(time * 5))
-                gazeX = 0.65 * sin(time * 3.5)
             case "notification":
                 rotDeg = 10 * sin(time * 8) * max(0, 1 - (time.truncatingRemainder(dividingBy: 1.5)))
                 offsetY = -3 * abs(sin(time * 6))
-            case "exclamation":
-                bodyScale += 0.06 * abs(sin(time * 6))
-                offsetY = -5 * abs(sin(time * 6))
-            case "sleep":
-                leftScaleY = 0.14
-                rightScaleY = 0.14
-                blinkScaleY = 1
-                offsetY = 3 * sin(time * 1.2)
-                rotDeg = -4
             case "egg":
                 targetCoords = GrokBotGeometry.eggCoords
                 morphT = 0.5 + 0.5 * sin(time * 2.0)
@@ -155,20 +200,6 @@ public enum GrokBotRenderer {
             case "play":
                 rotDeg = sin(time * 3) * 8
                 offsetY = -4 * sin(time * 4)
-            case "orbit":
-                offsetX = 6 * cos(time * 2.8)
-                offsetY = 6 * sin(time * 2.8)
-                gazeX = 0.5 * cos(time * 2.8)
-                gazeY = 0.5 * sin(time * 2.8)
-            case "swirl":
-                rotDeg = time * 45
-            case "burst":
-                let pulse = abs(sin(time * 3.5))
-                bodyScale += 0.08 * pulse
-            case "comet":
-                offsetX = 7 * sin(time * 3.2)
-                offsetY = -5 * cos(time * 3.2)
-                rotDeg = -8 * sin(time * 3.2)
             default:
                 gazeX += 0.15 * sin(time * 0.9)
                 offsetY = 2.0 * sin(time * 1.8)
@@ -187,33 +218,8 @@ public enum GrokBotRenderer {
             ty: offsetY
         )
 
-        var bodyPath = pathFromClosedCubicCoords(morphed)
-        bodyPath = bodyPath.applying(
-            CGAffineTransform(translationX: cx, y: cy)
-                .scaledBy(x: scaleFactor, y: scaleFactor)
-        )
+        fillClayBody(coords: morphed, palette: palette, cx: cx, cy: cy, scaleFactor: scaleFactor, in: &gc)
 
-        gc.drawLayer { layer in
-            // Outer soft clay glow
-            let glowColor = Color(hex: palette.glowColor, alpha: 0.22)
-            layer.addFilter(.shadow(color: glowColor, radius: 10 * scaleFactor, x: 0, y: 4 * scaleFactor))
-
-            let stops = zip([0.0, 0.32, 0.72, 1.0], palette.stopColors).map { loc, hex in
-                Gradient.Stop(color: Color(hex: hex), location: loc)
-            }
-            let gradStart = CGPoint(x: cx - 40 * scaleFactor, y: cy - 50 * scaleFactor)
-            layer.fill(
-                bodyPath,
-                with: .radialGradient(
-                    Gradient(stops: stops),
-                    center: gradStart,
-                    startRadius: 0,
-                    endRadius: 193.75 * scaleFactor
-                )
-            )
-        }
-
-        // Draw expressive dark eyes aligned in body local coordinates
         let (leftM, rightM) = GrokBotGeometry.computeFaceEyeTransforms(
             face: spec.face,
             gazeX: gazeX,
@@ -237,7 +243,6 @@ public enum GrokBotRenderer {
         gc.fill(leftPath, with: .color(eyeColor))
         gc.fill(rightPath, with: .color(eyeColor))
 
-        // Specular eye catchlights when eyes are open
         if blinkScaleY > 0.3 && min(leftScaleY, rightScaleY) > 0.3 {
             let dotR = max(1.0, CGFloat(2.2) * scaleFactor)
             let lCenter = CGPoint(x: CGFloat(leftM.tx) - 1.5, y: CGFloat(leftM.ty) - 2.0).applying(bodyFollow)
@@ -245,6 +250,97 @@ public enum GrokBotRenderer {
             gc.fill(SwiftUI.Path(ellipseIn: CGRect(x: lCenter.x - dotR, y: lCenter.y - dotR, width: dotR * 2, height: dotR * 2)), with: .color(.white.opacity(0.65)))
             gc.fill(SwiftUI.Path(ellipseIn: CGRect(x: rCenter.x - dotR, y: rCenter.y - dotR, width: dotR * 2, height: dotR * 2)), with: .color(.white.opacity(0.65)))
         }
+    }
+
+    private static func fillClayBody(
+        coords: [Float],
+        palette: GrokClayPalette,
+        cx: CGFloat,
+        cy: CGFloat,
+        scaleFactor: CGFloat,
+        in gc: inout GraphicsContext
+    ) {
+        let bodyPath = pathFromClosedCubicCoords(coords).applying(
+            CGAffineTransform(translationX: cx, y: cy)
+                .scaledBy(x: scaleFactor, y: scaleFactor)
+        )
+        gc.drawLayer { layer in
+            let glowColor = Color(hex: palette.glowColor, alpha: 0.22)
+            layer.addFilter(.shadow(color: glowColor, radius: 10 * scaleFactor, x: 0, y: 4 * scaleFactor))
+            let stops = zip([0.0, 0.32, 0.72, 1.0], palette.stopColors).map { loc, hex in
+                Gradient.Stop(color: Color(hex: hex), location: loc)
+            }
+            let gradStart = CGPoint(x: cx - 40 * scaleFactor, y: cy - 50 * scaleFactor)
+            layer.fill(
+                bodyPath,
+                with: .radialGradient(
+                    Gradient(stops: stops),
+                    center: gradStart,
+                    startRadius: 0,
+                    endRadius: 193.75 * scaleFactor
+                )
+            )
+        }
+    }
+
+    private static func drawEyePose(_ pose: GrokEyePose, opacity: Float, in gc: inout GraphicsContext, transform: CGAffineTransform) {
+        let m = GrokBotGeometry.buildEyeTransform(tx: pose.x, ty: pose.y, deg: pose.deg, sy: pose.sy)
+        let path = eyePath(pill: pose.pill, extraScaleY: 1)
+            .applying(affine(from: m))
+            .applying(transform)
+        gc.fill(path, with: .color(Color(hex: 0x090C15, alpha: 0.92 * Double(opacity))))
+    }
+
+    private static func drawStrokes(_ strokes: [GrokStroke], in gc: inout GraphicsContext, transform: CGAffineTransform, scaleFactor: CGFloat) {
+        for stroke in strokes {
+            guard stroke.points.count >= 4, stroke.alpha > 0.005 else { continue }
+            var path = SwiftUI.Path()
+            path.move(to: CGPoint(x: CGFloat(stroke.points[0]), y: CGFloat(stroke.points[1])))
+            var idx = 2
+            while idx + 1 < stroke.points.count {
+                path.addLine(to: CGPoint(x: CGFloat(stroke.points[idx]), y: CGFloat(stroke.points[idx + 1])))
+                idx += 2
+            }
+            let mapped = path.applying(transform)
+            let e = stroke.ellipse
+            let p1 = CGPoint(x: CGFloat(e.x1), y: CGFloat(e.y1)).applying(transform)
+            let p2 = CGPoint(x: CGFloat(e.x2), y: CGFloat(e.y2)).applying(transform)
+            let stops = zip([0.0, 0.5, 1.0], e.stops).map { loc, argb in
+                Gradient.Stop(color: Color(hex: argb, alpha: Double(stroke.alpha)), location: loc)
+            }
+            gc.stroke(
+                mapped,
+                with: .linearGradient(Gradient(stops: stops), startPoint: p1, endPoint: p2),
+                style: StrokeStyle(lineWidth: max(1, CGFloat(e.width) * scaleFactor), lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+
+    private static func drawDots(_ dots: [GrokDot], in gc: inout GraphicsContext, cx: CGFloat, cy: CGFloat, scaleFactor: CGFloat) {
+        for dot in dots where dot.alpha > 0.005 {
+            let center = CGPoint(x: cx + CGFloat(dot.x) * scaleFactor, y: cy + CGFloat(dot.y) * scaleFactor)
+            let r = CGFloat(dot.r) * scaleFactor
+            let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+            gc.fill(SwiftUI.Path(ellipseIn: rect), with: .color(Color(hex: dot.argb, alpha: Double(dot.alpha))))
+        }
+    }
+
+    private static func drawAlertDot(_ alertDot: GrokAlertDot, in gc: inout GraphicsContext, transform: CGAffineTransform) {
+        let pts = GrokBotMotion.alertDotPoints
+        guard pts.count >= 6 else { return }
+        var local = SwiftUI.Path()
+        local.move(to: CGPoint(x: CGFloat(pts[0]), y: CGFloat(pts[1])))
+        var idx = 2
+        while idx + 1 < pts.count {
+            local.addLine(to: CGPoint(x: CGFloat(pts[idx]), y: CGFloat(pts[idx + 1])))
+            idx += 2
+        }
+        local.closeSubpath()
+        let xform = CGAffineTransform(translationX: CGFloat(alertDot.x), y: CGFloat(alertDot.y))
+            .rotated(by: CGFloat(17.7 * .pi / 180.0))
+            .scaledBy(x: 100, y: 100)
+            .concatenating(transform)
+        gc.fill(local.applying(xform), with: .color(Color(hex: alertDot.argb, alpha: Double(alertDot.alpha))))
     }
 
     private static func affine(from m: GrokEyeTransform) -> CGAffineTransform {
@@ -267,7 +363,6 @@ public enum GrokBotRenderer {
         return SwiftUI.Path(roundedRect: rect, cornerSize: CGSize(width: rx, height: ry))
     }
 
-    /// Reconstructs closed cubic Bézier contours from flattened `[x0, y0, c1x, c1y, c2x, c2y, ex, ey, ...]` anchor+cubic-segment arrays.
     private static func pathFromClosedCubicCoords(_ coords: [Float]) -> SwiftUI.Path {
         var path = SwiftUI.Path()
         guard coords.count >= 8 else { return path }

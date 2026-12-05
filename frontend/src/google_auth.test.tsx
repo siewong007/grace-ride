@@ -167,7 +167,13 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /if this page redirected you, continue/i }));
     fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'grace@example.org' } });
-    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'GraceRide2026!' } });
+    const pwInput = screen.getByLabelText(/^password$/i) as HTMLInputElement;
+    expect(pwInput.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: /show password/i }));
+    expect(pwInput.type).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: /hide password/i }));
+    expect(pwInput.type).toBe('password');
+    fireEvent.change(pwInput, { target: { value: 'GraceRide2026!' } });
     fireEvent.click(screen.getByRole('button', { name: /^log in$/i }));
 
     expect(await screen.findByLabelText(/2fa code or backup code/i)).toBeInTheDocument();
@@ -203,13 +209,19 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
     );
 
     expect(await screen.findByText(/google account verified for grace@example\.org/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'NewSecret2026!' } });
-    fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'NewSecret2026!' } });
+    fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'TooShort14Char' } });
+    fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'TooShort14Char' } });
+    fireEvent.submit(screen.getByRole('button', { name: /reset password/i }).closest('form')!);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/at least 15 characters/i);
+    expect(mockApi.post).not.toHaveBeenCalledWith('/auth/password-reset/complete', expect.anything());
+
+    fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'MapleLanternBridge2026!' } });
+    fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'MapleLanternBridge2026!' } });
     fireEvent.click(screen.getByRole('button', { name: /reset password/i }));
 
     await waitFor(() =>
       expect(mockApi.post).toHaveBeenCalledWith('/auth/password-reset/complete', {
-        new_password: 'NewSecret2026!',
+        new_password: 'MapleLanternBridge2026!',
       }),
     );
     expect(await screen.findByText(/password updated/i)).toBeInTheDocument();

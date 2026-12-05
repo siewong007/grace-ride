@@ -32,8 +32,8 @@ export {
 } from './Feedback';
 export type { AvatarProps, EmptyStateProps, NoticeProps, PillProps, PillTone, SkeletonProps } from './Feedback';
 
-export { Field, FileInput, ReceiptLink } from './FormFields';
-export type { FieldProps } from './FormFields';
+export { Field, FileInput, PasswordInput, ReceiptLink } from './FormFields';
+export type { FieldProps, PasswordInputProps } from './FormFields';
 
 export { BackToTop, InfiniteSentinel, Pagination, useInfiniteScroll } from './Pagination';
 export type { PaginationProps, UseInfiniteScrollOptions } from './Pagination';

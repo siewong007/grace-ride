@@ -70,6 +70,8 @@ interface SystemSettingsResponse {
   chat_retention_days: number;
   max_live_drivers: number;
   session_timeout_mins: number;
+  inactive_account_retention_days?: number;
+  ride_history_retention_days?: number;
   seasonal_theme?: string;
 }
 
@@ -84,6 +86,13 @@ interface AlertSettingsData {
   mobile_push_webhook_configured?: boolean;
   mobile_push_webhook_url?: string;
   mobile_push_subscriptions_count?: number;
+  fcm_configured?: boolean;
+  fcm_project_id?: string;
+  apns_configured?: boolean;
+  apns_key_id?: string;
+  apns_team_id?: string;
+  apns_bundle_id?: string;
+  apns_use_sandbox?: boolean;
   vapid_public_key?: string;
   vapid_private_configured?: boolean;
   push_subscriptions_count?: number;
@@ -266,7 +275,7 @@ function SettingsSummaryStrip({
     ? (cfg.vapid_private_configured ? 1 : 0) +
       (cfg.telegram_bot_configured ? 1 : 0) +
       (cfg.alert_webhook_configured || Boolean(cfg.alert_webhook_url) ? 1 : 0) +
-      (cfg.mobile_push_webhook_configured ? 1 : 0)
+      (cfg.mobile_push_webhook_configured || Boolean(cfg.fcm_configured) || Boolean(cfg.apns_configured) ? 1 : 0)
     : 0;
 
   return (
@@ -872,8 +881,10 @@ function SystemRetentionSettings() {
   const [chatDays, setChatDays] = useState<string>('');
   const [maxDrivers, setMaxDrivers] = useState<string>('');
   const [sessionTimeout, setSessionTimeout] = useState<string>('');
+  const [inactiveAccountDays, setInactiveAccountDays] = useState<string>('');
+  const [rideHistoryDays, setRideHistoryDays] = useState<string>('');
   const [initialized, setInitialized] = useState(false);
-  const initialRef = useRef({ audit: '', chat: '', drivers: '', timeout: '' });
+  const initialRef = useRef({ audit: '', chat: '', drivers: '', timeout: '', inactive: '', rideHist: '' });
   const { busy, error, run } = useAction();
 
   useEffect(() => {
@@ -882,11 +893,15 @@ function SystemRetentionSettings() {
       const c = String(data.chat_retention_days);
       const d = String(data.max_live_drivers);
       const s = String(data.session_timeout_mins ?? 15);
+      const ia = String(data.inactive_account_retention_days ?? 0);
+      const rh = String(data.ride_history_retention_days ?? 0);
       setAuditDays(a);
       setChatDays(c);
       setMaxDrivers(d);
       setSessionTimeout(s);
-      initialRef.current = { audit: a, chat: c, drivers: d, timeout: s };
+      setInactiveAccountDays(ia);
+      setRideHistoryDays(rh);
+      initialRef.current = { audit: a, chat: c, drivers: d, timeout: s, inactive: ia, rideHist: rh };
       setInitialized(true);
     }
   }, [data, initialized]);
@@ -896,7 +911,9 @@ function SystemRetentionSettings() {
     (auditDays !== initialRef.current.audit ||
       chatDays !== initialRef.current.chat ||
       maxDrivers !== initialRef.current.drivers ||
-      sessionTimeout !== initialRef.current.timeout);
+      sessionTimeout !== initialRef.current.timeout ||
+      inactiveAccountDays !== initialRef.current.inactive ||
+      rideHistoryDays !== initialRef.current.rideHist);
 
   // Out-of-range numbers are explained, not silently changed to something else on save.
   const limits = {
@@ -911,11 +928,19 @@ function SystemRetentionSettings() {
       ? undefined
       : t('settings.rangeError', { min, max });
   };
+  const checkOptionalRetention = (value: string) => {
+    const n = Number(value);
+    return value.trim() !== '' && Number.isInteger(n) && (n === 0 || (n >= 90 && n <= 3650))
+      ? undefined
+      : t('settings.retentionDaysError');
+  };
   const errors = {
     audit: check(auditDays, limits.audit),
     chat: check(chatDays, limits.chat),
     drivers: check(maxDrivers, limits.drivers),
     timeout: check(sessionTimeout, limits.timeout),
+    inactive: checkOptionalRetention(inactiveAccountDays),
+    rideHist: checkOptionalRetention(rideHistoryDays),
   };
   const systemValid = !Object.values(errors).some(Boolean);
 
@@ -929,12 +954,16 @@ function SystemRetentionSettings() {
           chat_retention_days: Number(chatDays),
           max_live_drivers: Number(maxDrivers),
           session_timeout_mins: Number(sessionTimeout),
+          inactive_account_retention_days: Number(inactiveAccountDays),
+          ride_history_retention_days: Number(rideHistoryDays),
         }).then(() => {
           initialRef.current = {
             audit: auditDays,
             chat: chatDays,
             drivers: maxDrivers,
             timeout: sessionTimeout,
+            inactive: inactiveAccountDays,
+            rideHist: rideHistoryDays,
           };
           reload();
         }),
@@ -1110,6 +1139,76 @@ function SystemRetentionSettings() {
                 ))}
               </div>
             </Field>
+
+            <Field
+              label={t('settings.inactiveAccountRetention')}
+              hint={t('settings.inactiveAccountRetentionHint')}
+              error={errors.inactive}
+            >
+              <input
+                aria-label={t('settings.inactiveAccountRetention')}
+                className="input"
+                type="number"
+                min="0"
+                max="3650"
+                step="1"
+                value={inactiveAccountDays}
+                disabled={!canUpdate || busy}
+                onChange={(e) => setInactiveAccountDays(e.target.value)}
+                required
+              />
+              <div className="preset-chips">
+                {[
+                  { label: t('settings.retentionDisabled'), val: 0 },
+                  ...auditPresets.slice(0, 3),
+                ].map((p) => (
+                  <button
+                    key={`ia-${p.val}`}
+                    type="button"
+                    className={`preset-chip ${Number(inactiveAccountDays) === p.val ? 'on' : ''}`}
+                    disabled={!canUpdate || busy}
+                    onClick={() => setInactiveAccountDays(String(p.val))}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+
+            <Field
+              label={t('settings.rideHistoryRetention')}
+              hint={t('settings.rideHistoryRetentionHint')}
+              error={errors.rideHist}
+            >
+              <input
+                aria-label={t('settings.rideHistoryRetention')}
+                className="input"
+                type="number"
+                min="0"
+                max="3650"
+                step="1"
+                value={rideHistoryDays}
+                disabled={!canUpdate || busy}
+                onChange={(e) => setRideHistoryDays(e.target.value)}
+                required
+              />
+              <div className="preset-chips">
+                {[
+                  { label: t('settings.retentionDisabled'), val: 0 },
+                  ...auditPresets.slice(0, 3),
+                ].map((p) => (
+                  <button
+                    key={`rh-${p.val}`}
+                    type="button"
+                    className={`preset-chip ${Number(rideHistoryDays) === p.val ? 'on' : ''}`}
+                    disabled={!canUpdate || busy}
+                    onClick={() => setRideHistoryDays(String(p.val))}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </Field>
           </div>
 
           <ErrorBox error={error} />
@@ -1141,6 +1240,8 @@ function SystemRetentionSettings() {
                       setChatDays(initialRef.current.chat);
                       setMaxDrivers(initialRef.current.drivers);
                       setSessionTimeout(initialRef.current.timeout);
+                      setInactiveAccountDays(initialRef.current.inactive);
+                      setRideHistoryDays(initialRef.current.rideHist);
                     }}
                   >
                     {t('settings.reset')}
@@ -1180,6 +1281,14 @@ function AlertChannelSettings() {
   const [clearWebhookSecret, setClearWebhookSecret] = useState(false);
   const [mobileWebhookUrl, setMobileWebhookUrl] = useState('');
   const [clearMobileWebhook, setClearMobileWebhook] = useState(false);
+  const [fcmJson, setFcmJson] = useState('');
+  const [clearFcm, setClearFcm] = useState(false);
+  const [apnsKeyP8, setApnsKeyP8] = useState('');
+  const [apnsKeyId, setApnsKeyId] = useState('');
+  const [apnsTeamId, setApnsTeamId] = useState('');
+  const [apnsBundleId, setApnsBundleId] = useState('');
+  const [apnsSandbox, setApnsSandbox] = useState(false);
+  const [clearApns, setClearApns] = useState(false);
   const [vapidKey, setVapidKey] = useState('');
   const [vapidPrivateKey, setVapidPrivateKey] = useState('');
   const [testingWebhook, setTestingWebhook] = useState(false);
@@ -1191,6 +1300,10 @@ function AlertChannelSettings() {
   const initialRef = useRef({
     tgUser: '',
     vapidKey: '',
+    apnsKeyId: '',
+    apnsTeamId: '',
+    apnsBundleId: '',
+    apnsSandbox: false,
   });
   const { busy, error, run } = useAction();
 
@@ -1198,12 +1311,29 @@ function AlertChannelSettings() {
     if (cfg && !initialized) {
       const u = cfg.telegram_bot_username ?? '';
       const v = cfg.vapid_public_key ?? '';
+      const aKid = cfg.apns_key_id ?? '';
+      const aTid = cfg.apns_team_id ?? '';
+      const aBid = cfg.apns_bundle_id ?? '';
+      const aSbx = Boolean(cfg.apns_use_sandbox);
       setTgUser(u);
       setVapidKey(v);
-      // Never hydrate masked URLs ('https://host/***') back into editable state.
+      setApnsKeyId(aKid);
+      setApnsTeamId(aTid);
+      setApnsBundleId(aBid);
+      setApnsSandbox(aSbx);
+      // Never hydrate masked URLs ('https://host/***') or secrets back into editable state.
       setWebhookUrl('');
       setMobileWebhookUrl('');
-      initialRef.current = { tgUser: u, vapidKey: v };
+      setFcmJson('');
+      setApnsKeyP8('');
+      initialRef.current = {
+        tgUser: u,
+        vapidKey: v,
+        apnsKeyId: aKid,
+        apnsTeamId: aTid,
+        apnsBundleId: aBid,
+        apnsSandbox: aSbx,
+      };
       setInitialized(true);
     }
   }, [cfg, initialized]);
@@ -1219,6 +1349,14 @@ function AlertChannelSettings() {
       clearWebhookSecret ||
       mobileWebhookUrl.trim() !== '' ||
       clearMobileWebhook ||
+      fcmJson.trim() !== '' ||
+      clearFcm ||
+      apnsKeyP8.trim() !== '' ||
+      apnsKeyId !== initialRef.current.apnsKeyId ||
+      apnsTeamId !== initialRef.current.apnsTeamId ||
+      apnsBundleId !== initialRef.current.apnsBundleId ||
+      apnsSandbox !== initialRef.current.apnsSandbox ||
+      clearApns ||
       vapidKey !== initialRef.current.vapidKey ||
       vapidPrivateKey.trim() !== '');
 
@@ -1235,6 +1373,14 @@ function AlertChannelSettings() {
         clear_alert_webhook_secret: clearWebhookSecret,
         mobile_push_webhook_url: mobileWebhookUrl.trim() || undefined,
         clear_mobile_push_webhook_url: clearMobileWebhook,
+        fcm_service_account_json: fcmJson.trim() || undefined,
+        clear_fcm_service_account_json: clearFcm || undefined,
+        apns_key_p8: apnsKeyP8.trim() || undefined,
+        apns_key_id: apnsKeyId.trim() !== initialRef.current.apnsKeyId ? apnsKeyId.trim() : undefined,
+        apns_team_id: apnsTeamId.trim() !== initialRef.current.apnsTeamId ? apnsTeamId.trim() : undefined,
+        apns_bundle_id: apnsBundleId.trim() !== initialRef.current.apnsBundleId ? apnsBundleId.trim() : undefined,
+        apns_use_sandbox: apnsSandbox !== initialRef.current.apnsSandbox ? apnsSandbox : undefined,
+        clear_apns: clearApns || undefined,
         vapid_public_key: vapidKey.trim(),
         vapid_private_key: vapidPrivateKey.trim() || undefined,
       });
@@ -1247,6 +1393,10 @@ function AlertChannelSettings() {
       setClearWebhookSecret(false);
       setMobileWebhookUrl('');
       setClearMobileWebhook(false);
+      setFcmJson('');
+      setClearFcm(false);
+      setApnsKeyP8('');
+      setClearApns(false);
       setInitialized(false);
       await reload();
     }, t('settings.alertsSaved'));
@@ -1610,6 +1760,119 @@ function AlertChannelSettings() {
                   <span>{t('settings.mobileWebhookClear')}</span>
                 </label>
               )}
+
+            <hr className="divider" />
+
+            {/* Direct FCM HTTP v1 (Android) */}
+            <div className="integration-header">
+              <div>
+                <div className="bold">{t('settings.fcmTitle')}</div>
+                <div className="muted small">{t('settings.fcmDesc')}</div>
+              </div>
+              <Pill tone={cfg?.fcm_configured ? 'success' : 'neutral'}>
+                {cfg?.fcm_configured
+                  ? t('settings.fcmConfiguredProject', { project: cfg.fcm_project_id || 'FCM' })
+                  : t('settings.tgNotConfigured')}
+              </Pill>
+            </div>
+            <Field label={t('settings.fcmServiceAccountJson')} hint={t('settings.fcmServiceAccountHint')}>
+              <textarea
+                aria-label={t('settings.fcmServiceAccountJson')}
+                className="input mono"
+                rows={3}
+                disabled={!canUpdate || busy || clearFcm}
+                value={fcmJson}
+                onChange={(e) => setFcmJson(e.target.value)}
+                placeholder={cfg?.fcm_configured ? '••••••••' : '{"type":"service_account","project_id":"..."}'}
+              />
+            </Field>
+            {canUpdate && cfg?.fcm_configured && (
+              <label className="row gap-xs items-center small">
+                <input
+                  type="checkbox"
+                  checked={clearFcm}
+                  onChange={(e) => setClearFcm(e.target.checked)}
+                />
+                <span>{t('settings.fcmClear')}</span>
+              </label>
+            )}
+
+            <hr className="divider" />
+
+            {/* Direct APNs HTTP/2 (iOS) */}
+            <div className="integration-header">
+              <div>
+                <div className="bold">{t('settings.apnsTitle')}</div>
+                <div className="muted small">{t('settings.apnsDesc')}</div>
+              </div>
+              <Pill tone={cfg?.apns_configured ? 'success' : 'neutral'}>
+                {cfg?.apns_configured ? t('settings.tgConfigured') : t('settings.tgNotConfigured')}
+              </Pill>
+            </div>
+            <div className="form-grid two">
+              <Field label={t('settings.apnsKeyId')}>
+                <input
+                  aria-label={t('settings.apnsKeyId')}
+                  className="input mono"
+                  disabled={!canUpdate || busy || clearApns}
+                  value={apnsKeyId}
+                  onChange={(e) => setApnsKeyId(e.target.value)}
+                  placeholder="ABC123DEF4"
+                />
+              </Field>
+              <Field label={t('settings.apnsTeamId')}>
+                <input
+                  aria-label={t('settings.apnsTeamId')}
+                  className="input mono"
+                  disabled={!canUpdate || busy || clearApns}
+                  value={apnsTeamId}
+                  onChange={(e) => setApnsTeamId(e.target.value)}
+                  placeholder="TEAM123456"
+                />
+              </Field>
+              <Field label={t('settings.apnsBundleId')}>
+                <input
+                  aria-label={t('settings.apnsBundleId')}
+                  className="input mono"
+                  disabled={!canUpdate || busy || clearApns}
+                  value={apnsBundleId}
+                  onChange={(e) => setApnsBundleId(e.target.value)}
+                  placeholder="org.pjstatecm.graceride"
+                />
+              </Field>
+              <Field label={t('settings.apnsKeyP8')} hint={t('settings.apnsKeyP8Hint')}>
+                <textarea
+                  aria-label={t('settings.apnsKeyP8')}
+                  className="input mono"
+                  rows={3}
+                  disabled={!canUpdate || busy || clearApns}
+                  value={apnsKeyP8}
+                  onChange={(e) => setApnsKeyP8(e.target.value)}
+                  placeholder={cfg?.apns_configured ? '••••••••' : '-----BEGIN PRIVATE KEY-----'}
+                />
+              </Field>
+            </div>
+            <div className="row wrap gap-md items-center">
+              <label className="row gap-xs items-center small">
+                <input
+                  type="checkbox"
+                  disabled={!canUpdate || busy || clearApns}
+                  checked={apnsSandbox}
+                  onChange={(e) => setApnsSandbox(e.target.checked)}
+                />
+                <span>{t('settings.apnsUseSandbox')}</span>
+              </label>
+              {canUpdate && cfg?.apns_configured && (
+                <label className="row gap-xs items-center small">
+                  <input
+                    type="checkbox"
+                    checked={clearApns}
+                    onChange={(e) => setClearApns(e.target.checked)}
+                  />
+                  <span>{t('settings.apnsClear')}</span>
+                </label>
+              )}
+            </div>
           </div>
 
           {/* 24-hour Delivery Health */}
@@ -1671,6 +1934,14 @@ function AlertChannelSettings() {
                       setClearWebhookSecret(false);
                       setMobileWebhookUrl('');
                       setClearMobileWebhook(false);
+                      setFcmJson('');
+                      setClearFcm(false);
+                      setApnsKeyP8('');
+                      setApnsKeyId(initialRef.current.apnsKeyId);
+                      setApnsTeamId(initialRef.current.apnsTeamId);
+                      setApnsBundleId(initialRef.current.apnsBundleId);
+                      setApnsSandbox(initialRef.current.apnsSandbox);
+                      setClearApns(false);
                       setVapidKey(initialRef.current.vapidKey);
                       setVapidPrivateKey('');
                     }}

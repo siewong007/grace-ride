@@ -19,6 +19,10 @@ public final class RideDetailViewModel {
     public private(set) var message: String?
     public private(set) var staleReload: Bool = false
 
+    public var pendingQueuedActions: [QueuedRideAction] {
+        container.offlineQueue.pendingForRide(rideId)
+    }
+
     public init(container: AppContainer, rideId: Int64, startObservers: Bool = true) {
         self.container = container
         self.rideId = rideId
@@ -118,6 +122,54 @@ public final class RideDetailViewModel {
         }
     }
 
+    private func runQueueableAction(
+        kind: String,
+        minutes: Int? = nil,
+        readinessStatus: String? = nil,
+        _ block: () async throws -> Void
+    ) async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        let gen = container.offlineQueue.sessionGeneration
+        do {
+            try await block()
+            await reloadRide()
+        } catch let e as ApiException {
+            if e.status == 0 {
+                if container.offlineQueue.enqueue(
+                    rideId: rideId,
+                    kind: kind,
+                    minutes: minutes,
+                    readinessStatus: readinessStatus,
+                    generation: gen
+                ) != nil {
+                    message = "offline_action_queued"
+                } else {
+                    message = e.message
+                }
+            } else if e.code == "RIDE_STATUS_CHANGED" {
+                staleReload = true
+                await reloadRide()
+            } else {
+                message = e.message
+            }
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    public func syncQueuedActions() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        let count = await container.offlineQueue.flush(rides: container.rides)
+        if count > 0 {
+            await reloadRide()
+        }
+    }
+
     public func respond(accept: Bool) async {
         await runAction {
             _ = try await container.rides.respond(id: rideId, accept: accept)
@@ -125,7 +177,7 @@ public final class RideDetailViewModel {
     }
 
     public func readiness(status: String) async {
-        await runAction {
+        await runQueueableAction(kind: OfflineActionQueue.kindReadiness, readinessStatus: status) {
             _ = try await container.rides.readiness(id: rideId, status: status)
         }
     }
@@ -135,26 +187,34 @@ public final class RideDetailViewModel {
     }
 
     public func startRide() async {
-        await runAction { _ = try await container.rides.startRide(id: rideId) }
+        await runQueueableAction(kind: OfflineActionQueue.kindStart) {
+            _ = try await container.rides.startRide(id: rideId)
+        }
     }
 
     public func arrivedGate() async {
-        await runAction { _ = try await container.rides.arrivedGate(id: rideId) }
+        await runQueueableAction(kind: OfflineActionQueue.kindArrivedGate) {
+            _ = try await container.rides.arrivedGate(id: rideId)
+        }
     }
 
     public func pickup() async {
-        await runAction { _ = try await container.rides.pickupRide(id: rideId) }
+        await runQueueableAction(kind: OfflineActionQueue.kindPickup) {
+            _ = try await container.rides.pickupRide(id: rideId)
+        }
     }
 
     public func complete() async {
-        await runAction {
+        await runQueueableAction(kind: OfflineActionQueue.kindComplete) {
             _ = try await container.rides.completeRide(id: rideId)
             await stopLiveLocationIfNoActiveTrip()
         }
     }
 
     public func driverDelay(minutes: Int) async {
-        await runAction { _ = try await container.rides.driverDelay(id: rideId, minutes: minutes) }
+        await runQueueableAction(kind: OfflineActionQueue.kindDelay, minutes: minutes) {
+            _ = try await container.rides.driverDelay(id: rideId, minutes: minutes)
+        }
     }
 
     public func withdraw(reason: String?) async {

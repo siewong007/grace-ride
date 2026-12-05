@@ -14,6 +14,7 @@ pub mod google_oauth;
 pub mod i18n;
 pub mod jobs;
 pub mod notifications;
+pub mod password_policy;
 pub mod perms;
 pub mod routes;
 pub mod routing;

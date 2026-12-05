@@ -12,11 +12,11 @@
 | Backend | Rust stable · Axum 0.8 · SQLx 0.9 · Tokio |
 | Database | PostgreSQL 18 · integer cents · KL local-time text timestamps |
 | Frontend | React 19 · TypeScript 6 · Vite 8 · i18next · Leaflet |
-| Android | Kotlin 2.2 · Jetpack Compose · Material 3 · MVVM |
-| iOS | Swift 5.10 · SwiftUI (iOS 17+) · `GraceRideKit` SPM · WidgetKit + AppIntents |
-| Auth | WebAuthn passkeys · TOTP · backup codes · Argon2 password hash |
-| Infra | Docker (multi-stage) · Caddy · GitHub Actions CI/CD |
-| Package managers | cargo (backend) · npm (frontend) · gradle (android) · SwiftPM / Xcode (ios) |
+| Android | Kotlin 2.4 · AGP 9.5 · Gradle 9.9 · Jetpack Compose · Material 3 · MVVM (`com.graceride`) |
+| iOS | Swift 5.10 · SwiftUI (iOS 17+) · `GraceRideKit` SPM · WidgetKit + AppIntents · `GraceRideUITests` |
+| Auth | WebAuthn passkeys · Android hardware biometrics · Google OAuth PKCE (Web + native) · leader passkey resets · TOTP · backup codes · NIST SP 800-63-4 15-char Argon2id policy |
+| Infra | Docker (multi-stage) · Caddy · GitHub Actions CI/CD · Fastlane (Android Play & iOS TestFlight) |
+| Package managers | cargo (backend) · npm (frontend) · gradle / bundler (android) · SwiftPM / Xcode (ios) |
 
 ---
 
@@ -73,9 +73,11 @@
 │   │   │   ├── auth/                # directory module for authentication routes
 │   │   │   │   ├── mod.rs           # auth router, login, session, password, terms
 │   │   │   │   ├── biometrics.rs    # Android hardware-backed ECDSA P-256 biometric login & reauth
+│   │   │   │   ├── google.rs        # Google OAuth 2.0 PKCE sign-in, account linking & verified password reset
 │   │   │   │   ├── passkeys.rs      # WebAuthn registration and authentication
 │   │   │   │   ├── totp.rs          # TOTP setup, verify, backup codes
-│   │   │   │   └── invites_recovery.rs # invitation accept & account recovery request
+│   │   │   │   └── invites_recovery.rs # invitation accept, TERMS_VERSION=4 & account recovery request
+│   │   │   ├── passkey_reset.rs     # leader-issued, enrollment-only one-time passkey reset links
 │   │   │   ├── care.rs              # /care/:token safe-arrival links (24 h pre-pickup window)
 │   │   │   ├── community/           # directory module for community & finance routes
 │   │   │   │   ├── mod.rs           # router & LIKE escaping helper
@@ -111,20 +113,25 @@
 │   │   │   ├── plan_visitors.rs     # plan visitors (for the record) & visitor special reimbursements
 │   │   │   └── visitors.rs          # one-time guest ride pass
 │   │   ├── arrange.rs       # accessibility-aware event transport auto-arrange heuristics
-│   │   ├── auth.rs          # session / credential helpers
+│   │   ├── attestation.rs   # Android hardware key attestation chain verification
+│   │   ├── auth.rs          # session, API-level 403 TERMS_REQUIRED gate & credential helpers
 │   │   ├── audience.rs      # recursive group audience logic
+│   │   ├── crypto.rs        # AES-256-GCM envelope encryption via SECRETS_ENCRYPTION_KEY
 │   │   ├── error.rs         # AppError, AppResult, ErrorKey
+│   │   ├── google_oauth.rs  # Google OAuth 2.0 / OIDC PKCE client & config
 │   │   ├── i18n/            # bilingual error messages (zh-CN / en)
-│   │   ├── jobs.rs          # housekeeping, orphan-file GC, and reminder background jobs
-│   │   ├── lib.rs           # AppState wiring, top-level router
-│   │   ├── main.rs          # entry point & Sentry ErrorLayer + PII scrubber
+│   │   ├── jobs.rs          # housekeeping, configurable anonymisation/scrubbing, 24h unmatched alerts, orphan-file GC & reminders
+│   │   ├── lib.rs           # AppState wiring, top-level router, /.well-known/{assetlinks,apple-app-site-association}
+│   │   ├── main.rs          # entry point & Sentry ErrorLayer + PII/capability-URL scrubber
 │   │   ├── notifications/   # centralized notification engine directory module
 │   │   │   ├── mod.rs       # dispatch & formatting entry points
 │   │   │   ├── meta.rs      # categories, priorities, deep-link inference & unit tests
+│   │   │   ├── mobile_push.rs # direct FCM HTTP v1 (RS256) & APNs HTTP/2 (ES256 .p8) senders
 │   │   │   ├── ssrf.rs      # DNS-pinned SSRF guards & HMAC-SHA256 webhook signing
 │   │   │   ├── outbox.rs    # durable notification_deliveries outbox & channel workers
 │   │   │   └── resolve.rs   # auto-read on resolve: actor rule, staff_queue broadcasts, /notifications/read-path
-│   │   ├── perms.rs         # 73 permissions, 29 pages, 14 built-in roles, 5-tier role hierarchy
+│   │   ├── password_policy.rs # NIST SP 800-63B-4 15-char Unicode NFC password validation & blocklist
+│   │   ├── perms.rs         # 73 permissions, 29 pages, 14 built-in roles, 5-tier role hierarchy & can_issue_passkey_reset
 │   │   ├── routing/         # OSRM geocoder / router integration directory module
 │   │   │   ├── mod.rs       # config, routing state, Haversine geometry
 │   │   │   ├── order.rs     # pickup/dropoff trip stop sequencing
@@ -138,29 +145,31 @@
 │   │   ├── turnstile.rs     # opt-in Cloudflare Turnstile siteverify verifier & config
 │   │   ├── util.rs          # audit log, notify, require/require_one, fmt helpers, dyn_sql!
 │   │   └── web_push.rs      # VAPID web-push implementation
-│   ├── migrations/          # schema: frozen 0001_init.sql + 0002_notification_entity_unread.sql; next change is a new 0003_….sql
+│   ├── migrations/          # schema: frozen 0001_init.sql + 0002_notification_entity_unread.sql + 0003_passkey_resets.sql + 0004_terms_version_4.sql + 0005_google_native_challenge.sql; next change is 0006_….sql
 │   ├── seed.sql             # unified SQL reference rows (settings, 13 areas, 4 groups, 32 guides); demo data is src/seed/
-│   ├── tests/               # 54 integration test files (uses TEST_DATABASE_URL; isolated schema per test)
+│   ├── tests/               # 59 integration test files (including enhancements_plan.rs; uses TEST_DATABASE_URL; isolated schema per test)
 │   ├── .cargo/audit.toml    # suppressed cargo-audit advisories with justification
 │   ├── rust-toolchain.toml  # pins Rust stable + clippy + rustfmt
 │   └── .env.example         # all env vars with comments
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/           # one file per route (PascalCase, e.g. EventDetail, Drive, GrokBotStudioPage, admin/TrafficHub)
+│   │   ├── pages/           # one file per route (PascalCase, e.g. EventDetail, Drive, ResetPasskey, GrokBotStudioPage, admin/TrafficHub, admin/ReturnWhiteboard)
 │   │   ├── components/      # shared React components
 │   │   │   ├── ride/        # sub-components for RideDetail
-│   │   │   ├── event/       # timeline, QR & scanner modals and types for EventDetail
+│   │   │   ├── event/       # timeline, EventTodayBanner, QR & scanner modals and types for EventDetail
 │   │   │   ├── events/      # post-event driver dispersal reimbursement modal
 │   │   │   ├── drive/       # schedule, requests, and settings tabs for Drive
-│   │   │   ├── ui/          # shared UI primitives (re-exported via components/ui/index.ts)
-│   │   │   └── ...          # AreaPhotos, AvatarEditor, GrokBotSvg/Controls, LiveMap, LocationPinPicker, TurnstileWidget, Chat, etc.
+│   │   │   ├── ui/          # shared UI primitives including PasswordInput (re-exported via components/ui/index.ts)
+│   │   │   └── ...          # AreaPhotos, AvatarEditor, GrokBotSvg/Controls, LiveMap, LocationPinPicker, PullToRefresh, SeasonalTheme, TurnstileWidget, Chat, etc.
 │   │   ├── lib/             # shared helpers (download.ts CSV escaping & downloads)
 │   │   ├── locales/         # i18next core bundles (core.{en,zh}.ts) + route-lazy namespace loaders
 │   │   ├── hooks/           # custom React hooks
-│   │   ├── styles/          # 12 modular CSS partials + grokBotStudio.css + planTransport.css
+│   │   ├── styles/          # 13 ordered CSS partials imported by styles.css (including seasonal.css) + grokBotStudio.css + planTransport.css
 │   │   ├── types/           # TypeScript type declarations
 │   │   ├── api.ts           # typed fetch wrappers
-│   │   ├── auth.tsx         # auth context and session management
+│   │   ├── auth.tsx         # auth context, 403 TERMS_REQUIRED gate and session management
+│   │   ├── androidInviteHandoff.ts # production Web→Android Play (com.graceride) / iOS invite handoff
+│   │   ├── seasonal.ts      # seasonal theme keys, metadata & localStorage caching
 │   │   ├── turnstile.ts     # runtime Turnstile config, explicit script loader & hook
 │   │   ├── perms.ts         # permission helpers (mirrors backend perms.rs)
 │   │   ├── offlineSnapshot.ts / offlineQueue.ts # today's ride cache + offline trip status action queue
@@ -173,19 +182,22 @@
 │   │   └── styles.css       # ordered CSS entry point importing ./styles/*.css
 │   └── .nvmrc               # pins Node 22
 ├── android/
-│   ├── app/                 # Kotlin Android app (package org.pjstatecm.graceride)
-│   │   ├── src/main/java/   # Jetpack Compose UI, MVVM, Retrofit + ApiProvider, AndroidKeyStore AES-256-GCM SecureStore, BiometricPrompt + ECDSA P-256 direct login & app gate, OkHttp SSE, WorkManager, DriveHub, TripChat, LiveTripLocationService, ZXing/Code Scanner QR, Glance widget, OfflineCache, NetworkMonitor
+│   ├── app/                 # Kotlin Android app (applicationId com.graceride; Kotlin namespace org.pjstatecm.graceride)
+│   │   ├── src/main/java/   # Jetpack Compose UI, MVVM, AdaptiveLayout (phone/foldable), SeasonalTheme.kt, DateTimePickers.kt, FLAG_SECURE, Retrofit + ApiProvider, AndroidKeyStore AES-256-GCM SecureStore, BiometricPrompt + ECDSA P-256 direct login & app gate, OkHttp SSE, WorkManager, DriveHub, TripChat, LiveTripLocationService, ZXing/Code Scanner QR, Glance widget, OfflineCache, per-user OfflineActionQueue, NetworkMonitor
 │   │   ├── src/main/assets/ # 77 bundled lossless WebP icon assets (avatars, badges, events)
-│   │   ├── src/test/        # 122 MockWebServer / JVM unit tests across 10 files
-│   │   └── src/androidTest/ # 18 Compose UI tests across 2 files
-│   ├── build.gradle.kts     # Gradle root configuration
-│   └── gradle/              # Gradle wrapper
+│   │   ├── src/test/        # 222 MockWebServer / JVM unit tests across 25 files
+│   │   └── src/androidTest/ # 60 Compose UI tests across 10 files
+│   ├── fastlane/            # Fastlane Play upload lanes (Appfile, Fastfile, README.md) + Gemfile (Ruby 3.3)
+│   ├── build.gradle.kts     # Gradle root configuration (AGP 9.5.3, Kotlin 2.4.21)
+│   └── gradle/              # Gradle 9.9.2 wrapper & version catalog
 ├── ios/
-│   ├── GraceRide.xcodeproj/ # Xcode app + WidgetKit extension project & shared scheme
-│   ├── GraceRideKit/        # Zero-dependency local Swift Package (DTOs, URLSession/SSE/cookie/Keychain, domain, repositories, ViewModels + 25 unit tests)
-│   ├── GraceRide/           # Native SwiftUI iOS 17+ app (org.pjstatecm.graceride): Passkeys, CoreLocation trip sharing, AVFoundation QR scanner, PhotosUI, EventKit, 77 WebP assets, EN/zh-Hans Localizable.xcstrings
-│   └── GraceRideWidget/     # WidgetKit Next-Trip widget + MarkRideReadyIntent AppIntent (group.org.pjstatecm.graceride)
-├── scripts/                 # backup.sh, restore.sh, restore_drill.sh, setup_osrm_malaysia.sh, capacity_baseline.sh, generate_animated_icon_gifs.py
+│   ├── GraceRide.xcodeproj/ # Xcode app, WidgetKit extension & GraceRideUITests project + shared scheme
+│   ├── GraceRideKit/        # Zero-dependency local Swift Package (DTOs, URLSession/SSE/cookie/Keychain, OfflineActionQueue, GrokBotMotion, SeasonalTheme, domain, repositories, ViewModels + 46 unit tests across 12 suites)
+│   ├── GraceRide/           # Native SwiftUI iOS 17+ app (org.pjstatecm.graceride): Passkeys, Native Google Sign-In, APNs + tray sync, CoreLocation trip sharing, AVFoundation QR scanner, PhotosUI, EventKit, PDPA export, full member/staff parity, 77 WebP assets, 899 EN/zh-Hans strings in Localizable.xcstrings
+│   ├── GraceRideUITests/    # XCTest UI launch/surface smoke target
+│   ├── GraceRideWidget/     # WidgetKit Next-Trip widget + MarkRideReadyIntent AppIntent (group.org.pjstatecm.graceride)
+│   └── fastlane/            # TestFlight lanes (Appfile, Fastfile, README.md) + Gemfile (Ruby 3.3)
+├── scripts/                 # backup.sh, restore.sh, restore_drill.sh, deploy_aic.sh, test_android_release.sh, setup_osrm_malaysia.sh, capacity_baseline.sh, generate_animated_icon_gifs.py
 ├── docs/
 │   ├── TECHNICAL.md         # authoritative technical reference (single-manual policy)
 │   ├── ANDROID.md           # consolidated native Android architecture, design system & test guide
@@ -194,8 +206,10 @@
 │   ├── ADMIN_MANUAL.md      # administration, reports & transport operations manual (Chinese)
 │   └── brand/               # logo kit, brand guidelines, SVG/PNG assets
 ├── .github/workflows/
-│   ├── ci.yml               # lint + typecheck + test + e2e + build on push/PR
-│   └── deploy.yml           # auto-deploy to VPS on passing CI on master
+│   ├── ci.yml               # backend + frontend + Android unit/lint/release-APK API 36 emulator smoke + iOS macos-15 (SwiftPM + build-for-testing) + Docker image
+│   ├── deploy.yml           # auto-deploy to AIC VPS on passing CI on master (encrypted pre-roll DB dump)
+│   ├── android-play.yml     # manual workflow_dispatch Play Store AAB build & Fastlane upload (com.graceride)
+│   └── ios-testflight.yml   # manual workflow_dispatch iOS Archive & Fastlane TestFlight upload (org.pjstatecm.graceride)
 ├── CHANGELOG.md
 ├── CLAUDE.md                # (this file)
 ├── LICENSE                  # Private proprietary — PJ State CMC church use
@@ -222,7 +236,7 @@
 | Run frontend unit tests only | `make test-web` (or `cd frontend && npm test`) |
 | Run Playwright E2E | `make test-e2e` |
 | Run Android unit & compile UI tests | `make test-android` (or `cd android && ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`) |
-| Run iOS package tests & Simulator build | `make test-ios` (or `swift test --package-path ios/GraceRideKit` + `xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`) |
+| Run iOS package tests & Simulator build | `make test-ios` (or `swift test --package-path ios/GraceRideKit` + `xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing`) |
 | Production build | `make build` |
 | Direct production deploy (AIC VPS, no GitHub Actions) | `make deploy-aic` |
 | Seed dev DB (`full`, `scenarios`, `scale`, `verify`, `reset`) | `make seed-full` / `make seed-verify` / `make seed-reset` |
@@ -252,4 +266,4 @@
 1. **Production Readiness:** Backend modularization complete across all domains; frontend modularized; all 73 permissions, 29 pages, and 14 built-in roles tested.
 2. **Multi-Client Support:** React 19 PWA web app + Kotlin Jetpack Compose native Android client + SwiftUI native iOS client.
 3. **Single-Manual Policy (One File Per Document Type):** All engineering and operational reference lives in `docs/TECHNICAL.md`; native Android reference in `docs/ANDROID.md`; native iOS reference in `docs/IOS.md`; user operations in `docs/USER_MANUAL.md` and `docs/ADMIN_MANUAL.md`; overview in `README.md`; security policy in `SECURITY.md`; release history in `CHANGELOG.md`. Do not keep duplicate PDFs or separate implemented/stale plans.
-4. **Governance & Pre-Launch:** Legal review of PDPA notices, written church licensing confirmation, and Play Store account enrollment before public rollout.
+4. **Governance & Pre-Launch:** Android internal testing (`com.graceride`, `v0.1.5` / `versionCode 6`) is active on Google Play via manual `android-play.yml`; legal review of PDPA notices, written church licensing confirmation, production `ANDROID_CERT_SHA256_FINGERPRINTS` / `IOS_APP_IDS` verification, and Play/App Store production rollout remain before public launch.

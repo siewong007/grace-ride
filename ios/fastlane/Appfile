@@ -1,0 +1,4 @@
+app_identifier("org.pjstatecm.graceride")
+
+team_id = ENV["APPLE_TEAM_ID"].to_s.strip
+team_id(team_id) unless team_id.empty?

@@ -43,6 +43,7 @@ export interface Me {
   caregiver_user_id?: number | null;
   privileged: boolean;
   unread: number;
+  active_sessions_count?: number;
   groups: { id: number; name: string }[];
   dev_mode: boolean;
 }
@@ -110,9 +111,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearClientSessionStorage();
       setMe(null);
     };
+    const onTermsRequired = () => {
+      void refresh();
+    };
     window.addEventListener('gr:unauthorized', onUnauth);
+    window.addEventListener('gr:terms-required', onTermsRequired);
     return () => {
       window.removeEventListener('gr:unauthorized', onUnauth);
+      window.removeEventListener('gr:terms-required', onTermsRequired);
     };
   }, [refresh]);
 

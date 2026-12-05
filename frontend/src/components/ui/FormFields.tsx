@@ -1,5 +1,5 @@
-import { ReactNode, useId, useState } from 'react';
-import { Paperclip } from 'lucide-react';
+import { InputHTMLAttributes, ReactNode, useId, useState } from 'react';
+import { Eye, EyeOff, Paperclip } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uploadFile } from '../../api';
 
@@ -99,6 +99,31 @@ export function FileInput({
         {busy ? t('uploading') : value ? t('uploaded', { name: name || '' }).trim() : t('chooseFile')}
       </label>
       {err && <small className="error">{err}</small>}
+    </div>
+  );
+}
+
+export type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>;
+
+export function PasswordInput({ className = 'input', ...props }: PasswordInputProps) {
+  const { t } = useTranslation('common');
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="password-input-wrap">
+      <input
+        className={className}
+        type={visible ? 'text' : 'password'}
+        {...props}
+      />
+      <button
+        type="button"
+        className="password-toggle-btn"
+        aria-label={visible ? t('hidePassword') : t('showPassword')}
+        aria-pressed={visible}
+        onClick={() => setVisible((v) => !v)}
+      >
+        {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
     </div>
   );
 }

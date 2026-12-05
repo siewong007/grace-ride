@@ -105,6 +105,7 @@ async fn an_older_history_replays_the_schema_without_losing_rows() {
             "audit_retention_days",
             "chat_retention_days",
             "max_live_drivers",
+            "seasonal_theme",
             "session_timeout_mins",
             "timezone"
         ]
@@ -211,7 +212,7 @@ async fn reference_seed_is_idempotent_and_respects_deleted_areas() {
     assert_eq!(areas, 13);
     assert_eq!(groups, 4);
     assert_eq!(guides, 32);
-    assert_eq!(settings, 5);
+    assert_eq!(settings, 6);
 
     sqlx::query("DELETE FROM areas WHERE name = 'UT'")
         .execute(&db)

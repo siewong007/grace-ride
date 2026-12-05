@@ -76,6 +76,17 @@ pub(super) async fn recovery_request(
             // No actor: the request comes from someone who cannot sign in. Record the audit row
             // synchronously before returning so request completion guarantees durable audit state.
             audit(&db, None, "recovery.request", "user", Some(uid), &raw_email).await;
+            super::notify_security_event(
+                &st,
+                uid,
+                "recovery_requested",
+                ("安全提醒：收到账号恢复申请", "Security alert: Account recovery requested"),
+                (
+                    "有人为您的账号提交了账号恢复申请。如果不是您本人操作，请立即通知教会管理员。",
+                    "An account recovery request was submitted for your account. Contact a church admin immediately if this was not you.",
+                ),
+            )
+            .await;
             tokio::spawn(async move {
                 notify_perm(
                     &db,
@@ -141,9 +152,9 @@ pub(super) async fn invite_preview(
 }
 
 /// Version of the terms and privacy notice in `frontend/src/locales/terms.*.ts`. Raise it
-/// when their meaning changes (and the column default in a new migration, see 0007): every
+/// when their meaning changes (and the column default in a new migration, see 0004): every
 /// member who agreed to an older version is asked to opt in again.
-pub const TERMS_VERSION: i32 = 3;
+pub const TERMS_VERSION: i32 = 4;
 
 #[derive(Deserialize)]
 pub(super) struct TermsIn {

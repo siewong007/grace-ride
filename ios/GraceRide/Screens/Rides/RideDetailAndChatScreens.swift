@@ -57,8 +57,30 @@ public struct RideDetailScreen: View {
                     )
                 }
 
+                if !vm.pendingQueuedActions.isEmpty {
+                    CalloutBanner(
+                        tone: .warning,
+                        icon: "tray.and.arrow.up.fill",
+                        text: L10n.tr("offline_pending_count", lang: lang, vm.pendingQueuedActions.count),
+                        actionTitle: L10n.tr("offline_sync_now", lang: lang)
+                    ) {
+                        Task { await vm.syncQueuedActions() }
+                    }
+                }
+
                 if let msg = vm.message {
-                    ErrorBannerView(message: msg, onDismiss: { vm.clearMessage() })
+                    if msg == "offline_action_queued" {
+                        CalloutBanner(
+                            tone: .warning,
+                            icon: "wifi.slash",
+                            text: L10n.tr("offline_action_queued", lang: lang),
+                            actionTitle: L10n.tr("common_close", lang: lang)
+                        ) {
+                            vm.clearMessage()
+                        }
+                    } else {
+                        ErrorBannerView(message: msg, onDismiss: { vm.clearMessage() })
+                    }
                 }
 
                 if let err = vm.error {

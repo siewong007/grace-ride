@@ -108,6 +108,17 @@ pub(super) async fn totp_enable(
         .await?;
     let jar = rotate_session(&st, jar, &u, true, true, false).await?;
     audit(&st.db, Some(u.id), "totp.enable", "user", Some(u.id), "").await;
+    super::notify_security_event(
+        &st,
+        u.id,
+        "totp_enabled",
+        ("安全提醒：已开启双重验证", "Security alert: 2FA enabled"),
+        (
+            "您的账号已启用双重验证（TOTP）并生成了备用恢复码。如非本人操作，请立即联系管理员。",
+            "Two-factor authentication (TOTP) and backup codes were enabled on your account. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
     Ok((
         jar,
         Json(json!({ "ok": true, "backup_codes": plain_codes })),
@@ -467,6 +478,17 @@ pub(super) async fn totp_regenerate_backup_codes(
         "",
     )
     .await;
+    super::notify_security_event(
+        &st,
+        u.id,
+        "backup_codes_regenerated",
+        ("安全提醒：已重新生成备用恢复码", "Security alert: Backup codes regenerated"),
+        (
+            "您的双重验证备用恢复码已重新生成，旧恢复码已失效。如非本人操作，请立即联系管理员。",
+            "Your 2FA backup codes were regenerated and previous codes are no longer valid. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
     Ok(Json(json!({ "ok": true, "backup_codes": plain_codes })))
 }
 
@@ -482,16 +504,20 @@ pub(super) async fn set_password(
     Json(req): Json<PwReq>,
 ) -> AppResult<Json<Value>> {
     require_recent_sign_in(&st, &u).await?;
-    if req.new_password.chars().count() < 10 {
-        return Err(bad(u.lang, ErrorKey::PasswordTooShort));
-    }
-    if req.new_password.len() > super::MAX_PASSWORD_BYTES {
-        return Err(bad(u.lang, ErrorKey::PasswordTooLong));
-    }
-    let (hash,): (Option<String>,) = sqlx::query_as("SELECT password_hash FROM users WHERE id=$1")
-        .bind(u.id)
-        .fetch_one(&st.db)
-        .await?;
+    let (hash, phone): (Option<String>, String) =
+        sqlx::query_as("SELECT password_hash, phone FROM users WHERE id=$1")
+            .bind(u.id)
+            .fetch_one(&st.db)
+            .await?;
+    let normalized_pw = crate::password_policy::validate_new_password(
+        &req.new_password,
+        &crate::password_policy::PasswordContext {
+            email: &u.email,
+            name: &u.name,
+            phone: &phone,
+        },
+    )
+    .map_err(|key| bad(u.lang, key))?;
     if let Some(h) = hash {
         let current = req.current.unwrap_or_default();
         if current.len() > super::MAX_PASSWORD_BYTES || !verify_password_async(current, h).await? {
@@ -507,7 +533,7 @@ pub(super) async fn set_password(
             return Err(bad(u.lang, ErrorKey::CurrentPasswordIncorrect));
         }
     }
-    let new_hash = hash_password_async(req.new_password).await?;
+    let new_hash = hash_password_async(normalized_pw).await?;
     let mut tx = st.db.begin().await?;
     sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
         .bind(new_hash)
@@ -536,5 +562,16 @@ pub(super) async fn set_password(
     st.limiter
         .reset(&format!("pw_attempt:user:{}", u.email.to_lowercase()));
     audit(&st.db, Some(u.id), "password.set", "user", Some(u.id), "").await;
+    super::notify_security_event(
+        &st,
+        u.id,
+        "password_changed",
+        ("安全提醒：登入密码已更新", "Security alert: Password updated"),
+        (
+            "您的账号密码已设置或更改，其他设备已自动登出。如非本人操作，请立即联系管理员。",
+            "Your account password was set or changed and other sessions were signed out. Contact an admin immediately if this was not you.",
+        ),
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }

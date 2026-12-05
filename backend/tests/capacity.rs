@@ -52,8 +52,8 @@ async fn setup_capacity() -> (Router, AppState) {
     let mut member_ids = Vec::new();
     for i in 0..MEMBER_COUNT {
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO users (name, email, phone, roles, password_hash, webauthn_uuid)
-             VALUES ($1, $2, $3, '', NULL, $4) RETURNING id",
+            "INSERT INTO users (name, email, phone, roles, password_hash, webauthn_uuid, terms_accepted_at)
+             VALUES ($1, $2, $3, '', NULL, $4, '2026-01-01T00:00:00') RETURNING id",
         )
         .bind(format!("会员 {i}"))
         .bind(format!("capmember{i}@example.org"))
@@ -69,8 +69,8 @@ async fn setup_capacity() -> (Router, AppState) {
     let mut driver_ids = Vec::new();
     for i in 0..DRIVER_COUNT {
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO users (name, email, phone, roles, password_hash, webauthn_uuid)
-             VALUES ($1, $2, $3, 'driver', NULL, $4) RETURNING id",
+            "INSERT INTO users (name, email, phone, roles, password_hash, webauthn_uuid, terms_accepted_at)
+             VALUES ($1, $2, $3, 'driver', NULL, $4, '2026-01-01T00:00:00') RETURNING id",
         )
         .bind(format!("司机 {i}"))
         .bind(format!("capdriver{i}@example.org"))

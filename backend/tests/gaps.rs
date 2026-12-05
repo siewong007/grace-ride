@@ -1084,8 +1084,8 @@ async fn older_terms_version_asks_again() {
     };
     assert_eq!(accept().await.status, StatusCode::OK);
     assert_eq!(accepted().await, json!(true));
-    // A member who agreed to version 1 or 2 is gated until they opt in to the current version.
-    for old_v in [1, 2] {
+    // A member who agreed to version 1, 2, or 3 is gated until they opt in to the current version.
+    for old_v in [1, 2, 3] {
         sqlx::query("UPDATE users SET terms_version=$1 WHERE email='member@example.org'")
             .bind(old_v)
             .execute(&st.db)

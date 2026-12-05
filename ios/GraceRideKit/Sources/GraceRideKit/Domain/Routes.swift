@@ -16,6 +16,20 @@ public enum AppRoute: Hashable, Codable, Sendable {
     case notifications
     case driveHub
     case studio(shape: String? = nil, color: String? = nil, face: String? = nil)
+    case visit(token: String)
+    case carePass(token: String)
+    case family
+    case reimbursements
+    case reimbursementDetail(id: Int64)
+    case reimbursementNew(editId: Int64? = nil)
+    case settlements
+    case settlementDetail(id: Int64)
+    case settlementNew(eventId: Int64? = nil)
+    case helpCenter
+    case guideDetail(key: String)
+    case ticketDetail(id: Int64)
+    case report
+    case passkeyResets
 }
 
 public enum Routes {
@@ -63,6 +77,22 @@ public enum Routes {
             )
         case "studio":
             return .studio(shape: params["shape"], color: params["color"], face: params["face"])
+        case "family":
+            return .family
+        case "reimbursements":
+            return .reimbursements
+        case "reimbursement-new":
+            return .reimbursementNew(editId: params["edit"].flatMap(Int64.init))
+        case "settlements":
+            return .settlements
+        case "settlement-new":
+            return .settlementNew(eventId: params["event"].flatMap(Int64.init))
+        case "help":
+            return .helpCenter
+        case "report":
+            return .report
+        case "passkey-resets":
+            return .passkeyResets
         default:
             if clean.hasPrefix("ride/"), let id = Int64(clean.dropFirst("ride/".count)) {
                 return .rideDetail(id: id, justBooked: params["new"] == "1")
@@ -70,6 +100,27 @@ public enum Routes {
             if clean.hasPrefix("event/"), let id = Int64(clean.dropFirst("event/".count)) {
                 let code = params["code"]?.trimmingCharacters(in: .whitespacesAndNewlines)
                 return .eventDetail(id: id, checkinCode: (code?.isEmpty == false) ? code : nil)
+            }
+            if clean.hasPrefix("visit/") {
+                let token = String(clean.dropFirst("visit/".count))
+                return token.isEmpty ? nil : .visit(token: token)
+            }
+            if clean.hasPrefix("care/") {
+                let token = String(clean.dropFirst("care/".count))
+                return token.isEmpty ? nil : .carePass(token: token)
+            }
+            if clean.hasPrefix("reimbursement/"), let id = Int64(clean.dropFirst("reimbursement/".count)) {
+                return .reimbursementDetail(id: id)
+            }
+            if clean.hasPrefix("settlement/"), let id = Int64(clean.dropFirst("settlement/".count)) {
+                return .settlementDetail(id: id)
+            }
+            if clean.hasPrefix("guide/") {
+                let key = String(clean.dropFirst("guide/".count))
+                return key.isEmpty ? nil : .guideDetail(key: key)
+            }
+            if clean.hasPrefix("ticket/"), let id = Int64(clean.dropFirst("ticket/".count)) {
+                return .ticketDetail(id: id)
             }
             return nil
         }
@@ -83,6 +134,14 @@ public enum Routes {
         case .costs: return me.can("costs")
         case .events: return me.can("events")
         case .eventDetail: return me.can("events") || me.can("admin_events")
+        case .family: return me.can("rides")
+        case .reimbursements, .reimbursementDetail: return me.can("reimbursements") || me.can("admin_reimb_review") || me.can("admin_reimb_pay")
+        case .reimbursementNew: return me.can("reimbursements", act: "create") || me.can("reimbursements", act: "update")
+        case .settlements, .settlementDetail: return canManageSettlements(me)
+        case .settlementNew: return me.can("settlements", act: "create")
+        case .helpCenter, .guideDetail, .ticketDetail: return me.can("help") || me.can("admin_help")
+        case .report: return me.can("report")
+        case .passkeyResets: return me.can("admin_recovery") || me.can("admin_recovery", act: "update") || me.can("admin_members")
         default: return true
         }
     }

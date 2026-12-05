@@ -15,6 +15,7 @@ use crate::{
 };
 
 use super::meta::{absolute_url, is_in_quiet_hours};
+use super::mobile_push::{send_apns, send_fcm, ApnsConfig, FcmConfig, MobilePushPayload};
 use super::ssrf::{build_pinned_client_with_url, sign_webhook_headers};
 
 const RETRY_BACKOFF_SECS: &[i64] = &[30, 120, 600, 1800, 7200];
@@ -54,6 +55,8 @@ struct AlertSecrets {
     alert_webhook_secret: String,
     mobile_push_webhook_url: String,
     vapid_signer: Option<Arc<VapidSigner>>,
+    fcm: Option<Arc<FcmConfig>>,
+    apns: Option<Arc<ApnsConfig>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -103,7 +106,9 @@ async fn load_alert_secrets(db: &PgPool) -> AlertSecrets {
         "SELECT name, value FROM app_secrets
          WHERE name IN (
              'telegram_bot_token', 'alert_webhook_url', 'alert_webhook_secret',
-             'mobile_push_webhook_url', 'vapid_public_key', 'vapid_private_key'
+             'mobile_push_webhook_url', 'vapid_public_key', 'vapid_private_key',
+             'fcm_service_account_json', 'apns_key_p8', 'apns_key_id',
+             'apns_team_id', 'apns_bundle_id', 'apns_use_sandbox'
          )",
     )
     .fetch_all(db)
@@ -112,6 +117,12 @@ async fn load_alert_secrets(db: &PgPool) -> AlertSecrets {
     let mut s = AlertSecrets::default();
     let mut vapid_pub = String::new();
     let mut vapid_priv = String::new();
+    let mut fcm_json = String::new();
+    let mut apns_p8 = String::new();
+    let mut apns_key_id = String::new();
+    let mut apns_team_id = String::new();
+    let mut apns_bundle_id = String::new();
+    let mut apns_sandbox = false;
     for (k, v) in rows {
         let plain =
             crate::crypto::decrypt_secret(&format!("app_secret:{k}"), &v).unwrap_or_default();
@@ -122,10 +133,40 @@ async fn load_alert_secrets(db: &PgPool) -> AlertSecrets {
             "mobile_push_webhook_url" => s.mobile_push_webhook_url = plain.trim().to_string(),
             "vapid_public_key" => vapid_pub = plain,
             "vapid_private_key" => vapid_priv = plain,
+            "fcm_service_account_json" => fcm_json = plain,
+            "apns_key_p8" => apns_p8 = plain,
+            "apns_key_id" => apns_key_id = plain,
+            "apns_team_id" => apns_team_id = plain,
+            "apns_bundle_id" => apns_bundle_id = plain,
+            "apns_use_sandbox" => {
+                apns_sandbox = matches!(plain.trim(), "1" | "true" | "TRUE");
+            }
             _ => {}
         }
     }
     s.vapid_signer = crate::web_push::cached_vapid_signer(&vapid_pub, &vapid_priv);
+    if !fcm_json.trim().is_empty() {
+        match FcmConfig::parse(&fcm_json) {
+            Ok(cfg) => s.fcm = Some(Arc::new(cfg)),
+            Err(e) => tracing::warn!("invalid fcm_service_account_json in app_secrets: {e}"),
+        }
+    }
+    if !apns_p8.trim().is_empty()
+        && !apns_key_id.trim().is_empty()
+        && !apns_team_id.trim().is_empty()
+        && !apns_bundle_id.trim().is_empty()
+    {
+        match ApnsConfig::parse(
+            &apns_p8,
+            &apns_key_id,
+            &apns_team_id,
+            &apns_bundle_id,
+            apns_sandbox,
+        ) {
+            Ok(cfg) => s.apns = Some(Arc::new(cfg)),
+            Err(e) => tracing::warn!("invalid APNs credentials in app_secrets: {e}"),
+        }
+    }
     s
 }
 
@@ -262,25 +303,31 @@ pub(super) async fn enqueue_external_deliveries(db: &PgPool, items: Vec<EnqueueI
         }
     }
 
-    let mut mobile_push_map: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
-    if mobile_hook_ok {
+    let mobile_direct_configured = secrets.fcm.is_some() || secrets.apns.is_some();
+    let mut mobile_push_map: HashMap<i64, Vec<(i64, String, String)>> = HashMap::new();
+    if mobile_hook_ok || mobile_direct_configured {
         let push_ids: Vec<i64> = pref_map
             .iter()
             .filter_map(|(uid, p)| p.push_opt_in.then_some(*uid))
             .collect();
         if !push_ids.is_empty() {
-            let toks: Vec<(i64, i64, String)> = sqlx::query_as(
-                "SELECT id, user_id, token FROM mobile_push_tokens WHERE user_id = ANY($1)",
+            let toks: Vec<(i64, i64, String, String)> = sqlx::query_as(
+                "SELECT id, user_id, provider, token FROM mobile_push_tokens WHERE user_id = ANY($1)",
             )
             .bind(&push_ids)
             .fetch_all(db)
             .await
             .unwrap_or_default();
-            for (tok_id, uid, token) in toks {
-                mobile_push_map
-                    .entry(uid)
-                    .or_default()
-                    .push((tok_id, token));
+            for (tok_id, uid, provider, token) in toks {
+                let deliverable = mobile_hook_ok
+                    || (provider == "fcm" && secrets.fcm.is_some())
+                    || (provider == "apns" && secrets.apns.is_some());
+                if deliverable {
+                    mobile_push_map
+                        .entry(uid)
+                        .or_default()
+                        .push((tok_id, provider, token));
+                }
             }
         }
     }
@@ -381,9 +428,9 @@ pub(super) async fn enqueue_external_deliveries(db: &PgPool, items: Vec<EnqueueI
             }
         }
 
-        if pref.push_opt_in && mobile_hook_ok {
+        if pref.push_opt_in && (mobile_hook_ok || mobile_direct_configured) {
             if let Some(toks) = mobile_push_map.get(&item.user_id) {
-                for (tok_id, token) in toks {
+                for (tok_id, _provider, token) in toks {
                     push_row(
                         item,
                         "mobile_push",
@@ -921,23 +968,45 @@ async fn deliver_one(
             }
         }
         "mobile_push" => {
-            let Some((target_url, pinned)) = pinned_mobile else {
-                mark_delivery_terminal(
-                    db,
-                    row.id,
-                    next_attempt,
-                    "failed",
-                    "mobile push webhook unconfigured",
-                )
-                .await;
-                return;
-            };
             let Some(tok_id) = row.target_id else {
                 mark_delivery_terminal(db, row.id, next_attempt, "gone", "missing token id").await;
                 return;
             };
             let Some((platform, provider, token)) = mob_tokens.get(&tok_id) else {
                 mark_delivery_terminal(db, row.id, next_attempt, "gone", "token removed").await;
+                return;
+            };
+            let payload = MobilePushPayload {
+                title: &row.title,
+                body: &row.body,
+                link: &row.link,
+                category: &row.category,
+                priority: &row.priority,
+                tag: &row.tag,
+                badge_count: row.badge_count,
+            };
+            if provider == "fcm" {
+                if let Some(fcm) = secrets.fcm.as_ref() {
+                    let outcome = send_fcm(client, fcm, token, &payload).await;
+                    handle_mobile_push_outcome(db, row.id, tok_id, next_attempt, outcome).await;
+                    return;
+                }
+            } else if provider == "apns" {
+                if let Some(apns) = secrets.apns.as_ref() {
+                    let outcome = send_apns(client, apns, token, &payload).await;
+                    handle_mobile_push_outcome(db, row.id, tok_id, next_attempt, outcome).await;
+                    return;
+                }
+            }
+            let Some((target_url, pinned)) = pinned_mobile else {
+                mark_delivery_terminal(
+                    db,
+                    row.id,
+                    next_attempt,
+                    "failed",
+                    "mobile push provider unconfigured",
+                )
+                .await;
                 return;
             };
             let payload_bytes = serde_json::to_vec(&json!({
@@ -965,44 +1034,22 @@ async fn deliver_one(
             if let Some(s) = sig {
                 req = req.header("X-GraceRide-Signature", s);
             }
-            match req.body(payload_bytes).send().await {
+            let outcome = match req.body(payload_bytes).send().await {
                 Ok(res) => {
                     let status = res.status().as_u16();
                     if (200..=299).contains(&status) {
-                        let _ = sqlx::query(
-                            "UPDATE mobile_push_tokens SET last_delivered_at=$1 WHERE id=$2",
-                        )
-                        .bind(now())
-                        .bind(tok_id)
-                        .execute(db)
-                        .await;
-                        mark_delivery_terminal(db, row.id, next_attempt, "delivered", "").await;
+                        PushOutcome::Delivered
                     } else if status == 404 || status == 410 {
-                        let _ = sqlx::query("DELETE FROM mobile_push_tokens WHERE id=$1")
-                            .bind(tok_id)
-                            .execute(db)
-                            .await;
-                        mark_delivery_terminal(db, row.id, next_attempt, "gone", "HTTP 404/410")
-                            .await;
+                        PushOutcome::Gone
                     } else if status == 429 || status >= 500 || status == 408 {
-                        schedule_retry(db, row.id, next_attempt, &format!("HTTP {status}"), None)
-                            .await;
+                        PushOutcome::Retryable(format!("HTTP {status}"))
                     } else {
-                        mark_delivery_terminal(
-                            db,
-                            row.id,
-                            next_attempt,
-                            "failed",
-                            &format!("HTTP {status}"),
-                        )
-                        .await;
+                        PushOutcome::Failed(format!("HTTP {status}"))
                     }
                 }
-                Err(e) => {
-                    let err = e.without_url().to_string();
-                    schedule_retry(db, row.id, next_attempt, &err, None).await;
-                }
-            }
+                Err(e) => PushOutcome::Retryable(e.without_url().to_string()),
+            };
+            handle_mobile_push_outcome(db, row.id, tok_id, next_attempt, outcome).await;
         }
         other => {
             mark_delivery_terminal(
@@ -1013,6 +1060,45 @@ async fn deliver_one(
                 &format!("unknown channel {other}"),
             )
             .await;
+        }
+    }
+}
+
+async fn handle_mobile_push_outcome(
+    db: &PgPool,
+    delivery_id: i64,
+    tok_id: i64,
+    next_attempt: i64,
+    outcome: PushOutcome,
+) {
+    match outcome {
+        PushOutcome::Delivered => {
+            let _ = sqlx::query("UPDATE mobile_push_tokens SET last_delivered_at=$1 WHERE id=$2")
+                .bind(now())
+                .bind(tok_id)
+                .execute(db)
+                .await;
+            mark_delivery_terminal(db, delivery_id, next_attempt, "delivered", "").await;
+        }
+        PushOutcome::Gone => {
+            let _ = sqlx::query("DELETE FROM mobile_push_tokens WHERE id=$1")
+                .bind(tok_id)
+                .execute(db)
+                .await;
+            mark_delivery_terminal(db, delivery_id, next_attempt, "gone", "HTTP 404/410").await;
+        }
+        PushOutcome::RateLimited(ra) => {
+            schedule_retry(db, delivery_id, next_attempt, "HTTP 429", ra).await;
+        }
+        PushOutcome::Retryable(err) => {
+            schedule_retry(db, delivery_id, next_attempt, &err, None).await;
+        }
+        PushOutcome::Skipped => {
+            mark_delivery_terminal(db, delivery_id, next_attempt, "failed", "payload skipped")
+                .await;
+        }
+        PushOutcome::Failed(err) => {
+            mark_delivery_terminal(db, delivery_id, next_attempt, "failed", &err).await;
         }
     }
 }

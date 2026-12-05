@@ -388,7 +388,7 @@ async fn auth_session_password_and_totp_branches() {
         Method::POST,
         "/api/auth/password",
         Some(&c.member),
-        Some(json!({"current": "wrong-password", "new_password": "GraceRide2027!"})),
+        Some(json!({"current": "wrong-password", "new_password": "CedarRiverLantern2027!"})),
         StatusCode::BAD_REQUEST,
         "CURRENT_PASSWORD_INCORRECT",
     )
@@ -399,7 +399,7 @@ async fn auth_session_password_and_totp_branches() {
             Method::POST,
             "/api/auth/password",
             Some(&c.member),
-            Some(json!({"current": PW, "new_password": "GraceRide2027!"})),
+            Some(json!({"current": PW, "new_password": "CedarRiverLantern2027!"})),
         )
         .await["ok"],
         true

@@ -56,6 +56,42 @@ final class BughunterRemediationTests: XCTestCase {
         XCTAssertFalse(auth.isCachedIdleExpired(disabledMe, nowMillis: nowMs, nowUptime: nowUptime))
     }
 
+    func testCachedIdleExpiryEnforces60MinuteAal2CeilingForPrivilegedStaff() {
+        let store = InMemorySecureStore()
+        let cookies = PersistentCookieJar(store: store)
+        let client = HTTPClient(
+            baseURL: URL(string: "http://127.0.0.1:8080/")!,
+            cookieJar: cookies,
+            authEvents: AuthEventBus(),
+            langProvider: { "en" }
+        )
+        let auth = AuthRepository(
+            apiProvider: ApiProvider(GraceRideAPI(client: client)),
+            bus: AuthEventBus(),
+            cookies: cookies,
+            store: store
+        )
+
+        let nowMs: Int64 = 1_700_000_000_000
+        let nowUptime: TimeInterval = 5_000.0
+        let staffMe = Me(
+            id: 2,
+            name: "Admin",
+            email: "admin@example.org",
+            autoLockMins: -1,
+            sessionTimeoutMins: 240,
+            privileged: true
+        )
+
+        store.putString(AuthRepository.cachedMeAtKey, String(nowMs - 59 * 60_000))
+        store.putString(AuthRepository.cachedMeUptimeKey, String(nowUptime - 59 * 60.0))
+        XCTAssertFalse(auth.isCachedIdleExpired(staffMe, nowMillis: nowMs, nowUptime: nowUptime))
+
+        store.putString(AuthRepository.cachedMeAtKey, String(nowMs - 61 * 60_000))
+        store.putString(AuthRepository.cachedMeUptimeKey, String(nowUptime - 61 * 60.0))
+        XCTAssertTrue(auth.isCachedIdleExpired(staffMe, nowMillis: nowMs, nowUptime: nowUptime))
+    }
+
     func testEnforceIdleTimeoutLocksAndWipesOfflineCaches() async throws {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [MockURLProtocol.self]

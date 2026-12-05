@@ -10,6 +10,8 @@ public final class ProfileViewModel {
     public private(set) var passkeys: [PasskeyInfo] = []
     public private(set) var notifPrefs: NotificationPrefsDto?
     public private(set) var badges: [Badge] = []
+    public private(set) var googleEnabled: Bool = false
+    public private(set) var exportedDataURL: URL?
     public private(set) var busy: Bool = false
     public private(set) var message: String?
     public private(set) var error: String?
@@ -30,6 +32,10 @@ public final class ProfileViewModel {
         if let list = try? await container.community.passkeys() {
             passkeys = list
         }
+    }
+
+    public func loadGoogleConfig() async {
+        googleEnabled = (try? await container.auth.googleConfig().enabled) ?? false
     }
 
     public func loadBadges() async {
@@ -275,5 +281,99 @@ public final class ProfileViewModel {
 
     public func logoutAll() async {
         await container.auth.logoutAll()
+    }
+
+    public func linkGoogle(
+        performOAuth: (_ authURL: String) async throws -> (exchange: String?, error: String?),
+        performReauth: (_ start: PasskeyStart) async throws -> JSONValue
+    ) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        message = nil
+        defer { busy = false }
+
+        func startOnce() async throws -> GoogleStartResp {
+            try await container.auth.startNativeGoogleLink()
+        }
+
+        do {
+            let start: GoogleStartResp
+            do {
+                start = try await startOnce()
+            } catch let e as ApiException where e.code == "RECENT_SIGN_IN_REQUIRED" {
+                let hasPasskeys = (container.auth.me?.passkeyCount ?? passkeys.count) > 0
+                guard hasPasskeys else { throw e }
+                let reauthStart = try await container.auth.passkeyReauthStart()
+                let cred = try await performReauth(reauthStart)
+                try await container.auth.passkeyReauthFinish(challengeId: reauthStart.challengeId, credential: cred)
+                start = try await startOnce()
+            }
+            let verifier = start.nativeVerifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !start.url.isEmpty, !verifier.isEmpty else {
+                error = "Google verification failed"
+                return
+            }
+            let cb = try await performOAuth(start.url)
+            if let err = cb.error, !err.isEmpty {
+                error = err
+                return
+            }
+            guard let exchange = cb.exchange, !exchange.isEmpty else {
+                error = "Google verification failed"
+                return
+            }
+            _ = try await container.auth.exchangeNativeGoogle(exchange: exchange, verifier: verifier)
+            me = container.auth.me
+            message = "profile_google_linked_msg"
+        } catch PasskeyFlowError.cancelled {
+            return
+        } catch let e as PasskeyFlowError {
+            if case .failed(let msg) = e { error = msg }
+        } catch let e as ApiException {
+            error = e.message
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    public func unlinkGoogle() async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        message = nil
+        defer { busy = false }
+        do {
+            try await container.auth.unlinkGoogle()
+            me = container.auth.me
+            message = "profile_google_unlinked_msg"
+        } catch let e as ApiException {
+            error = e.message
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    public func exportMyData() async -> URL? {
+        guard !busy else { return exportedDataURL }
+        busy = true
+        error = nil
+        message = nil
+        defer { busy = false }
+        do {
+            let data = try await container.community.exportMyData()
+            let dir = FileManager.default.temporaryDirectory
+            let url = dir.appendingPathComponent("graceride-my-data.json")
+            try data.write(to: url, options: .atomic)
+            exportedDataURL = url
+            message = "profile_export_data_done"
+            return url
+        } catch let e as ApiException {
+            error = e.message
+            return nil
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
     }
 }

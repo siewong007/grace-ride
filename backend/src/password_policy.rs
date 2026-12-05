@@ -1,0 +1,443 @@
+//! NIST SP 800-63B-4 §3.1.1.2 memorized-secret (password) policy & Unicode NFC normalization.
+//!
+//! Key rules enforced here:
+//! - Minimum length: 15 characters (satisfies NIST SP 800-63B-4 single-factor floor >= 15 chars
+//!   and MFA floor >= 8 chars uniformly).
+//! - Maximum length: up to 1024 UTF-8 bytes (exceeds the >= 64 char requirement; never truncates).
+//! - Unicode Normalization Form C (NFC) applied prior to validation and Argon2id hashing/verification.
+//! - Spaces, printable ASCII, and Unicode characters allowed; NO composition rules (uppercase/symbol
+//!   requirements are explicitly forbidden by NIST SP 800-63B-4).
+//! - Blocklist screening against breached/common passwords, context-specific terms (app/church/user
+//!   identifiers), and repetitive/sequential patterns.
+
+use std::collections::HashSet;
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::i18n::ErrorKey;
+
+/// Minimum length for newly created/reset passwords (NIST SP 800-63B-4 §3.1.1.2).
+pub const MIN_PASSWORD_CHARS: usize = 15;
+
+/// Maximum length in bytes accepted for passwords (exceeds NIST >= 64 char requirement).
+pub const MAX_PASSWORD_BYTES: usize = 1024;
+
+/// Context values compared against candidate passwords to block user/service-derived secrets.
+pub struct PasswordContext<'a> {
+    pub email: &'a str,
+    pub name: &'a str,
+    pub phone: &'a str,
+}
+
+/// Apply Unicode Normalization Form C (NFC) without trimming or stripping spaces/characters.
+pub fn normalize_nfc(raw: &str) -> String {
+    raw.nfc().collect()
+}
+
+/// Curated blocklist of common/breached passwords and passphrases (lowercase & collapsed forms).
+const COMMON_BREACHED_PASSWORDS: &[&str] = &[
+    "123456789012345",
+    "1234567890123456",
+    "12345678901234567",
+    "123456789012345678",
+    "12345678901234567890",
+    "012345678901234",
+    "0123456789012345",
+    "987654321098765",
+    "9876543210987654",
+    "111111111111111",
+    "000000000000000",
+    "password1234567",
+    "password12345678",
+    "password123456789",
+    "password1234567890",
+    "password!@#$%^&*",
+    "p@ssw0rd1234567",
+    "passw0rd1234567",
+    "passphrase12345",
+    "passphrase123456",
+    "correcthorsebatterystaple",
+    "correct horse battery staple",
+    "tr0ub4dor&312345",
+    "qwertyuiopasdfg",
+    "qwertyuiopasdfgh",
+    "qwertyuiopasdfghj",
+    "qwertyuiopasdfghjkl",
+    "qwertyuiop12345",
+    "qwertyuiop123456",
+    "qwerty123456789",
+    "qwerty1234567890",
+    "qazwsxedcrfvtgb",
+    "qazwsxedcrfvtgbyhn",
+    "zaq12wsxcde34rfv",
+    "letmein12345678",
+    "letmein123456789",
+    "welcome12345678",
+    "welcome123456789",
+    "welcome2thechurch",
+    "iloveyou1234567",
+    "iloveyou12345678",
+    "administrator12",
+    "administrator123",
+    "administrator1234",
+    "admin1234567890",
+    "changeme1234567",
+    "changeme12345678",
+    "trustno11234567",
+    "trustno112345678",
+    "superman1234567",
+    "spiderman123456",
+    "batman123456789",
+    "sunshine1234567",
+    "princess1234567",
+    "football1234567",
+    "baseball1234567",
+    "basketball12345",
+    "dragon123456789",
+    "monkey123456789",
+    "shadow123456789",
+    "master123456789",
+    "michael12345678",
+    "jennifer1234567",
+    "daniel123456789",
+    "ashley123456789",
+    "mustang12345678",
+    "charlie12345678",
+    "chocolate123456",
+    "strawberry12345",
+    "butterflies1234",
+    "starwars1234567",
+    "harrypotter1234",
+    "jesuslovesme123",
+    "jesuslovesyou12",
+    "jesusisgood1234",
+    "jesusischrist12",
+    "godisgood123456",
+    "godblessyou1234",
+    "hallelujah12345",
+    "hallelujah123456",
+    "churchmember123",
+    "churchmember1234",
+    "christianity123",
+    "praisethelord12",
+    "amazinggrace123",
+    "amazinggrace1234",
+    "abcdefghijklmno",
+    "abcdefghijklmnop",
+    "abcdefghijklmnopqrstuvwxyz",
+    "zyxwvutsrqponml",
+    "aaabbbcccdddeee",
+    "abc123abc123abc",
+    "1qaz2wsx3edc4rfv",
+    "1q2w3e4r5t6y7u8i",
+    "123qweasdzxc123",
+    "1234qwerasdfzxcv",
+    "testpassword123",
+    "testpassword1234",
+    "secretpassword1",
+    "secretpassword12",
+    "mypassword12345",
+    "mypassword123456",
+    "defaultpassword",
+    "nopassword12345",
+    "forgotpassword1",
+    "resetpassword12",
+    "temp1234temp1234",
+    "temporary123456",
+    "confidential123",
+    "iloveyouforever",
+    "loveispatient12",
+    "fellowship12345",
+    "sundayservice12",
+    "petalingjaya123",
+    "kualalumpur1234",
+    "malaysia1234567",
+    "malaysia12345678",
+];
+
+/// Short common base words whose pure repetitions are blocked.
+const COMMON_REPEAT_WORDS: &[&str] = &[
+    "password",
+    "passw0rd",
+    "123456",
+    "12345678",
+    "123456789",
+    "qwerty",
+    "admin",
+    "welcome",
+    "abc123",
+    "letmein",
+    "iloveyou",
+    "changeme",
+    "grace",
+    "church",
+];
+
+/// Fixed service & organization identifiers that must not appear in passwords.
+const CONTEXT_SERVICE_TERMS: &[&str] = &[
+    "graceride",
+    "grace ride",
+    "pjstatecmc",
+    "pj state",
+    "恩典同行",
+    "八打灵神恩堂",
+];
+
+const QWERTY_STREAM: &str = "qwertyuiopasdfghjklzxcvbnm";
+
+fn collapse_ascii_alnum(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_repeated_base_word(collapsed: &str) -> bool {
+    if collapsed.is_empty() {
+        return false;
+    }
+    COMMON_REPEAT_WORDS.iter().any(|word| {
+        if !collapsed.starts_with(word) || collapsed.len() < word.len() {
+            return false;
+        }
+        let mut rest = collapsed;
+        while let Some(next) = rest.strip_prefix(word) {
+            rest = next;
+        }
+        // Pure repetitions or repetitions followed only by digits/single trailing word prefix.
+        rest.is_empty() || rest.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+fn is_cyclic_repeat(chars: &[char]) -> bool {
+    for period in 1..=5 {
+        if chars.len() > period
+            && chars
+                .iter()
+                .enumerate()
+                .all(|(i, &c)| c == chars[i % period])
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_mostly_sequential(chars: &[char]) -> bool {
+    if chars.len() < 8 {
+        return false;
+    }
+    let mut seq_steps = 0usize;
+    let total_steps = chars.len() - 1;
+    let lower_chars: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
+    for pair in lower_chars.windows(2) {
+        let a = pair[0] as u32;
+        let b = pair[1] as u32;
+        if b == a + 1 || a == b + 1 {
+            seq_steps += 1;
+            continue;
+        }
+        if let (Some(ia), Some(ib)) = (QWERTY_STREAM.find(pair[0]), QWERTY_STREAM.find(pair[1])) {
+            if ib == ia + 1 || ia == ib + 1 {
+                seq_steps += 1;
+            }
+        }
+    }
+    // >= 75% of transitions are sequential steps.
+    seq_steps * 4 >= total_steps * 3
+}
+
+fn contains_context_term(
+    lower: &str,
+    collapsed: &str,
+    digits_only: &str,
+    ctx: &PasswordContext<'_>,
+) -> bool {
+    for term in CONTEXT_SERVICE_TERMS {
+        let term_collapsed = collapse_ascii_alnum(term);
+        if lower.contains(term)
+            || (!term_collapsed.is_empty() && collapsed.contains(&term_collapsed))
+        {
+            return true;
+        }
+    }
+
+    let email_lower = normalize_nfc(ctx.email).trim().to_lowercase();
+    if email_lower.chars().count() >= 4 {
+        let email_collapsed = collapse_ascii_alnum(&email_lower);
+        if lower.contains(&email_lower)
+            || (email_collapsed.len() >= 4 && collapsed.contains(&email_collapsed))
+        {
+            return true;
+        }
+        if let Some((local, _)) = email_lower.split_once('@') {
+            if local.chars().count() >= 4 {
+                let local_collapsed = collapse_ascii_alnum(local);
+                if lower.contains(local)
+                    || (local_collapsed.len() >= 4 && collapsed.contains(&local_collapsed))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+
+    let name_lower = normalize_nfc(ctx.name).trim().to_lowercase();
+    if name_lower.chars().count() >= 4 {
+        let name_collapsed = collapse_ascii_alnum(&name_lower);
+        if lower.contains(&name_lower)
+            || (name_collapsed.len() >= 4 && collapsed.contains(&name_collapsed))
+        {
+            return true;
+        }
+    }
+
+    let phone_digits: String = ctx.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    phone_digits.len() >= 7 && digits_only.contains(&phone_digits)
+}
+
+/// Validate a newly chosen or reset password per NIST SP 800-63B-4 §3.1.1.2,
+/// returning the NFC-normalized password on success.
+pub fn validate_new_password(raw: &str, ctx: &PasswordContext<'_>) -> Result<String, ErrorKey> {
+    let normalized = normalize_nfc(raw);
+    let chars: Vec<char> = normalized.chars().collect();
+    if chars.len() < MIN_PASSWORD_CHARS {
+        return Err(ErrorKey::PasswordTooShort);
+    }
+    if normalized.len() > MAX_PASSWORD_BYTES {
+        return Err(ErrorKey::PasswordTooLong);
+    }
+
+    let lower = normalized.trim().to_lowercase();
+    let collapsed = collapse_ascii_alnum(&normalized);
+    let digits_only: String = normalized.chars().filter(|c| c.is_ascii_digit()).collect();
+
+    if COMMON_BREACHED_PASSWORDS
+        .iter()
+        .any(|&b| lower == b || (!collapsed.is_empty() && collapsed == collapse_ascii_alnum(b)))
+    {
+        return Err(ErrorKey::PasswordCompromised);
+    }
+
+    if is_repeated_base_word(&collapsed) {
+        return Err(ErrorKey::PasswordCompromised);
+    }
+
+    if contains_context_term(&lower, &collapsed, &digits_only, ctx) {
+        return Err(ErrorKey::PasswordCompromised);
+    }
+
+    let unique_chars: HashSet<char> = chars.iter().copied().collect();
+    if unique_chars.len() < 4 || is_cyclic_repeat(&chars) || is_mostly_sequential(&chars) {
+        return Err(ErrorKey::PasswordCompromised);
+    }
+
+    Ok(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_ctx() -> PasswordContext<'static> {
+        PasswordContext {
+            email: "alice.tan@example.org",
+            name: "Alice Tan",
+            phone: "012-345 6789",
+        }
+    }
+
+    #[test]
+    fn rejects_under_15_chars_and_over_1024_bytes() {
+        let ctx = sample_ctx();
+        assert_eq!(
+            validate_new_password("fourteen chars", &ctx),
+            Err(ErrorKey::PasswordTooShort)
+        );
+        assert_eq!(
+            validate_new_password("a".repeat(1025).as_str(), &ctx),
+            Err(ErrorKey::PasswordTooLong)
+        );
+    }
+
+    #[test]
+    fn allows_passphrases_with_spaces_lowercase_only_and_unicode_without_composition_rules() {
+        let ctx = sample_ctx();
+        assert!(validate_new_password("morning cedar lantern walk", &ctx).is_ok());
+        assert!(validate_new_password("清晨散步喝茶看书真舒畅十五个字", &ctx).is_ok());
+        assert!(validate_new_password("CedarRiverLantern2027!", &ctx).is_ok());
+        assert!(validate_new_password("AnotherPassword2026!", &ctx).is_ok());
+    }
+
+    #[test]
+    fn normalizes_unicode_to_nfc() {
+        let ctx = sample_ctx();
+        let nfd = "cafe\u{0301} au lait riverwalk";
+        let nfc = "caf\u{00e9} au lait riverwalk";
+        assert_eq!(normalize_nfc(nfd), nfc);
+        assert_eq!(
+            validate_new_password(nfd, &ctx).unwrap(),
+            validate_new_password(nfc, &ctx).unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_breached_and_repeated_passwords() {
+        let ctx = sample_ctx();
+        for bad_pw in [
+            "password1234567",
+            "correcthorsebatterystaple",
+            "Correct Horse Battery Staple",
+            "123456789012345",
+            "qwerty123456789",
+            "passwordpassword",
+            "welcome12345678",
+        ] {
+            assert_eq!(
+                validate_new_password(bad_pw, &ctx),
+                Err(ErrorKey::PasswordCompromised),
+                "expected {bad_pw} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_context_specific_terms() {
+        let ctx = sample_ctx();
+        for bad_pw in [
+            "GraceRideIsGreat!",
+            "my pjstatecmc pass",
+            "恩典同行欢迎大家一起来参加聚会",
+            "alice.tan@example.org!",
+            "alice.tan secret 99",
+            "hello Alice Tan 2026",
+            "my number 0123456789!",
+        ] {
+            assert_eq!(
+                validate_new_password(bad_pw, &ctx),
+                Err(ErrorKey::PasswordCompromised),
+                "expected context password {bad_pw} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_repetitive_and_sequential_patterns() {
+        let ctx = sample_ctx();
+        for bad_pw in [
+            "aaaaaaaaaaaaaaa",
+            "abababababababa",
+            "abcdeabcdeabcde",
+            "123456789012345",
+            "987654321098765",
+            "abcdefghijklmno",
+            "qwertyuiopasdfg",
+        ] {
+            assert_eq!(
+                validate_new_password(bad_pw, &ctx),
+                Err(ErrorKey::PasswordCompromised),
+                "expected pattern {bad_pw} to be rejected"
+            );
+        }
+    }
+}

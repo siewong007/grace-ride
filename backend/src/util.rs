@@ -339,6 +339,7 @@ pub fn alert_client() -> &'static reqwest::Client {
     ALERT_HTTP.get_or_init(|| {
         reqwest::Client::builder()
             .use_rustls_tls()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(5))

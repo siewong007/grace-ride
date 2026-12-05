@@ -85,11 +85,13 @@ export function AutoLockProvider({ children }: { children: ReactNode }) {
 
   // Inactivity timeout in minutes:
   // 1. If user set auto_lock_mins > 0: user's custom duration
-  // 2. If user set auto_lock_mins === -1: user explicitly disabled auto-lock
+  // 2. If user set auto_lock_mins === -1: user explicitly disabled auto-lock (members only)
   // 3. Otherwise: fallback to organization's configured default session_timeout_mins (fallback 15)
+  // Privileged staff sessions (NIST SP 800-63B-4 AAL2) enforce an idle-lock ceiling of <= 60 min.
   const defaultTimeout = me?.session_timeout_mins ?? 15;
   const userPref = me?.auto_lock_mins ?? (parseInt(readStore('gr_autolock_mins') || '0', 10) || 0);
-  const timeoutMins = userPref > 0 ? userPref : userPref === -1 ? 0 : defaultTimeout;
+  const rawTimeout = userPref > 0 ? userPref : userPref === -1 ? 0 : defaultTimeout;
+  const timeoutMins = me?.privileged ? (rawTimeout <= 0 ? 60 : Math.min(rawTimeout, 60)) : rawTimeout;
 
   const lock = useCallback(() => {
     if (meIdRef.current) writeStore(LOCKED_KEY, meIdRef.current);

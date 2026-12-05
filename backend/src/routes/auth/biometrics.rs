@@ -215,6 +215,17 @@ pub(super) async fn biometric_register_finish(
         &label,
     )
     .await;
+    super::notify_security_event(
+        &st,
+        u.id,
+        "biometric_added",
+        ("安全提醒：已启用生物识别登录", "Security alert: Biometric login added"),
+        (
+            &format!("您的账号已绑定设备生物识别凭据「{label}」。如非本人操作，请立即联系管理员。"),
+            &format!("A device biometric credential ({label}) was added to your account. Contact an admin immediately if this was not you."),
+        ),
+    )
+    .await;
     Ok((
         jar,
         Json(json!({
@@ -544,6 +555,17 @@ pub(super) async fn delete_biometric(
             "user",
             Some(u.id),
             format!("biometric {id} ({label})"),
+        )
+        .await;
+        super::notify_security_event(
+            &st,
+            u.id,
+            "biometric_removed",
+            ("安全提醒：已移除生物识别凭据", "Security alert: Biometric credential removed"),
+            (
+                &format!("设备生物识别凭据「{label}」已从您的账号移除，其他设备已登出。如非本人操作，请立即联系管理员。"),
+                &format!("Biometric credential \"{label}\" was removed from your account and other sessions were signed out. Contact an admin immediately if this was not you."),
+            ),
         )
         .await;
     }

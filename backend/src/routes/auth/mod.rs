@@ -58,6 +58,10 @@ pub fn router() -> Router<AppState> {
         .route("/auth/google/start", post(google::google_start))
         .route("/auth/google/link/start", post(google::google_link_start))
         .route("/auth/google/callback", get(google::google_callback))
+        .route(
+            "/auth/google/native/exchange",
+            post(google::google_native_exchange),
+        )
         .route("/auth/google", delete(google::google_unlink))
         .route("/auth/google/totp/status", get(google::google_totp_status))
         .route(
@@ -154,19 +158,34 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-pub(super) const MAX_PASSWORD_BYTES: usize = 1024;
+pub(super) use crate::password_policy::MAX_PASSWORD_BYTES;
 
+/// Hash a password with Argon2id (default parameters: m=19456 KiB, t=2, p=1,
+/// 128-bit CSPRNG salt) after applying Unicode NFC normalization (NIST SP 800-63B-4).
 pub fn hash_password(pw: &str) -> AppResult<String> {
+    let normalized = crate::password_policy::normalize_nfc(pw);
     Argon2::default()
-        .hash_password(pw.as_bytes())
+        .hash_password(normalized.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| AppError::Other(anyhow::anyhow!("hash: {e}")))
 }
 
 pub(super) fn verify_password(pw: &str, hash: &str) -> bool {
-    PasswordHash::new(hash)
-        .map(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
-        .unwrap_or(false)
+    let Ok(parsed) = PasswordHash::new(hash) else {
+        return false;
+    };
+    let normalized = crate::password_policy::normalize_nfc(pw);
+    if Argon2::default()
+        .verify_password(normalized.as_bytes(), &parsed)
+        .is_ok()
+    {
+        return true;
+    }
+    // Preserve compatibility for any legacy pre-NFC Unicode passwords stored prior to Rev. 4.
+    normalized != pw
+        && Argon2::default()
+            .verify_password(pw.as_bytes(), &parsed)
+            .is_ok()
 }
 
 pub(super) async fn hash_password_async(pw: String) -> AppResult<String> {
@@ -385,6 +404,34 @@ pub(super) async fn rotate_session(
     Ok(jar.add(build_session_cookie(state, raw, hours)))
 }
 
+/// Send an urgent subscriber security notification (NIST SP 800-63B-4 §4.6)
+/// across all active notification channels, bypassing quiet hours and muted categories.
+pub(crate) async fn notify_security_event(
+    st: &AppState,
+    user_id: i64,
+    event_type: &str,
+    title: (&str, &str),
+    body: (&str, &str),
+) {
+    crate::notifications::notify_with(
+        &st.db,
+        user_id,
+        title,
+        body,
+        "/me?section=security",
+        crate::notifications::NotifMeta {
+            category: "general",
+            event_type: format!("security.{event_type}"),
+            priority: "urgent",
+            entity_type: "user",
+            entity_id: Some(user_id),
+            tag: format!("security-{event_type}"),
+        },
+    )
+    .await;
+    crate::stream::publish(user_id, "notification");
+}
+
 /// Revoke all other sessions for a user after credential/factor lifecycle changes.
 pub(super) async fn revoke_other_sessions(
     db: &sqlx::PgPool,
@@ -439,12 +486,14 @@ struct MeRow {
     biometric_count: i64,
     google_email: Option<String>,
     unread_count: i64,
+    active_sessions_count: i64,
     org_timeout: Option<String>,
     groups_json: Value,
 }
 
 async fn me(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json<Value>> {
     let _ = crate::security::evaluate_session_lock(&st, &u.session_id, false).await;
+    let now_str = now();
     let row: MeRow = sqlx::query_as(
         "SELECT u.phone, u.photo_file_id, u.avatar_color, u.avatar_icon, u.totp_enabled, u.password_hash,
                 u.badges_opt_out, u.carpool_enabled, u.spare_seats, u.terms_accepted_at,
@@ -456,6 +505,7 @@ async fn me(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json<Value>
                 (SELECT COUNT(*) FROM biometric_credentials b WHERE b.user_id = u.id) AS biometric_count,
                 (SELECT oa.email FROM oauth_accounts oa WHERE oa.user_id = u.id AND oa.provider = 'google' AND lower(oa.email) = lower(u.email) LIMIT 1) AS google_email,
                 (SELECT COUNT(*) FROM notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread_count,
+                (SELECT COUNT(*) FROM sessions s2 WHERE s2.user_id = u.id AND s2.expires_at >= $3) AS active_sessions_count,
                 (SELECT value FROM system_settings WHERE key = 'session_timeout_mins') AS org_timeout,
                 COALESCE((
                     SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name) ORDER BY g.name)
@@ -469,6 +519,7 @@ async fn me(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json<Value>
     )
     .bind(u.id)
     .bind(&u.session_id)
+    .bind(&now_str)
     .fetch_one(&st.db)
     .await?;
     let backup_codes_count = row
@@ -517,6 +568,7 @@ async fn me(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json<Value>
             "terms_accepted": row.terms_accepted_at.is_some() && row.terms_version >= TERMS_VERSION,
             "terms_version": TERMS_VERSION,
             "privileged": false, "unread": 0,
+            "active_sessions_count": 0,
             "groups": Vec::<Value>::new(),
             "dev_mode": st.cfg.dev_mode,
         })));
@@ -545,6 +597,7 @@ async fn me(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json<Value>
         "terms_accepted": row.terms_accepted_at.is_some() && row.terms_version >= TERMS_VERSION,
         "terms_version": TERMS_VERSION,
         "privileged": u.perms.privileged(), "unread": row.unread_count,
+        "active_sessions_count": row.active_sessions_count,
         "groups": row.groups_json,
         "dev_mode": st.cfg.dev_mode,
     })))
@@ -659,14 +712,19 @@ async fn login_password(
         return Err(bad(lang, ErrorKey::InvalidCredentials));
     }
 
-    let recent_failures: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM login_failures WHERE email = $1 AND created_at >= $2",
+    // Enforce both a 15-minute burst throttle (5 failures) and a cumulative consecutive
+    // failure cap (25 failures < NIST SP 800-63B-4 §3.2.2 100-attempt cap).
+    const MAX_CONSECUTIVE_LOGIN_FAILURES: i64 = 25;
+    let (recent_failures, total_consecutive): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE created_at >= $2), COUNT(*)
+         FROM login_failures
+         WHERE email = $1",
     )
     .bind(&email)
     .bind(minutes_ago(15))
     .fetch_one(&st.db)
     .await?;
-    if recent_failures >= 5 {
+    if recent_failures >= 5 || total_consecutive >= MAX_CONSECUTIVE_LOGIN_FAILURES {
         return Err(too_many_requests(lang, ErrorKey::TooManyFailedLogins));
     }
     let attempt_key = format!("pw_attempt:user:{email}");

@@ -226,6 +226,8 @@ pub async fn build_pinned_client_with_url(
 
     let client = match pin {
         Some((domain, addrs)) => reqwest::Client::builder()
+            .use_rustls_tls()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(5))
             .resolve_to_addrs(&domain, &addrs)

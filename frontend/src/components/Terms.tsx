@@ -13,7 +13,7 @@ import i18n, { setLanguage, SupportedLanguage } from '../i18n';
 
 export const TERMS_SECTIONS = [
   'service', 'who', 'controller', 'info', 'sensitive', 'purpose', 'location', 'see', 'third',
-  'external', 'retention', 'rights', 'drivers', 'conduct', 'ownership', 'changes', 'accept',
+  'external', 'security', 'retention', 'rights', 'drivers', 'conduct', 'ownership', 'changes', 'accept',
 ] as const;
 
 /**

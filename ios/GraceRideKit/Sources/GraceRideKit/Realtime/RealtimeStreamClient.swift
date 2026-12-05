@@ -163,6 +163,11 @@ public final class RealtimeStreamClient {
                         terminalAuthStatus = true
                         auth.onUnauthorized()
                         authEvents.emit(.unauthorized)
+                    } else if http.statusCode == 403 {
+                        terminalAuthStatus = true
+                        Task { @MainActor [weak self] in
+                            try? await self?.auth.refresh(throwOnError: false)
+                        }
                     } else if http.statusCode == 423 {
                         terminalAuthStatus = true
                         auth.onLocked()

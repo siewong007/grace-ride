@@ -78,6 +78,9 @@ public struct GraceRideApp: App {
                 }
             }
         }
+        .onChange(of: container.auth.me?.unread ?? 0) { _, nextCount in
+            NotificationTraySync.syncUnreadCount(nextCount)
+        }
         .onChange(of: container.auth.state) { _, newState in
             if case .signedIn = newState, container.auth.storedApnsToken() == nil {
                 Task {
@@ -209,6 +212,52 @@ public struct GraceRideApp: App {
 
 extension Notification.Name {
     static let graceridePendingRoute = Notification.Name("org.pjstatecm.graceride.pendingRoute")
+}
+
+@MainActor
+public enum NotificationTraySync {
+    private static func normalizePath(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        let noFrag = clean.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return noFrag.count > 1 ? noFrag.trimmingCharacters(in: CharacterSet(charactersIn: "/")).precomposedStringWithCanonicalMapping : noFrag
+    }
+
+    public static func clearDelivered(matchingPath rawPath: String) {
+        let target = rawPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawPath
+        let cleanTarget = normalizePath(target)
+        guard !cleanTarget.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered.compactMap { notif -> String? in
+                let link = notif.request.content.userInfo["link"] as? String
+                let norm = normalizePath(link)
+                guard !norm.isEmpty else { return nil }
+                if norm == cleanTarget || norm.hasPrefix(cleanTarget + "/") {
+                    return notif.request.identifier
+                }
+                return nil
+            }
+            if !ids.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
+    }
+
+    public static func clearAllDeliveredAndBadge() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.setBadgeCount(0)
+    }
+
+    public static func syncUnreadCount(_ count: Int) {
+        let center = UNUserNotificationCenter.current()
+        center.setBadgeCount(max(0, count))
+        if count <= 0 {
+            center.removeAllDeliveredNotifications()
+        }
+    }
 }
 
 @MainActor

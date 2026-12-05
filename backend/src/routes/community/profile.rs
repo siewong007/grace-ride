@@ -1,11 +1,16 @@
 //! Member profile update endpoints.
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, HeaderValue},
+    response::IntoResponse,
+    Json,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::CurrentUser;
-use crate::error::{bad, forbidden, AppResult};
+use crate::error::{bad, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
 use crate::state::AppState;
 use crate::util::{audit, check_name, check_phone, now};
@@ -194,6 +199,9 @@ pub(super) async fn update_profile(
         if !(-1..=1440).contains(&m) {
             return Err(bad(u.lang, ErrorKey::InvalidAction));
         }
+        if u.perms.privileged() && !(0..=crate::security::PRIVILEGED_MAX_IDLE_MINS).contains(&m) {
+            return Err(bad(u.lang, ErrorKey::PrivilegedIdleLockRequired));
+        }
     }
     check_avatar_color(u.lang, &req.avatar_color)?;
     check_avatar_icon(u.lang, &req.avatar_icon)?;
@@ -338,4 +346,565 @@ pub(super) async fn update_profile(
     )
     .await;
     Ok(Json(json!({"ok": true})))
+}
+
+/// Self-service PDPA data portability export (`GET /api/me/export`).
+/// Returns the member's own profile, transport, community, and finance records
+/// while excluding credential secrets and other members' protected personal details.
+pub(super) async fn export_my_data(
+    State(st): State<AppState>,
+    u: CurrentUser,
+) -> AppResult<impl IntoResponse> {
+    #[derive(sqlx::FromRow, serde::Serialize)]
+    struct ProfileExport {
+        id: i64,
+        name: String,
+        email: String,
+        phone: String,
+        photo_file_id: Option<i64>,
+        avatar_color: Option<String>,
+        avatar_icon: Option<String>,
+        roles: String,
+        status: String,
+        lang: String,
+        terms_accepted_at: Option<String>,
+        terms_version: i32,
+        badges_opt_out: i64,
+        carpool_enabled: i64,
+        spare_seats: i64,
+        readiness_prompt_mins: i64,
+        gate_wait_mins: i64,
+        auto_lock_mins: i64,
+        caregiver_user_id: Option<i64>,
+        telegram_chat_id: String,
+        whatsapp_opt_in: i64,
+        push_opt_in: i64,
+        created_at: String,
+    }
+
+    let profile: ProfileExport = sqlx::query_as(
+        "SELECT id, name, email, phone, photo_file_id, avatar_color, avatar_icon,
+                roles, status, lang, terms_accepted_at, terms_version, badges_opt_out,
+                carpool_enabled, spare_seats, readiness_prompt_mins, gate_wait_mins,
+                auto_lock_mins, caregiver_user_id, telegram_chat_id, whatsapp_opt_in,
+                push_opt_in, created_at
+         FROM users WHERE id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| not_found(u.lang))?;
+
+    let groups: Vec<Value> = sqlx::query_as::<_, (i64, String)>(
+        "SELECT g.id, g.name FROM group_members gm
+         JOIN groups g ON g.id = gm.group_id
+         WHERE gm.user_id = $1 ORDER BY g.id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(|(id, name)| json!({ "id": id, "name": name }))
+    .collect();
+
+    let family: Option<Value> = sqlx::query_as::<_, (i64, String, String, String)>(
+        "SELECT f.id, f.name, CASE WHEN f.owner_id = $1 THEN 'owner' ELSE 'member' END, f.created_at
+         FROM family_members fm
+         JOIN families f ON f.id = fm.family_id
+         WHERE fm.user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.db)
+    .await?
+    .map(|(id, name, role, created_at)| {
+        json!({ "family_id": id, "name": name, "role": role, "created_at": created_at })
+    });
+
+    let proxy_riders: Vec<Value> = sqlx::query_as::<
+        _,
+        (i64, String, String, String, String, Option<i64>, String, String, String),
+    >(
+        "SELECT id, name, phone, relationship, notes, area_id, pickup_address, gate_notes, created_at
+         FROM proxy_riders WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(id, name, phone, relationship, notes, area_id, pickup_address, gate_notes, created_at)| {
+            json!({
+                "id": id,
+                "name": name,
+                "phone": phone,
+                "relationship": relationship,
+                "notes": notes,
+                "area_id": area_id,
+                "pickup_address": pickup_address,
+                "gate_notes": gate_notes,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let saved_places: Vec<Value> = sqlx::query_as::<
+        _,
+        (
+            i64,
+            String,
+            Option<i64>,
+            String,
+            String,
+            Option<f64>,
+            Option<f64>,
+            i64,
+            String,
+        ),
+    >(
+        "SELECT id, label, area_id, address, gate_notes, lat, lng, is_default, created_at
+         FROM saved_places WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(id, label, area_id, address, gate_notes, lat, lng, is_default, created_at)| {
+            json!({
+                "id": id,
+                "label": label,
+                "area_id": area_id,
+                "address": address,
+                "gate_notes": gate_notes,
+                "lat": lat,
+                "lng": lng,
+                "is_default": is_default == 1,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let driver_areas: Vec<Value> = sqlx::query_as::<_, (i64, String)>(
+        "SELECT a.id, a.name FROM driver_areas da
+         JOIN areas a ON a.id = da.area_id
+         WHERE da.user_id = $1 ORDER BY a.id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(|(id, name)| json!({ "id": id, "name": name }))
+    .collect();
+
+    let vehicles: Vec<Value> = sqlx::query_as::<
+        _,
+        (i64, String, String, String, i64, String, i64, i64, i64, i64, String),
+    >(
+        "SELECT id, model, color, plate, seats, vehicle_type, is_active, wheelchair_ok, low_step, child_seat, created_at
+         FROM vehicles WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(id, model, color, plate, seats, vehicle_type, is_active, wheelchair_ok, low_step, child_seat, created_at)| {
+            json!({
+                "id": id,
+                "model": model,
+                "color": color,
+                "plate": plate,
+                "seats": seats,
+                "vehicle_type": vehicle_type,
+                "is_active": is_active == 1,
+                "wheelchair_ok": wheelchair_ok == 1,
+                "low_step": low_step == 1,
+                "child_seat": child_seat == 1,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let event_signups: Vec<Value> = sqlx::query_as::<
+        _,
+        (
+            i64,
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            i64,
+            Option<i64>,
+            Option<i64>,
+            String,
+        ),
+    >(
+        "SELECT es.event_id, e.title, e.starts_at, es.status, es.need_ride, es.self_transport,
+                es.offer_drive, es.attended, es.as_group_id, es.created_at
+         FROM event_signups es
+         JOIN events e ON e.id = es.event_id
+         WHERE es.user_id = $1 ORDER BY es.event_id DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(
+            event_id,
+            title,
+            starts_at,
+            status,
+            need_ride,
+            self_transport,
+            offer_drive,
+            attended,
+            as_group_id,
+            created_at,
+        )| {
+            json!({
+                "event_id": event_id,
+                "event_title": title,
+                "starts_at": starts_at,
+                "status": status,
+                "need_ride": need_ride == 1,
+                "self_transport": self_transport == 1,
+                "offer_drive": offer_drive == 1,
+                "attended": attended.map(|v| v == 1),
+                "as_group_id": as_group_id,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let rides_as_passenger: Vec<Value> = sqlx::query_as::<
+        _,
+        (
+            i64,
+            Option<i64>,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+        ),
+    >(
+        "SELECT id, event_id, pickup_at, pickup_area_id, pickup_address, destination, seats,
+                assistance, notes, status, leg, is_proxy, rider_name, rider_phone, created_at
+         FROM rides WHERE passenger_id = $1 ORDER BY id DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(
+            id,
+            event_id,
+            pickup_at,
+            pickup_area_id,
+            pickup_address,
+            destination,
+            seats,
+            assistance,
+            notes,
+            status,
+            leg,
+            is_proxy,
+            rider_name,
+            rider_phone,
+            created_at,
+        )| {
+            json!({
+                "id": id,
+                "event_id": event_id,
+                "pickup_at": pickup_at,
+                "pickup_area_id": pickup_area_id,
+                "pickup_address": pickup_address,
+                "destination": destination,
+                "seats": seats,
+                "assistance": assistance,
+                "notes": notes,
+                "status": status,
+                "leg": leg,
+                "is_proxy": is_proxy == 1,
+                "rider_name": rider_name,
+                "rider_phone": rider_phone,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let rides_as_driver: Vec<Value> = sqlx::query_as::<
+        _,
+        (
+            i64,
+            Option<i64>,
+            String,
+            i64,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+            String,
+        ),
+    >(
+        "SELECT id, event_id, pickup_at, pickup_area_id, destination, seats, status, leg,
+                reimbursement_amount_cents, created_at
+         FROM rides WHERE driver_id = $1 ORDER BY id DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(
+            id,
+            event_id,
+            pickup_at,
+            pickup_area_id,
+            destination,
+            seats,
+            status,
+            leg,
+            reimb_cents,
+            created_at,
+        )| {
+            json!({
+                "id": id,
+                "event_id": event_id,
+                "pickup_at": pickup_at,
+                "pickup_area_id": pickup_area_id,
+                "destination": destination,
+                "seats": seats,
+                "status": status,
+                "leg": leg,
+                "reimbursement_amount_cents": reimb_cents,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let reimbursements: Vec<Value> = sqlx::query_as::<
+        _,
+        (i64, String, i64, String, String, String, String, Option<String>, String),
+    >(
+        "SELECT id, kind, amount_cents, description, payee_name, payee_phone, status, paid_at, created_at
+         FROM reimbursements WHERE user_id = $1 ORDER BY id DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(id, kind, amount_cents, description, payee_name, payee_phone, status, paid_at, created_at)| {
+            json!({
+                "id": id,
+                "kind": kind,
+                "amount_cents": amount_cents,
+                "description": description,
+                "payee_name": payee_name,
+                "payee_phone": payee_phone,
+                "status": status,
+                "paid_at": paid_at,
+                "created_at": created_at,
+            })
+        },
+    )
+    .collect();
+
+    let settlement_shares: Vec<Value> = sqlx::query_as::<
+        _,
+        (
+            i64,
+            i64,
+            String,
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+        ),
+    >(
+        "SELECT ss.id, ss.settlement_id, s.title, ss.amount_cents, ss.paid_cents, ss.status,
+                ss.txn_ref, ss.paid_date, ss.note, ss.updated_at
+         FROM settlement_shares ss
+         JOIN settlements s ON s.id = ss.settlement_id
+         WHERE ss.user_id = $1 ORDER BY ss.id DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(
+        |(
+            id,
+            settlement_id,
+            title,
+            amount_cents,
+            paid_cents,
+            status,
+            txn_ref,
+            paid_date,
+            note,
+            updated_at,
+        )| {
+            json!({
+                "id": id,
+                "settlement_id": settlement_id,
+                "settlement_title": title,
+                "amount_cents": amount_cents,
+                "paid_cents": paid_cents,
+                "status": status,
+                "txn_ref": txn_ref,
+                "paid_date": paid_date,
+                "note": note,
+                "updated_at": updated_at,
+            })
+        },
+    )
+    .collect();
+
+    let help_tickets: Vec<Value> = sqlx::query_as::<_, (i64, Option<i64>, String, String, String)>(
+        "SELECT id, ride_id, subject, status, created_at
+         FROM help_tickets WHERE user_id = $1 ORDER BY id DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(|(id, ride_id, subject, status, created_at)| {
+        json!({
+            "id": id,
+            "ride_id": ride_id,
+            "subject": subject,
+            "status": status,
+            "created_at": created_at,
+        })
+    })
+    .collect();
+
+    let notifications: Vec<Value> =
+        sqlx::query_as::<_, (i64, String, String, String, String, Option<String>, String)>(
+            "SELECT id, title, body, link, category, read_at, created_at
+             FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 500",
+        )
+        .bind(u.id)
+        .fetch_all(&st.db)
+        .await?
+        .into_iter()
+        .map(|(id, title, body, link, category, read_at, created_at)| {
+            json!({
+                "id": id,
+                "title": title,
+                "body": body,
+                "link": link,
+                "category": category,
+                "read_at": read_at,
+                "created_at": created_at,
+            })
+        })
+        .collect();
+
+    let notification_preferences: Option<Value> = sqlx::query_as::<
+        _,
+        (String, String, String, i64, i64, i64, String),
+    >(
+        "SELECT muted_categories, quiet_hours_start, quiet_hours_end, hide_lock_details,
+                driver_remind_mins, telegram_blocked, updated_at
+         FROM user_notification_prefs WHERE user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.db)
+    .await?
+    .map(
+        |(muted, q_start, q_end, hide_lock, remind_mins, tg_blocked, updated_at)| {
+            json!({
+                "muted_categories": serde_json::from_str::<Value>(&muted).unwrap_or_else(|_| json!([])),
+                "quiet_hours_start": q_start,
+                "quiet_hours_end": q_end,
+                "hide_lock_details": hide_lock == 1,
+                "driver_remind_mins": remind_mins,
+                "telegram_blocked": tg_blocked == 1,
+                "updated_at": updated_at,
+            })
+        },
+    );
+
+    let passkeys: Vec<Value> = sqlx::query_as::<_, (i64, String, String, Option<String>)>(
+        "SELECT id, label, created_at, last_used FROM passkeys WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(|(id, label, created_at, last_used)| {
+        json!({ "id": id, "label": label, "created_at": created_at, "last_used": last_used })
+    })
+    .collect();
+
+    let oauth_accounts: Vec<Value> = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT provider, email, created_at FROM oauth_accounts WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.db)
+    .await?
+    .into_iter()
+    .map(|(provider, email, created_at)| {
+        json!({ "provider": provider, "email": email, "created_at": created_at })
+    })
+    .collect();
+
+    audit(&st.db, Some(u.id), "pdpa.export", "user", Some(u.id), "").await;
+
+    let payload = json!({
+        "exported_at": now(),
+        "terms_version": crate::routes::auth::TERMS_VERSION,
+        "profile": profile,
+        "groups": groups,
+        "family": family,
+        "proxy_riders": proxy_riders,
+        "saved_places": saved_places,
+        "driver_profile": {
+            "carpool_enabled": profile.carpool_enabled == 1,
+            "spare_seats": profile.spare_seats,
+            "areas": driver_areas,
+        },
+        "vehicles": vehicles,
+        "event_signups": event_signups,
+        "rides_as_passenger": rides_as_passenger,
+        "rides_as_driver": rides_as_driver,
+        "reimbursements": reimbursements,
+        "settlement_shares": settlement_shares,
+        "help_tickets": help_tickets,
+        "notifications": notifications,
+        "notification_preferences": notification_preferences,
+        "passkeys": passkeys,
+        "oauth_accounts": oauth_accounts,
+    });
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"graceride-my-data.json\""),
+    );
+    Ok((headers, Json(payload)))
 }

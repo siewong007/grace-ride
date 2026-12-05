@@ -64,6 +64,8 @@ public struct Me: Codable, Equatable, Identifiable, Sendable {
     public var whatsappOptIn: Bool
     public var badgesOptOut: Bool
     public var readinessPromptMins: Int?
+    public var googleVerified: Bool
+    public var googleEmail: String?
 
     public init(
         id: Int64,
@@ -95,7 +97,9 @@ public struct Me: Codable, Equatable, Identifiable, Sendable {
         onboardingDismissed: Bool = false,
         whatsappOptIn: Bool = false,
         badgesOptOut: Bool = false,
-        readinessPromptMins: Int? = nil
+        readinessPromptMins: Int? = nil,
+        googleVerified: Bool = false,
+        googleEmail: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -127,6 +131,8 @@ public struct Me: Codable, Equatable, Identifiable, Sendable {
         self.whatsappOptIn = whatsappOptIn
         self.badgesOptOut = badgesOptOut
         self.readinessPromptMins = readinessPromptMins
+        self.googleVerified = googleVerified
+        self.googleEmail = googleEmail
     }
 
     public func can(_ page: String, act: String = "view") -> Bool {
@@ -160,6 +166,8 @@ public struct Me: Codable, Equatable, Identifiable, Sendable {
         case whatsappOptIn = "whatsapp_opt_in"
         case badgesOptOut = "badges_opt_out"
         case readinessPromptMins = "readiness_prompt_mins"
+        case googleVerified = "google_verified"
+        case googleEmail = "google_email"
     }
 
     public init(from decoder: Decoder) throws {
@@ -194,6 +202,8 @@ public struct Me: Codable, Equatable, Identifiable, Sendable {
         whatsappOptIn = try c.decodeOrDefault(Bool.self, forKey: .whatsappOptIn, default: false)
         badgesOptOut = try c.decodeOrDefault(Bool.self, forKey: .badgesOptOut, default: false)
         readinessPromptMins = try c.decodeIfPresent(Int.self, forKey: .readinessPromptMins)
+        googleVerified = try c.decodeOrDefault(Bool.self, forKey: .googleVerified, default: false)
+        googleEmail = try c.decodeIfPresent(String.self, forKey: .googleEmail)
     }
 }
 

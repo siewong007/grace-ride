@@ -6,6 +6,7 @@
 //! - Throttled offline alerts for trip group chat
 
 mod meta;
+pub mod mobile_push;
 mod outbox;
 pub mod resolve;
 mod ssrf;
