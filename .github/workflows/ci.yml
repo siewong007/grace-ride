@@ -109,7 +109,7 @@ jobs:
     # Visual baselines (e2e/*-linux.png) were rendered in this image; a plain runner has
     # different fonts and fails every screenshot. Keep the tag equal to the
     # @playwright/test version in package-lock.json, and retake the baselines when it moves.
-    container: mcr.microsoft.com/playwright:v1.65.0-noble
+    container: mcr.microsoft.com/playwright:v1.65.2-noble
     defaults: { run: { working-directory: frontend } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,8 +121,8 @@ jobs:
           node -e '
             const lock = require("./package-lock.json");
             const ver = lock.packages?.["node_modules/@playwright/test"]?.version;
-            if (ver !== "1.65.0") {
-              console.error(`@playwright/test in package-lock.json is ${ver}, expected 1.65.0 to match container image`);
+            if (ver !== "1.65.2") {
+              console.error(`@playwright/test in package-lock.json is ${ver}, expected 1.65.2 to match container image`);
               process.exit(1);
             }
           '
