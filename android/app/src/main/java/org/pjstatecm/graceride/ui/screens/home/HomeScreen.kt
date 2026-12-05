@@ -105,6 +105,7 @@ import org.pjstatecm.graceride.ui.components.EventCard
 import org.pjstatecm.graceride.ui.components.GraceRideBrandMark
 import org.pjstatecm.graceride.ui.components.GraceRideWordmark
 import org.pjstatecm.graceride.ui.components.HomeSkeleton
+import org.pjstatecm.graceride.ui.components.LocalGlobalOfflineBannerVisible
 import org.pjstatecm.graceride.ui.components.MemberAvatar
 import org.pjstatecm.graceride.ui.components.NotificationBellButton
 import org.pjstatecm.graceride.ui.components.OnboardingChecklistCard
@@ -127,6 +128,17 @@ private data class QuickActionItem(
     val badgeCount: Int = 0,
     val onClick: () -> Unit,
 )
+
+internal fun shouldShowHomeOfflineBanner(
+    offline: Boolean,
+    offlineSnapshotAt: Long?,
+    globalOfflineVisible: Boolean,
+): Boolean = offline && offlineSnapshotAt == null && !globalOfflineVisible
+
+internal fun shouldShowHomeOfflineSnapshotBanner(
+    offlineSnapshotAt: Long?,
+    globalOfflineVisible: Boolean,
+): Boolean = offlineSnapshotAt != null && !globalOfflineVisible
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -266,8 +278,13 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         }
                     }
                 }
+                val globalOfflineVisible = LocalGlobalOfflineBannerVisible.current
                 AnimatedOfflineBanner(
-                    visible = state.offline,
+                    visible = shouldShowHomeOfflineBanner(
+                        offline = state.offline,
+                        offlineSnapshotAt = state.offlineSnapshotAt,
+                        globalOfflineVisible = globalOfflineVisible,
+                    ),
                     modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
                 )
                 PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.weight(1f)) {
@@ -394,15 +411,17 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                             }
                         }
 
-                        state.offlineSnapshotAt?.let { savedAt ->
-                            val cachedTime = KlTime.formatEpochMillis(savedAt)
-                            item(key = "home_offline_snapshot") {
-                                CalloutBanner(
-                                    icon = Icons.Outlined.Schedule,
-                                    text = stringResource(R.string.drive_offline_snapshot, cachedTime),
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        if (shouldShowHomeOfflineSnapshotBanner(state.offlineSnapshotAt, globalOfflineVisible)) {
+                            state.offlineSnapshotAt?.let { savedAt ->
+                                val cachedTime = KlTime.formatEpochMillis(savedAt)
+                                item(key = "home_offline_snapshot") {
+                                    CalloutBanner(
+                                        icon = Icons.Outlined.Schedule,
+                                        text = stringResource(R.string.drive_offline_snapshot, cachedTime),
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
 

@@ -40,6 +40,8 @@ import org.pjstatecm.graceride.ui.NotifLinkRouter
 import org.pjstatecm.graceride.ui.Routes
 import org.pjstatecm.graceride.ui.screens.drive.DriveHubViewModel
 import org.pjstatecm.graceride.ui.screens.events.EventDetailViewModel
+import org.pjstatecm.graceride.ui.screens.home.shouldShowHomeOfflineBanner
+import org.pjstatecm.graceride.ui.screens.home.shouldShowHomeOfflineSnapshotBanner
 import org.pjstatecm.graceride.ui.screens.rides.RideDetailViewModel
 import org.pjstatecm.graceride.ui.screens.rides.RideNewViewModel
 import org.pjstatecm.graceride.ui.screens.rides.TripType
@@ -441,5 +443,29 @@ class BugfixRegressionTest {
         allowLocationFinish.countDown()
         val withLocation = vm.state.awaitUntil { it.liveLocation != null }
         assertTrue(withLocation.liveLocation?.sharing == true)
+    }
+
+    @Test
+    fun homeOfflineBannersNeverDuplicateAcrossConnectivityStates() {
+        val snapTs = 1_700_000_000_000L
+        val cases = listOf(
+            // (offline, offlineSnapshotAt, globalOfflineVisible, expectOfflineBanner, expectSnapshotBanner)
+            Triple(false, null, false) to Pair(false, false),
+            Triple(true, null, false) to Pair(true, false),
+            Triple(true, snapTs, false) to Pair(false, true),
+            Triple(true, snapTs, true) to Pair(false, false),
+            Triple(true, null, true) to Pair(false, false),
+        )
+        for ((input, expected) in cases) {
+            val (offline, snap, global) = input
+            val (wantOffline, wantSnap) = expected
+            val gotOffline = shouldShowHomeOfflineBanner(offline, snap, global)
+            val gotSnap = shouldShowHomeOfflineSnapshotBanner(snap, global)
+            assertEquals("banner($input)", wantOffline, gotOffline)
+            assertEquals("snap($input)", wantSnap, gotSnap)
+            val totalBanners = (if (global) 1 else 0) + (if (gotOffline) 1 else 0) + (if (gotSnap) 1 else 0)
+            val expectTotal = if (global || offline || snap != null) 1 else 0
+            assertEquals("total($input)", expectTotal, totalBanners)
+        }
     }
 }

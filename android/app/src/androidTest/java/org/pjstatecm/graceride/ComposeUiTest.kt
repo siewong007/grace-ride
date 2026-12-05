@@ -1,5 +1,7 @@
 package org.pjstatecm.graceride
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -37,7 +39,9 @@ import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.platform.BiometricAvailability
 import org.pjstatecm.graceride.platform.BiometricCryptoDriver
 import org.pjstatecm.graceride.platform.BiometricSignResult
+import org.pjstatecm.graceride.ui.components.AnimatedOfflineBanner
 import org.pjstatecm.graceride.ui.components.EmptyView
+import org.pjstatecm.graceride.ui.components.LocalGlobalOfflineBannerVisible
 import org.pjstatecm.graceride.ui.components.ErrorView
 import org.pjstatecm.graceride.ui.components.EventCard
 import org.pjstatecm.graceride.ui.components.RideCard
@@ -403,5 +407,24 @@ class ComposeUiTest {
         compose.onNodeWithText("12 spots left").assertIsDisplayed()
         compose.onNodeWithText("Due Mon, 7 Dec").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Due 2026-12-07").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun animatedOfflineBannerRespectsGlobalOfflineBannerCompositionLocal() {
+        var offlineLabel = ""
+        val globalVisible = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent {
+            offlineLabel = stringResource(R.string.common_offline)
+            GraceRideTheme {
+                CompositionLocalProvider(LocalGlobalOfflineBannerVisible provides globalVisible.value) {
+                    AnimatedOfflineBanner(visible = true)
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText(offlineLabel).fetchSemanticsNodes().isEmpty())
+
+        globalVisible.value = false
+        compose.waitForIdle()
+        compose.onNodeWithText(offlineLabel).assertIsDisplayed()
     }
 }
