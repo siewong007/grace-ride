@@ -201,7 +201,7 @@ fun RideCard(
                 RideStatusPill(ride.status)
             }
             Text(
-                ride.area.name + " → " + ride.destination,
+                org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(ride),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
@@ -209,20 +209,7 @@ fun RideCard(
             )
             val c = LocalStatusColors.current
             if (!ride.viewer.isPassenger) {
-                val riderName = when {
-                    ride.isProxy && !ride.proxy?.riderName.isNullOrBlank() -> {
-                        val rider = ride.proxy!!.riderName.trim()
-                        val booker = ride.proxy.bookerName
-                            ?.trim()
-                            ?.takeIf {
-                                it.isNotEmpty() &&
-                                    !it.equals(rider, ignoreCase = true) &&
-                                    !rider.contains(it, ignoreCase = true)
-                            }
-                        if (booker != null) "$rider ($booker)" else rider
-                    }
-                    else -> ride.passenger.name
-                }
+                val riderName = org.pjstatecm.graceride.domain.RideDisplay.riderDisplay(ride)
                 val eventSubtitle = ride.event?.title?.takeIf { it.isNotBlank() }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -413,6 +400,7 @@ fun EventCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     ridesNeeded: Int = 0,
+    showSpotsLeft: Boolean = true,
     quickRsvpLabel: String? = null,
     onQuickRsvp: (() -> Unit)? = null,
     transportSummary: String? = null,
@@ -491,7 +479,15 @@ fun EventCard(
                 }
             }
             val signupBadge = event.mySignup?.takeIf { it.status == "going" || it.status == "waitlist" }
-            if (event.status == "draft" || ridesNeeded > 0 || signupBadge != null || event.spotsLeft != null) {
+            val nowKl = KlTime.nowStamp()
+            val spotsToShow = event.spotsLeft?.takeIf {
+                showSpotsLeft &&
+                    event.status == "published" &&
+                    event.startsAt.take(16).replace('T', ' ') >= nowKl &&
+                    (event.signupDeadline.isNullOrBlank() ||
+                        event.signupDeadline.take(16).replace('T', ' ') >= nowKl)
+            }
+            if (event.status == "draft" || ridesNeeded > 0 || signupBadge != null || spotsToShow != null || (quickRsvpLabel != null && onQuickRsvp != null)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                     verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
@@ -524,7 +520,7 @@ fun EventCard(
                             )
                         }
                     }
-                    event.spotsLeft?.let { spots ->
+                    spotsToShow?.let { spots ->
                         val lowSpots = spots in 1L..5L
                         Surface(
                             color = if (lowSpots) c.warningSoft else MaterialTheme.colorScheme.surfaceVariant,
@@ -644,7 +640,7 @@ fun ShareCard(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        stringResource(R.string.costs_due, KlTime.date(it)),
+                        stringResource(R.string.costs_due, KlTime.displayDate(it)),
                         style = MaterialTheme.typography.labelMedium.tabular(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

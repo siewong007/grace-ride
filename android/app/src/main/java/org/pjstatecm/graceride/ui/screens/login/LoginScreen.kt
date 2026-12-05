@@ -91,12 +91,19 @@ fun LoginScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val biometricEnrollment by vm.biometricEnrollment.collectAsStateWithLifecycle()
     val keyInvalidatedNotice by vm.keyInvalidatedNotice.collectAsStateWithLifecycle()
+    val pendingGoogle by container.pendingGoogleCallback.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = LocalView.current
     var serverField by rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.loadTurnstileConfig() }
+    LaunchedEffect(pendingGoogle) {
+        if (pendingGoogle != null) {
+            val cb = container.consumeGoogleCallback() ?: return@LaunchedEffect
+            vm.handleGoogleCallback(cb.exchange, cb.error)
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -301,6 +308,18 @@ fun LoginScreen(
                         Text(stringResource(R.string.login_passkey))
                     }
                 }
+                if (state.googleEnabled && !state.googleTotpRequired) {
+                    OutlinedButton(
+                        onClick = {
+                            UiHaptics.confirm(view)
+                            vm.startGoogleSignIn(context)
+                        },
+                        enabled = !state.signingIn,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                    ) {
+                        Text(stringResource(R.string.login_google_btn))
+                    }
+                }
                 if (state.noPasskeyHint && !state.passwordMode) {
                     Text(
                         stringResource(R.string.login_no_passkey),
@@ -327,7 +346,51 @@ fun LoginScreen(
             }
         }
 
+        TextButton(
+            onClick = { if (state.passwordMode) vm.showPasskeyForm() else vm.showPasswordForm() },
+            enabled = !state.signingIn,
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+        ) {
+            Text(
+                stringResource(
+                    if (state.passwordMode) R.string.login_use_passkey else R.string.login_redirect_continue,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onOpenTerms, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                Text(stringResource(R.string.login_terms_link))
+            }
+            Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onOpenLicenses, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                Text(stringResource(R.string.login_licenses_link))
+            }
+        }
+
         if (state.devAvailable) {
+            var devQuery by rememberSaveable { mutableStateOf("") }
+            val trimmedDevQuery = devQuery.trim()
+            val filteredDevUsers = if (trimmedDevQuery.isEmpty()) {
+                state.devUsers
+            } else {
+                state.devUsers.filter { u ->
+                    u.name.contains(trimmedDevQuery, ignoreCase = true) ||
+                        u.email.contains(trimmedDevQuery, ignoreCase = true) ||
+                        u.roles.contains(trimmedDevQuery, ignoreCase = true)
+                }
+            }
+            val displayCap = if (trimmedDevQuery.isEmpty()) 20 else 30
+            val shownDevUsers = filteredDevUsers.take(displayCap)
             HorizontalDivider(Modifier.padding(vertical = Spacing.md), color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(
@@ -350,7 +413,32 @@ fun LoginScreen(
                         onClick = { vm.applyServer(serverField) },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.login_apply_server)) }
-                    state.devUsers.forEach { user ->
+                    if (state.devUsers.size > 8) {
+                        OutlinedTextField(
+                            value = devQuery,
+                            onValueChange = { devQuery = it },
+                            label = { Text(stringResource(R.string.login_dev_search)) },
+                            singleLine = true,
+                            trailingIcon = if (devQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { devQuery = "" }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.a11y_clear))
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (filteredDevUsers.size > shownDevUsers.size) {
+                        Text(
+                            stringResource(R.string.login_dev_showing, shownDevUsers.size, filteredDevUsers.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    shownDevUsers.forEach { user ->
                         OutlinedButton(
                             onClick = { vm.devLogin(user.email) },
                             enabled = !state.signingIn,
@@ -360,37 +448,6 @@ fun LoginScreen(
                         }
                     }
                 }
-            }
-        }
-
-        TextButton(
-            onClick = { if (state.passwordMode) vm.showPasskeyForm() else vm.showPasswordForm() },
-            enabled = !state.signingIn,
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-        ) {
-            Text(
-                stringResource(
-                    if (state.passwordMode) R.string.login_use_passkey else R.string.login_redirect_continue,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Normal,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.height(Spacing.md))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onOpenTerms, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                Text(stringResource(R.string.login_terms_link))
-            }
-            Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = onOpenLicenses, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                Text(stringResource(R.string.login_licenses_link))
             }
         }
         }
@@ -503,6 +560,45 @@ fun LoginScreen(
                     TextButton(onClick = vm::closeRecovery) {
                         Text(stringResource(R.string.common_cancel))
                     }
+                }
+            },
+        )
+    }
+
+    if (state.googleTotpRequired) {
+        AlertDialog(
+            onDismissRequest = vm::cancelGoogleTotp,
+            title = { Text(stringResource(R.string.login_google_totp_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text(
+                        stringResource(R.string.login_google_totp_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = state.totpCode,
+                        onValueChange = vm::setTotpCode,
+                        label = { Text(stringResource(R.string.login_totp_label)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { vm.completeGoogleTotp() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.completeGoogleTotp() },
+                    enabled = !state.signingIn,
+                    colors = graceRidePrimaryButtonColors(),
+                ) {
+                    if (state.signingIn) InlineButtonSpinner() else Text(stringResource(R.string.login_google_totp_submit))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::cancelGoogleTotp, enabled = !state.signingIn) {
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )

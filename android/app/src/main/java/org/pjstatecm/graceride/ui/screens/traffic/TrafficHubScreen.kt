@@ -398,6 +398,33 @@ fun TrafficHubScreen(
                     }
                 }
             }
+            val unmatched24h = state.unmatched24h
+            AnimatedVisibility(
+                visible = currentMe?.can("admin_rides") == true && (unmatched24h?.total ?: 0L) > 0L,
+                enter = bannerEnter,
+                exit = bannerExit,
+            ) {
+                if (unmatched24h != null && unmatched24h.total > 0L) {
+                    val noGroupLabel = stringResource(R.string.traffic_unmatched_24h_no_group)
+                    val summary = unmatched24h.byGroup.joinToString(" · ") { g ->
+                        "${g.groupName.ifBlank { noGroupLabel }}: ${g.count}"
+                    }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
+                        CalloutBanner(
+                            icon = Icons.Outlined.WarningAmber,
+                            text = stringResource(R.string.traffic_unmatched_24h_title, unmatched24h.total) +
+                                if (summary.isNotEmpty()) "\n$summary" else "",
+                            containerColor = statusColors.warningSoft,
+                            contentColor = statusColors.warning,
+                            actionLabel = stringResource(R.string.admin_q_assign),
+                            onAction = {
+                                vm.setTab("rides")
+                                vm.applyRidesFilters(status = "pending_driver")
+                            },
+                        )
+                    }
+                }
+            }
 
             AdaptiveContentFrame(maxWidth = 920.dp, compactHorizontalPadding = 0.dp, modifier = Modifier.weight(1f)) {
                 AnimatedContent(
@@ -1471,25 +1498,7 @@ private fun AdminRideCard(
     onClick: () -> Unit,
 ) {
     val c = LocalStatusColors.current
-    val riderDisplay = when {
-        ride.isProxy && !ride.proxy?.riderName.isNullOrBlank() -> {
-            val rider = ride.proxy!!.riderName.trim()
-            val booker = ride.proxy.bookerName
-                ?.trim()
-                ?.takeIf {
-                    it.isNotEmpty() &&
-                        !it.equals(rider, ignoreCase = true) &&
-                        !rider.contains(it, ignoreCase = true)
-                }
-            if (booker != null) {
-                "$rider ($booker)"
-            } else {
-                val pName = ride.passenger.name.trim()
-                if (pName.contains(rider, ignoreCase = true)) pName else rider
-            }
-        }
-        else -> ride.passenger.name
-    }
+    val riderDisplay = org.pjstatecm.graceride.domain.RideDisplay.riderDisplay(ride)
     OutlinedCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
@@ -1538,7 +1547,7 @@ private fun AdminRideCard(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        "${friendlyTime(ride.pickupAt)} · ${ride.area.name} → ${ride.destination}",
+                        "${friendlyTime(ride.pickupAt)} · ${org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(ride)}",
                         style = MaterialTheme.typography.bodySmall.tabular(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -1581,11 +1590,13 @@ private fun AdminRideCard(
                             }
                         }
                     }
-                    SmallBadgePill(
-                        ride.driver?.name ?: stringResource(R.string.ride_status_pending_driver),
-                        if (ride.driver != null) MaterialTheme.colorScheme.primaryContainer else c.warningSoft,
-                        if (ride.driver != null) MaterialTheme.colorScheme.onPrimaryContainer else c.warning,
-                    )
+                    if (ride.driver != null || (ride.status != "pending_driver" && ride.status != "requested")) {
+                        SmallBadgePill(
+                            ride.driver?.name ?: stringResource(R.string.ride_status_pending_driver),
+                            if (ride.driver != null) MaterialTheme.colorScheme.primaryContainer else c.warningSoft,
+                            if (ride.driver != null) MaterialTheme.colorScheme.onPrimaryContainer else c.warning,
+                        )
+                    }
                     if (ride.needsAttention) {
                         SmallBadgePill(
                             ride.attentionReason.ifBlank { stringResource(R.string.traffic_rides_attention_only) },

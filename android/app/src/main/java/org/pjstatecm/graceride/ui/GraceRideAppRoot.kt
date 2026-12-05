@@ -130,6 +130,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.pjstatecm.graceride.notifications.NotificationHelper
+import org.pjstatecm.graceride.notifications.PushTokenRegistrar
 import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.data.api.AuthEvent
 import org.pjstatecm.graceride.data.repo.AuthState
@@ -246,6 +247,12 @@ fun GraceRideAppRoot(
                 val prefs = container.community.notificationPrefs()
                 org.pjstatecm.graceride.notifications.RealtimeStreamClient.writeCachedPrefs(container.secureStore, prefs)
             }
+            PushTokenRegistrar.syncIfAuthenticated(
+                context = context,
+                community = container.community,
+                store = container.secureStore,
+                authState = signedIn,
+            )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationHelper.hasPostPermission(context)) {
             val asked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -367,6 +374,39 @@ fun GraceRideAppRoot(
                 }
 
             // Session state drives the global navigation, mirroring RequireAuth on the web.
+            LaunchedEffect(authState, backStack) {
+                val signedIn = authState as? AuthState.SignedIn ?: return@LaunchedEffect
+                if (!signedIn.me.termsAccepted) return@LaunchedEffect
+                val entry = backStack ?: return@LaunchedEffect
+                val routeName = entry.destination.route ?: return@LaunchedEffect
+                val path = when {
+                    matchesRouteClass(routeName, AppRoute.RideDetail::class.qualifiedName) ->
+                        runCatching { "/rides/${entry.toRoute<AppRoute.RideDetail>().id}" }.getOrNull()
+                    matchesRouteClass(routeName, AppRoute.EventDetail::class.qualifiedName) ->
+                        runCatching { "/events/${entry.toRoute<AppRoute.EventDetail>().id}" }.getOrNull()
+                    matchesRouteClass(routeName, AppRoute.HelpDetail::class.qualifiedName) ->
+                        runCatching { "/help/${entry.toRoute<AppRoute.HelpDetail>().id}" }.getOrNull()
+                    matchesRouteClass(routeName, AppRoute.Help::class.qualifiedName) -> "/help"
+                    matchesRouteClass(routeName, AppRoute.ReimbursementDetail::class.qualifiedName) ->
+                        runCatching { "/reimbursements/${entry.toRoute<AppRoute.ReimbursementDetail>().id}" }.getOrNull()
+                    matchesRouteClass(routeName, AppRoute.Reimbursements::class.qualifiedName) -> "/reimbursements"
+                    matchesRouteClass(routeName, AppRoute.SettlementDetail::class.qualifiedName) ->
+                        runCatching { "/settlements/${entry.toRoute<AppRoute.SettlementDetail>().id}" }.getOrNull()
+                    matchesRouteClass(routeName, AppRoute.Settlements::class.qualifiedName) -> "/settlements"
+                    matchesRouteClass(routeName, AppRoute.Family::class.qualifiedName) -> "/me/family"
+                    matchesRouteClass(routeName, AppRoute.Announcements::class.qualifiedName) -> "/announcements"
+                    else -> null
+                } ?: return@LaunchedEffect
+                NotificationHelper.cancelForPath(context, path)
+                runSuspendCatching {
+                    val res = container.community.readPath(path)
+                    container.auth.updateUnread(res.unread)
+                    if (res.unread <= 0) {
+                        NotificationHelper.cancelAllUserNotifications(context)
+                    }
+                }
+            }
+
             LaunchedEffect(authState) {
                 // Wait until the NavHost has installed its graph: on activity recreation
                 // this effect can fire before the first navigation destination exists.
@@ -573,6 +613,7 @@ fun GraceRideAppRoot(
             ) {
                 CompositionLocalProvider(
                     LocalBottomBarClearance provides if (useFloatingBottomPill) 84.dp else 0.dp,
+                    org.pjstatecm.graceride.ui.components.LocalGlobalOfflineBannerVisible provides (!isOnline && authState is AuthState.SignedIn),
                 ) {
                     Scaffold(
                         containerColor = if (hasSeason) Color.Transparent else MaterialTheme.colorScheme.background,

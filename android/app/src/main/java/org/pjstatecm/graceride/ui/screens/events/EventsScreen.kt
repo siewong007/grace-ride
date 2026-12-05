@@ -466,6 +466,7 @@ fun EventsScreen(container: AppContainer, nav: NavHostController) {
                                                 onClick = { nav.navigate(AppRoute.EventDetail(event.id)) },
                                                 modifier = Modifier.animateItem(),
                                                 ridesNeeded = needed,
+                                                showSpotsLeft = isUpcomingTab,
                                                 quickRsvpLabel = if (canQuickRsvp) stringResource(R.string.quick_rsvp_btn) else null,
                                                 onQuickRsvp = if (canQuickRsvp) ({ vm.openQuickRsvp(event) }) else null,
                                                 transportSummary = transportSummary,
@@ -969,7 +970,7 @@ private fun buildScheduleGroups(
     }
 
     state.myDrives.forEach { ride ->
-        val riderName = if (ride.isProxy && !ride.proxy?.riderName.isNullOrBlank()) ride.proxy!!.riderName else ride.passenger.name
+        val riderName = org.pjstatecm.graceride.domain.RideDisplay.riderShortDisplay(ride)
         val dayKey = KlTime.date(ride.pickupAt)
         if (dayKey.length == 10) {
             dated += DatedNode(
@@ -979,7 +980,7 @@ private fun buildScheduleGroups(
                     id = "drive-${ride.id}",
                     timeLabel = KlTime.time(ride.pickupAt),
                     title = stringResource(R.string.event_timeline_drive_for, riderName),
-                    subtitle = "${ride.area.name} → ${ride.destination}",
+                    subtitle = org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(ride),
                     kind = TimelineKind.DRIVE,
                     state = scheduleStateForRide(ride.status),
                     badge = TimelineBadge(stringResource(RideStatus.labelRes(ride.status)), RideStatus.kind(ride.status)),

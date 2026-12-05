@@ -440,13 +440,8 @@ private fun RequestsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text("${ride.area.name} → ${ride.destination}", style = MaterialTheme.typography.titleMedium)
-                    val riderDisplay = if (ride.isProxy) {
-                        val proxyName = ride.proxy?.riderName?.takeIf { it.isNotBlank() } ?: ride.passenger.name
-                        "$proxyName (${ride.passenger.name})"
-                    } else {
-                        ride.passenger.name
-                    }
+                    Text(org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(ride), style = MaterialTheme.typography.titleMedium)
+                    val riderDisplay = org.pjstatecm.graceride.domain.RideDisplay.riderDisplay(ride)
                     Text(riderDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ride.event?.title?.takeIf { it.isNotBlank() }?.let { evTitle ->
                         Text(evTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)

@@ -1,6 +1,6 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="288dp"
-    android:height="288dp"
+    android:width="192dp"
+    android:height="192dp"
     android:viewportWidth="288"
     android:viewportHeight="288">
     <!-- Pure white dark-mode brand mark matching grace-ride-mark-white.svg inside Android 12+'s safe circle. -->

@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.pjstatecm.graceride.R
@@ -121,7 +122,7 @@ object PlanImageExporter {
         }
         val height = estHeight.toInt().coerceIn(520, 6400)
 
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(width, height)
         val canvas = Canvas(bmp)
         canvas.drawColor(0xFFF6F7FB.toInt())
 

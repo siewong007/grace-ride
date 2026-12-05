@@ -46,6 +46,12 @@ interface ApiService {
     @GET("third-party-licenses.json") suspend fun thirdPartyLicenses(): List<LicensePackageDto>
     @GET("api/auth/turnstile") suspend fun turnstileConfig(): TurnstileConfigDto
     @POST("api/auth/login") suspend fun passwordLogin(@Body body: PasswordLoginReq): OkResponse
+    @GET("api/auth/google/config") suspend fun googleConfig(): GoogleConfigDto
+    @POST("api/auth/google/start") suspend fun googleStart(@Body body: GoogleStartReq): GoogleStartResp
+    @POST("api/auth/google/link/start") suspend fun googleLinkStart(@Body body: GoogleLinkStartReq): GoogleStartResp
+    @POST("api/auth/google/native/exchange") suspend fun googleNativeExchange(@Body body: GoogleNativeExchangeReq): GoogleNativeExchangeResp
+    @POST("api/auth/google/totp/complete") suspend fun googleTotpComplete(@Body body: GoogleTotpCompleteReq): OkResponse
+    @DELETE("api/auth/google/link") suspend fun googleUnlink(): OkResponse
     @POST("api/auth/passkey/login/start") suspend fun passkeyLoginStart(@Body body: PasskeyStartReq): PasskeyStart
     @POST("api/auth/passkey/login/finish") suspend fun passkeyLoginFinish(@Body body: PasskeyFinishReq): OkResponse
     @POST("api/auth/passkey/reauth/start") suspend fun passkeyReauthStart(): PasskeyStart
@@ -65,6 +71,7 @@ interface ApiService {
 
     // ---- profile & community ----
     @PUT("api/me") suspend fun updateProfile(@Body body: ProfileUpdateReq): OkResponse
+    @GET("api/me/export") suspend fun exportMyData(): okhttp3.ResponseBody
     @GET("api/announcements") suspend fun announcements(@Query("manage") manage: Boolean? = null): List<Announcement>
     @POST("api/announcements") suspend fun createAnnouncement(@Body body: CreateAnnouncementReq): IdRespDto
     @PUT("api/announcements/{id}") suspend fun updateAnnouncement(
@@ -81,6 +88,7 @@ interface ApiService {
         @retrofit2.http.Header("X-Passive-Poll") passivePoll: String? = null,
     ): NotificationPageDto
     @POST("api/notifications/read-all") suspend fun readAllNotifications(@Body body: ReadAllReq = ReadAllReq()): NotificationActionResp
+    @POST("api/notifications/read-path") suspend fun readPath(@Body body: ReadPathReq): ReadPathResp
     @POST("api/notifications/{id}/read") suspend fun readNotification(@Path("id") id: Long): NotificationActionResp
     @POST("api/notifications/{id}/unread") suspend fun unreadNotification(@Path("id") id: Long): NotificationActionResp
     @DELETE("api/notifications/{id}") suspend fun deleteNotification(@Path("id") id: Long): NotificationActionResp
@@ -208,6 +216,7 @@ interface ApiService {
     @GET("api/admin/dashboard") suspend fun adminDashboard(
         @retrofit2.http.Header("X-Passive-Poll") passivePoll: String? = null,
     ): AdminDashboardStatsDto
+    @GET("api/admin/traffic/unmatched-24h") suspend fun trafficUnmatched24h(): Unmatched24hDto
     @GET("api/admin/rides") suspend fun adminRides(
         @Query("status") status: String? = null,
         @Query("date") date: String? = null,

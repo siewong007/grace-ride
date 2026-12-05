@@ -51,6 +51,7 @@ data class ProfileUiState(
     val pushConfig: PushConfigDto? = null,
     val pushSubs: PushSubscriptionsDto? = null,
     val telegramLinkUrl: String? = null,
+    val googleEnabled: Boolean = false,
     val busy: Boolean = false,
     val message: String? = null,
     val error: String? = null,
@@ -957,6 +958,114 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                 val res = container.community.pushTest()
                 _state.value = _state.value.copy(
                     message = "push_test:${res.delivered}:${res.total}",
+                )
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(error = e.message)
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
+        }
+    }
+
+    fun exportMyData(context: Context, doneMsg: String) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                val bytes = container.community.exportMyData()
+                val ok = org.pjstatecm.graceride.platform.ExportShare.writeAndShareFile(
+                    context = context,
+                    filename = "graceride-my-data.json",
+                    mimeType = "application/json",
+                    bytes = bytes,
+                    chooserTitle = doneMsg,
+                )
+                _state.value = _state.value.copy(
+                    busy = false,
+                    message = if (ok) doneMsg else null,
+                )
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(busy = false, error = e.message)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(busy = false)
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(busy = false, error = e.message ?: "Export failed")
+            }
+        }
+    }
+
+    fun loadGoogleConfig() {
+        viewModelScope.launch {
+            try {
+                val cfg = container.auth.googleConfig()
+                _state.value = _state.value.copy(googleEnabled = cfg.enabled)
+            } catch (_: ApiException) { }
+        }
+    }
+
+    fun startGoogleLink(context: Context) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                val resp = try {
+                    container.auth.startNativeGoogleLink()
+                } catch (e: ApiException) {
+                    if (e.code == "RECENT_SIGN_IN_REQUIRED" && reauthWithStrongAuth(context)) {
+                        container.auth.startNativeGoogleLink()
+                    } else {
+                        throw e
+                    }
+                }
+                if (resp.url.isNotBlank()) {
+                    org.pjstatecm.graceride.ui.openInWebApp(context, resp.url)
+                }
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(error = e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
+        }
+    }
+
+    fun handleGoogleLinkCallback(exchange: String?, errorCode: String?) {
+        if (errorCode != null) {
+            container.auth.clearPendingGoogleVerifier()
+            _state.value = _state.value.copy(error = errorCode)
+            return
+        }
+        val cleanExchange = exchange?.trim().orEmpty()
+        if (cleanExchange.isEmpty() || _state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                container.auth.exchangeNativeGoogle(cleanExchange)
+                _state.value = _state.value.copy(
+                    me = container.auth.me,
+                    message = "google_linked",
+                )
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(error = e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
+        }
+    }
+
+    fun unlinkGoogle() {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                container.auth.unlinkGoogle()
+                _state.value = _state.value.copy(
+                    me = container.auth.me,
+                    message = "google_unlinked",
                 )
             } catch (e: ApiException) {
                 _state.value = _state.value.copy(error = e.message)

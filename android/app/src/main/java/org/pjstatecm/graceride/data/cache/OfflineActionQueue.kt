@@ -118,7 +118,7 @@ class OfflineActionQueue(private val store: SecureStore?, private val sessionRea
                     true
                 } catch (e: ApiException) {
                     if (e.status !in 400..499 || e.status in setOf(401, 408, 423, 425, 429) ||
-                        e.code == "SESSION_LOCKED" || e.code == "ACCOUNT_PENDING"
+                        e.code == "SESSION_LOCKED" || e.code == "ACCOUNT_PENDING" || e.code == "TERMS_REQUIRED"
                     ) break
                     false
                 }

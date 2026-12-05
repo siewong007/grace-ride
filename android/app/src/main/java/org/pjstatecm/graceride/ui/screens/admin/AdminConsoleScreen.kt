@@ -320,6 +320,21 @@ fun AdminConsoleScreen(
                                             } else null,
                                         )
                                     }
+                                    if (me.can("admin_rides") && d.unmatched24hTotal > 0L) {
+                                        val noGroupLabel = stringResource(R.string.traffic_unmatched_24h_no_group)
+                                        val summary = d.unmatched24hByGroup.joinToString(" · ") { g ->
+                                            "${g.groupName.ifBlank { noGroupLabel }}: ${g.count}"
+                                        }
+                                        CalloutBanner(
+                                            icon = Icons.Outlined.DirectionsCar,
+                                            text = stringResource(R.string.traffic_unmatched_24h_title, d.unmatched24hTotal) +
+                                                if (summary.isNotEmpty()) "\n$summary" else "",
+                                            containerColor = statusColors.warningSoft,
+                                            contentColor = statusColors.warning,
+                                            actionLabel = stringResource(R.string.admin_q_assign),
+                                            onAction = { nav.navigate(AppRoute.TrafficHub(tab = "rides", status = "pending_driver")) },
+                                        )
+                                    }
                                 }
                             }
                         }

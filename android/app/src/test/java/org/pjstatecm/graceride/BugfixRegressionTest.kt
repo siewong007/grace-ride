@@ -44,6 +44,8 @@ import org.pjstatecm.graceride.ui.screens.rides.RideDetailViewModel
 import org.pjstatecm.graceride.ui.screens.rides.RideNewViewModel
 import org.pjstatecm.graceride.ui.screens.rides.TripType
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import app.cash.turbine.test
 
@@ -408,5 +410,36 @@ class BugfixRegressionTest {
         vm.setTransport(true)
         vm.state.awaitUntil { !it.busy && bodies.any { it.startsWith("transport:") } }
         assertTrue(bodies.first { it.startsWith("transport:") }.contains(""""self_transport":true"""))
+    }
+
+    @Test
+    fun rideDetailPublishesRideBeforeSlowLocationResolves() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"id":1,"name":"M","email":"m@x.org","status":"active","permissions":["rides.view"],"mfa_ok":true}"""))
+        container.auth.refresh()
+
+        val locationEntered = CountDownLatch(1)
+        val allowLocationFinish = CountDownLatch(1)
+        val activeRideJson =
+            """{"id":95,"status":"in_progress","leg":"outbound","pickup_at":"2026-12-05 19:00:00","area":{"id":1,"name":"SS2"},"pickup_address":"12 Jalan SS2","destination":"Grace Church Hall","trip_id":95,"passenger":{"id":1,"name":"M"},"viewer":{"is_passenger":true,"is_driver":false,"is_staff":false}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/rides/95/location" -> {
+                    locationEntered.countDown()
+                    allowLocationFinish.await(5, TimeUnit.SECONDS)
+                    MockResponse().setBody("""{"sharing":true,"lat":3.12,"lng":101.62}""")
+                }
+                else -> MockResponse().setBody(activeRideJson)
+            }
+        }
+
+        val vm = RideDetailViewModel(container, 95L)
+        assertTrue(locationEntered.await(5, TimeUnit.SECONDS))
+        val readyBeforeLocation = vm.state.awaitUntil { !it.loading && it.ride != null }
+        assertEquals(95L, readyBeforeLocation.ride?.id)
+        assertNull(readyBeforeLocation.liveLocation)
+
+        allowLocationFinish.countDown()
+        val withLocation = vm.state.awaitUntil { it.liveLocation != null }
+        assertTrue(withLocation.liveLocation?.sharing == true)
     }
 }

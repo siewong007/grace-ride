@@ -7,13 +7,13 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.pjstatecm.graceride.data.api.AdminDriverDto
@@ -100,48 +100,67 @@ class RideDetailViewModel(private val container: AppContainer, private val id: L
     }
 
     private suspend fun reloadRide() {
-        _state.value = _state.value.copy(loading = _state.value.ride == null)
+        _state.update { it.copy(loading = it.ride == null) }
         try {
             val ride = container.rides.detail(id)
             val canViewLoc = ride.viewer.isPassenger || ride.viewer.isDriver || ride.viewer.isStaff
-            val loc = if (LiveTripLocationService.canShareRideLocation(ride) && canViewLoc) {
-                runSuspendCatching { container.rides.rideLocation(id) }.getOrNull()
-            } else {
-                null
+            val canLiveTrack = LiveTripLocationService.canShareRideLocation(ride) && canViewLoc
+            val isTrafficStaff = ride.viewer.isStaff || container.auth.me?.can("admin_rides") == true
+            val wasBoarded = ride.pickedUpAt != null
+            // Publish primary ride details immediately so secondary network lookups
+            // (live location / routing ETA / staff drafts) cannot keep the screen on "Loading…".
+            _state.update { cur ->
+                val clearedAutoStop = (cur.riderLocationAutoStopped && wasBoarded) ||
+                    ((cur.sharingPassengerPin || cur.liveLocation?.passenger != null) && wasBoarded)
+                cur.copy(
+                    loading = false,
+                    refreshing = false,
+                    ride = ride,
+                    sharingPassengerPin = if (wasBoarded) false else cur.sharingPassengerPin,
+                    riderLocationAutoStopped = clearedAutoStop,
+                    error = null,
+                    drafts = if (isTrafficStaff) cur.drafts else emptyList(),
+                )
             }
             if (ride.viewer.isDriver && !LiveTripLocationService.canShareRideLocation(ride)) {
                 stopLiveLocationIfNoActiveTrip()
             }
-            val prevWasSharingPin = _state.value.sharingPassengerPin || _state.value.liveLocation?.passenger != null
-            val isBoarded = ride.pickedUpAt != null || loc?.eta?.phase == "dropoff"
-            val autoStopped = (prevWasSharingPin && isBoarded) ||
-                (_state.value.riderLocationAutoStopped && isBoarded)
-            val isTrafficStaff = ride.viewer.isStaff || container.auth.me?.can("admin_rides") == true
-            val (draftsList, driversList) = if (isTrafficStaff) {
-                coroutineScope {
-                    val dDef = async { container.traffic.listRideDrafts(id).getOrElse { _state.value.drafts } }
-                    val drvDef = async {
-                        if (_state.value.drivers.isNotEmpty()) _state.value.drivers
-                        else container.traffic.adminDrivers().getOrDefault(emptyList())
+            coroutineScope {
+                if (canLiveTrack) {
+                    launch {
+                        val loc = runSuspendCatching { container.rides.rideLocation(id) }.getOrNull()
+                        _state.update { cur ->
+                            val prevWasSharingPin = cur.sharingPassengerPin || cur.liveLocation?.passenger != null
+                            val isBoarded = ride.pickedUpAt != null || loc?.eta?.phase == "dropoff"
+                            val autoStopped = (prevWasSharingPin && isBoarded) ||
+                                (cur.riderLocationAutoStopped && isBoarded)
+                            cur.copy(
+                                liveLocation = loc,
+                                sharingPassengerPin = if (isBoarded) false else (loc?.passenger != null),
+                                riderLocationAutoStopped = autoStopped,
+                            )
+                        }
                     }
-                    dDef.await() to drvDef.await()
+                } else {
+                    _state.update { it.copy(liveLocation = null, sharingPassengerPin = false) }
                 }
-            } else {
-                emptyList<RideChangeDraftDto>() to _state.value.drivers
+                if (isTrafficStaff) {
+                    launch {
+                        val draftsList = container.traffic.listRideDrafts(id).getOrElse { _state.value.drafts }
+                        _state.update { it.copy(drafts = draftsList) }
+                    }
+                    if (_state.value.drivers.isEmpty()) {
+                        launch {
+                            val driversList = container.traffic.adminDrivers().getOrDefault(emptyList())
+                            _state.update { cur ->
+                                if (driversList.isNotEmpty() || cur.drivers.isEmpty()) cur.copy(drivers = driversList) else cur
+                            }
+                        }
+                    }
+                }
             }
-            _state.value = _state.value.copy(
-                loading = false,
-                refreshing = false,
-                ride = ride,
-                liveLocation = loc,
-                sharingPassengerPin = if (isBoarded) false else (loc?.passenger != null),
-                riderLocationAutoStopped = autoStopped,
-                error = null,
-                drafts = draftsList,
-                drivers = driversList,
-            )
         } catch (e: ApiException) {
-            _state.value = _state.value.copy(loading = false, refreshing = false, error = e.message)
+            _state.update { it.copy(loading = false, refreshing = false, error = e.message) }
         }
     }
 

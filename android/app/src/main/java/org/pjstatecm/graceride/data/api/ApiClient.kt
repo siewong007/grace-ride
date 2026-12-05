@@ -29,6 +29,7 @@ sealed interface AuthEvent {
     data object Unauthorized : AuthEvent
     data object Locked : AuthEvent
     data object Pending : AuthEvent
+    data object TermsRequired : AuthEvent
 }
 
 class AuthEventBus {
@@ -72,6 +73,7 @@ suspend fun <T> apiCall(bus: AuthEventBus, block: suspend () -> T): T {
                 bus.emit(AuthEvent.Locked)
             }
             e.code() == 403 && code == "ACCOUNT_PENDING" -> bus.emit(AuthEvent.Pending)
+            e.code() == 403 && code == "TERMS_REQUIRED" -> bus.emit(AuthEvent.TermsRequired)
         }
         throw ApiException(e.code(), code, msg)
     } catch (e: IOException) {

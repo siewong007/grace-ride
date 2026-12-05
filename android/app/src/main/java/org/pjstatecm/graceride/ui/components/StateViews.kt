@@ -246,10 +246,13 @@ fun OfflineBanner(modifier: Modifier = Modifier) {
     }
 }
 
+val LocalGlobalOfflineBannerVisible = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 fun AnimatedOfflineBanner(visible: Boolean, modifier: Modifier = Modifier) {
+    val showBanner = visible && !LocalGlobalOfflineBannerVisible.current
     AnimatedVisibility(
-        visible = visible,
+        visible = showBanner,
         enter = expandVertically(tween(200)) + fadeIn(tween(180)),
         exit = shrinkVertically(tween(160)) + fadeOut(tween(140)),
         modifier = modifier,

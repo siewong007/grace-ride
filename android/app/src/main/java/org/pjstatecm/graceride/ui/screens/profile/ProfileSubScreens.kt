@@ -1205,10 +1205,14 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
     val staff2faMsg = stringResource(R.string.profile_verify_2fa_done)
     val secretCopiedMsg = stringResource(R.string.profile_totp_secret_copied)
     val backupCopiedMsg = stringResource(R.string.profile_backup_codes_copied)
+    val googleLinkedMsg = stringResource(R.string.profile_google_linked_msg)
+    val googleUnlinkedMsg = stringResource(R.string.profile_google_unlinked_msg)
+    val pendingGoogle by container.pendingGoogleCallback.collectAsStateWithLifecycle()
     var pendingDeletePasskey by remember { mutableStateOf<PasskeyInfo?>(null) }
     var pendingDeleteBiometric by remember { mutableStateOf<BiometricInfo?>(null) }
     var confirmLogoutAll by remember { mutableStateOf(false) }
     var confirmRegenBackupCodes by remember { mutableStateOf(false) }
+    var confirmUnlinkGoogle by remember { mutableStateOf(false) }
     var totpCodeInput by remember { mutableStateOf("") }
     var staffVerifyCodeInput by remember { mutableStateOf("") }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1228,6 +1232,13 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
         if (me != null) {
             vm.loadBiometrics()
             vm.loadPasskeys()
+            vm.loadGoogleConfig()
+        }
+    }
+    LaunchedEffect(pendingGoogle) {
+        if (pendingGoogle != null) {
+            val cb = container.consumeGoogleCallback() ?: return@LaunchedEffect
+            vm.handleGoogleLinkCallback(cb.exchange, cb.error)
         }
     }
 
@@ -1253,6 +1264,14 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
             "staff_2fa_verified" -> {
                 staffVerifyCodeInput = ""
                 snackbar.showSnackbar(staff2faMsg)
+                vm.clearMessage()
+            }
+            "google_linked" -> {
+                snackbar.showSnackbar(googleLinkedMsg)
+                vm.clearMessage()
+            }
+            "google_unlinked" -> {
+                snackbar.showSnackbar(googleUnlinkedMsg)
                 vm.clearMessage()
             }
             else -> {}
@@ -1392,6 +1411,42 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                                     enabled = !state.busy,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(stringResource(R.string.profile_add_passkey)) }
+                            }
+
+                            if (state.googleEnabled || me?.googleVerified == true) {
+                                SectionHeader(stringResource(R.string.profile_google_title))
+                                SettingsSurfaceCard {
+                                    if (me?.googleVerified == true) {
+                                        Text(
+                                            stringResource(
+                                                R.string.profile_google_linked_desc,
+                                                me.googleEmail ?: me.email,
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        OutlinedButton(
+                                            onClick = { confirmUnlinkGoogle = true },
+                                            enabled = !state.busy,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(stringResource(R.string.profile_google_unlink_btn))
+                                        }
+                                    } else {
+                                        Text(
+                                            stringResource(R.string.profile_google_unlinked_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        OutlinedButton(
+                                            onClick = { vm.startGoogleLink(context) },
+                                            enabled = !state.busy,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(stringResource(R.string.profile_google_link_btn))
+                                        }
+                                    }
+                                }
                             }
                         },
                         second = {
@@ -1559,7 +1614,11 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
 
                             SettingsSurfaceCard {
                                 var lockExpanded by remember { mutableStateOf(false) }
-                                val lockOptions = listOf(0, 5, 15, 30, 60, -1)
+                                val lockOptions = if (me?.privileged == true) {
+                                    listOf(0, 5, 15, 30, 60)
+                                } else {
+                                    listOf(0, 5, 15, 30, 60, -1)
+                                }
                                 val autoLockLabel: @Composable (Int) -> String = { mins ->
                                     when {
                                         mins == 0 -> stringResource(R.string.profile_auto_lock_default)
@@ -1585,6 +1644,15 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                                         }
                                     }
                                 }
+                            }
+
+                            val exportDoneMsg = stringResource(R.string.profile_export_data_done)
+                            OutlinedButton(
+                                onClick = { vm.exportMyData(context, exportDoneMsg) },
+                                enabled = !state.busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.profile_export_data_btn))
                             }
 
                             OutlinedButton(
@@ -1655,6 +1723,31 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeletePasskey = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmUnlinkGoogle) {
+        AlertDialog(
+            onDismissRequest = { confirmUnlinkGoogle = false },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.profile_google_title)) },
+            text = { Text(stringResource(R.string.profile_google_unlink_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmUnlinkGoogle = false
+                        vm.unlinkGoogle()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnlinkGoogle = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },

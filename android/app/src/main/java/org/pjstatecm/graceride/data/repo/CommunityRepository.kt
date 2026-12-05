@@ -31,6 +31,8 @@ import org.pjstatecm.graceride.data.api.PushConfigDto
 import org.pjstatecm.graceride.data.api.PushSubscriptionsDto
 import org.pjstatecm.graceride.data.api.PushTestRespDto
 import org.pjstatecm.graceride.data.api.ReadAllReq
+import org.pjstatecm.graceride.data.api.ReadPathReq
+import org.pjstatecm.graceride.data.api.ReadPathResp
 import org.pjstatecm.graceride.data.api.TelegramLinkTokenDto
 import org.pjstatecm.graceride.data.api.TelegramTestRespDto
 import org.pjstatecm.graceride.data.api.UpdateAnnouncementReq
@@ -93,7 +95,14 @@ class CommunityRepository(private val apiProvider: ApiProvider, private val bus:
     suspend fun unregisterMobileToken(token: String) =
         apiCall(bus) { api.unregisterMobileToken(MobilePushTokenDel(token)) }
 
+    suspend fun readPath(path: String): ReadPathResp =
+        apiCall(bus) { api.readPath(ReadPathReq(path)) }
+
     suspend fun updateProfile(req: ProfileUpdateReq) = apiCall(bus) { api.updateProfile(req) }
+
+    suspend fun exportMyData(): ByteArray = apiCall(bus) {
+        api.exportMyData().use { it.bytes() }
+    }
 
     suspend fun upload(file: File, mime: String): FileRef {
         val part = MultipartBody.Part.createFormData(

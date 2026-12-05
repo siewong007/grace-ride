@@ -25,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.pjstatecm.graceride.data.api.BiometricEnrollment
+import org.pjstatecm.graceride.data.api.EventItem
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.Ride
 import org.pjstatecm.graceride.data.api.RideArea
@@ -38,6 +39,7 @@ import org.pjstatecm.graceride.platform.BiometricCryptoDriver
 import org.pjstatecm.graceride.platform.BiometricSignResult
 import org.pjstatecm.graceride.ui.components.EmptyView
 import org.pjstatecm.graceride.ui.components.ErrorView
+import org.pjstatecm.graceride.ui.components.EventCard
 import org.pjstatecm.graceride.ui.components.RideCard
 import org.pjstatecm.graceride.ui.components.ShareCard
 import org.pjstatecm.graceride.ui.screens.events.EventDetailScreen
@@ -119,7 +121,7 @@ class ComposeUiTest {
         }
         compose.onNodeWithText("Terms of use and privacy notice").assertIsDisplayed()
         // The opt-in row and agree button are the last items of a long list.
-        compose.onNodeWithTag("termsList").performScrollToIndex(19)
+        compose.onNodeWithTag("termsList").performScrollToIndex(20)
         compose.onNodeWithText("Agree and continue").assertIsNotEnabled()
         compose.onNodeWithText("I have read these terms and the privacy notice, and I opt in", substring = true)
             .performClick()
@@ -331,5 +333,75 @@ class ComposeUiTest {
         }
         compose.waitUntil(5_000) { gatedContainer.biometric.appUnlocked.value }
         assertTrue(gatedContainer.biometric.appUnlocked.value)
+    }
+
+    @Test fun loginScreenShowsLegalLinksAboveManyDevAccountsAndFilters() {
+        val devAccounts = (1..12).joinToString(",", prefix = "[", postfix = "]") { idx ->
+            """{"name":"Account $idx","email":"user$idx@example.org","roles":"member"}"""
+        }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/auth/turnstile" -> MockResponse().setBody("""{"enabled":false}""")
+                "/api/auth/dev-users" -> MockResponse().setBody(devAccounts)
+                else -> MockResponse().setBody("[]")
+            }
+        }
+        compose.setContent {
+            GraceRideTheme { LoginScreen(container) }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Account 1", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Legal links appear above the dev accounts card without scrolling past 12+ buttons
+        compose.onNodeWithText("Terms & Privacy").assertIsDisplayed()
+        compose.onNodeWithText("Open-source licences").assertIsDisplayed()
+        val filterField = compose.onNodeWithText("Filter demo accounts", substring = true)
+        filterField.performScrollTo()
+        filterField.performTextInput("user11")
+        compose.waitUntil(3_000) {
+            compose.onAllNodesWithText("Account 11", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(compose.onAllNodesWithText("Account 2  ·", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun eventCardHidesSpotsLeftForPastEventAndFormatsShareDueDate() {
+        val pastEvent = EventItem(
+            id = 1L,
+            title = "Past Fellowship",
+            startsAt = "2020-01-01 09:00:00",
+            spotsLeft = 18L,
+            status = "published",
+        )
+        val futureEvent = EventItem(
+            id = 2L,
+            title = "Future Service",
+            startsAt = "2099-12-31 09:00:00",
+            spotsLeft = 12L,
+            status = "published",
+        )
+        val share = Share(
+            id = 9L,
+            settlementId = 4L,
+            title = "Fuel split",
+            eventTitle = "Sunday Service",
+            amountCents = 1000L,
+            status = "unpaid",
+            dueDate = "2026-12-07",
+            payeeName = "Finance",
+        )
+        compose.setContent {
+            GraceRideTheme {
+                androidx.compose.foundation.layout.Column {
+                    EventCard(pastEvent, onClick = {}, showSpotsLeft = false)
+                    EventCard(futureEvent, onClick = {}, showSpotsLeft = true)
+                    ShareCard(share, onPay = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Past Fellowship").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("18 spots left").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("12 spots left").assertIsDisplayed()
+        compose.onNodeWithText("Due Mon, 7 Dec").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Due 2026-12-07").fetchSemanticsNodes().isEmpty())
     }
 }

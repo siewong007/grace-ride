@@ -382,9 +382,9 @@ private fun SummaryTile(
 internal fun ReimbursementCard(
     item: ReimbursementDto,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     showClaimant: Boolean = false,
     onResubmit: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     OutlinedCard(onClick = onClick, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {

@@ -1198,8 +1198,8 @@ private class SeasonalEngineState(val season: SeasonalTheme) {
 @Composable
 fun SeasonalOverlay(
     season: SeasonalTheme,
-    burstTrigger: Int = 0,
     modifier: Modifier = Modifier,
+    burstTrigger: Int = 0,
 ) {
     if (season == SeasonalTheme.NORMAL) return
     val context = LocalContext.current

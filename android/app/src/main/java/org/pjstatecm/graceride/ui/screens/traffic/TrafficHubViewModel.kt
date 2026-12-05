@@ -28,6 +28,7 @@ import org.pjstatecm.graceride.data.api.LiveDriversDto
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.RideChangeDraftDto
 import org.pjstatecm.graceride.data.api.TrafficEventPlanItemDto
+import org.pjstatecm.graceride.data.api.Unmatched24hDto
 import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
@@ -39,6 +40,7 @@ data class TrafficHubUiState(
     val tab: String = "plans",
     val me: Me? = null,
     val stats: AdminDashboardStatsDto? = null,
+    val unmatched24h: Unmatched24hDto? = null,
     val refreshing: Boolean = false,
     val message: String? = null,
     val batchApprovedCount: Int? = null,
@@ -180,6 +182,11 @@ class TrafficHubViewModel(
         if (me.can("admin_dashboard") || me.can("admin_plan") || me.can("admin_rides")) {
             container.traffic.dashboardStats(passive = passive).onSuccess { stats ->
                 _state.value = _state.value.copy(stats = stats)
+            }
+        }
+        if (me.can("admin_rides")) {
+            container.traffic.unmatched24h().onSuccess { unmatched ->
+                _state.value = _state.value.copy(unmatched24h = unmatched)
             }
         }
     }

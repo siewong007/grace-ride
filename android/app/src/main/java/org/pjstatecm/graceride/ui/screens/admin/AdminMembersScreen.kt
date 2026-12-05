@@ -1029,7 +1029,6 @@ private fun MemberCard(
                         )
                     }
                 }
-                StatusPill(statusLabel, statusKind)
             }
 
             if (user.canResetPasskey) {
@@ -1037,11 +1036,12 @@ private fun MemberCard(
                     Text(stringResource(R.string.members_passkey_reset))
                 }
             }
-            // Role pills
+            // Status + Role pills
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                StatusPill(statusLabel, statusKind)
                 if (user.roles.isEmpty()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,

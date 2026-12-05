@@ -207,6 +207,8 @@ data class SystemSettingsDto(
     @SerialName("max_live_drivers") val maxLiveDrivers: Int = 10,
     @SerialName("session_timeout_mins") val sessionTimeoutMins: Int = 15,
     @SerialName("auto_lock_mins") val autoLockMins: Int? = null,
+    @SerialName("inactive_account_retention_days") val inactiveAccountRetentionDays: Int = 0,
+    @SerialName("ride_history_retention_days") val rideHistoryRetentionDays: Int = 0,
     @SerialName("seasonal_theme") val seasonalTheme: String = "normal",
 )
 
@@ -227,6 +229,8 @@ data class UpdateSystemSettingsReq(
     @SerialName("chat_retention_days") val chatRetentionDays: Int,
     @SerialName("max_live_drivers") val maxLiveDrivers: Int,
     @SerialName("session_timeout_mins") val sessionTimeoutMins: Int,
+    @SerialName("inactive_account_retention_days") val inactiveAccountRetentionDays: Int = 0,
+    @SerialName("ride_history_retention_days") val rideHistoryRetentionDays: Int = 0,
 )
 
 @Serializable
@@ -250,6 +254,13 @@ data class AlertSettingsDto(
     @SerialName("alert_webhook_secret_configured") val alertWebhookSecretConfigured: Boolean = false,
     @SerialName("mobile_push_webhook_configured") val mobilePushWebhookConfigured: Boolean = false,
     @SerialName("mobile_push_webhook_url") val mobilePushWebhookUrl: String = "",
+    @SerialName("fcm_configured") val fcmConfigured: Boolean = false,
+    @SerialName("fcm_project_id") val fcmProjectId: String = "",
+    @SerialName("apns_configured") val apnsConfigured: Boolean = false,
+    @SerialName("apns_key_id") val apnsKeyId: String = "",
+    @SerialName("apns_team_id") val apnsTeamId: String = "",
+    @SerialName("apns_bundle_id") val apnsBundleId: String = "",
+    @SerialName("apns_use_sandbox") val apnsUseSandbox: Boolean = false,
     @SerialName("mobile_push_subscriptions_count") val mobilePushSubscriptionsCount: Long = 0,
     @SerialName("vapid_public_key") val vapidPublicKey: String = "",
     @SerialName("vapid_private_configured") val vapidPrivateConfigured: Boolean = false,
@@ -268,6 +279,14 @@ data class UpdateAlertSettingsReq(
     @SerialName("clear_alert_webhook_secret") val clearAlertWebhookSecret: Boolean? = null,
     @SerialName("mobile_push_webhook_url") val mobilePushWebhookUrl: String? = null,
     @SerialName("clear_mobile_push_webhook_url") val clearMobilePushWebhookUrl: Boolean? = null,
+    @SerialName("fcm_service_account_json") val fcmServiceAccountJson: String? = null,
+    @SerialName("clear_fcm_service_account_json") val clearFcmServiceAccountJson: Boolean? = null,
+    @SerialName("apns_key_p8") val apnsKeyP8: String? = null,
+    @SerialName("apns_key_id") val apnsKeyId: String? = null,
+    @SerialName("apns_team_id") val apnsTeamId: String? = null,
+    @SerialName("apns_bundle_id") val apnsBundleId: String? = null,
+    @SerialName("apns_use_sandbox") val apnsUseSandbox: Boolean? = null,
+    @SerialName("clear_apns") val clearApns: Boolean? = null,
     @SerialName("vapid_public_key") val vapidPublicKey: String? = null,
     @SerialName("vapid_private_key") val vapidPrivateKey: String? = null,
     @SerialName("rotate_vapid_keys") val rotateVapidKeys: Boolean? = null,

@@ -45,6 +45,9 @@ data class LoginUiState(
     val turnstileSiteKey: String? = null,
     val turnstilePrompted: Boolean = false,
     val turnstileAction: String = "passkey_login",
+    val googleEnabled: Boolean = false,
+    val googleTotpChallengeId: String? = null,
+    val googleTotpRequired: Boolean = false,
     val recoveryOpen: Boolean = false,
     val recoveryEmail: String = "",
     val recoveryReason: String = "",
@@ -96,7 +99,19 @@ class LoginViewModel(
         turnstileConfigJob?.cancel()
         turnstileConfigJob = viewModelScope.launch {
             fetchTurnstileConfig(resetPrompt = true)
+            fetchGoogleConfig()
         }
+    }
+
+    private suspend fun fetchGoogleConfig() {
+        val enabled = try {
+            container.auth.googleConfig().enabled
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        _state.value = _state.value.copy(googleEnabled = enabled)
     }
 
     private suspend fun awaitTurnstileConfigIfPending() {
@@ -552,6 +567,140 @@ class LoginViewModel(
                 _state.value = _state.value.copy(signingIn = false)
             }
         }
+    }
+
+    fun startGoogleSignIn(context: Context) {
+        if (_state.value.signingIn) return
+        val hintEmail = _state.value.email.trim().takeIf { it.contains('@') }
+        _state.value = _state.value.copy(
+            signingIn = true,
+            error = null,
+            errorRes = null,
+            noPasskeyHint = false,
+            googleTotpRequired = false,
+            googleTotpChallengeId = null,
+        )
+        viewModelScope.launch {
+            try {
+                val resp = container.auth.startNativeGoogleLogin(email = hintEmail)
+                if (resp.url.isBlank()) {
+                    _state.value = _state.value.copy(errorRes = R.string.google_err_failed)
+                } else {
+                    org.pjstatecm.graceride.ui.openInWebApp(context, resp.url)
+                }
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(
+                    error = googleErrorResForCode(e.code)?.let { null } ?: e.message,
+                    errorRes = googleErrorResForCode(e.code),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    error = e.message?.takeIf { it.isNotBlank() },
+                    errorRes = if (e.message.isNullOrBlank()) R.string.google_err_failed else null,
+                )
+            } finally {
+                _state.value = _state.value.copy(signingIn = false)
+            }
+        }
+    }
+
+    fun handleGoogleCallback(exchange: String?, errorCode: String?) {
+        if (errorCode != null) {
+            container.auth.clearPendingGoogleVerifier()
+            val res = googleErrorResForCode(errorCode)
+            _state.value = _state.value.copy(
+                signingIn = false,
+                error = if (res == null) errorCode else null,
+                errorRes = res ?: R.string.google_err_failed,
+            )
+            return
+        }
+        val cleanExchange = exchange?.trim().orEmpty()
+        if (cleanExchange.isEmpty() || _state.value.signingIn) return
+        _state.value = _state.value.copy(signingIn = true, error = null, errorRes = null)
+        viewModelScope.launch {
+            try {
+                val res = container.auth.exchangeNativeGoogle(cleanExchange)
+                if (res.mfaRequired) {
+                    _state.value = _state.value.copy(
+                        googleTotpRequired = true,
+                        googleTotpChallengeId = res.challengeId,
+                        totpCode = "",
+                    )
+                } else {
+                    container.biometric.clearKeyInvalidatedNotice()
+                }
+            } catch (e: ApiException) {
+                val errRes = googleErrorResForCode(e.code)
+                _state.value = _state.value.copy(
+                    error = if (errRes == null) e.message else null,
+                    errorRes = errRes,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    error = e.message?.takeIf { it.isNotBlank() },
+                    errorRes = if (e.message.isNullOrBlank()) R.string.google_err_failed else null,
+                )
+            } finally {
+                _state.value = _state.value.copy(signingIn = false)
+            }
+        }
+    }
+
+    fun completeGoogleTotp() {
+        if (_state.value.signingIn) return
+        val code = _state.value.totpCode.trim()
+        if (code.isEmpty()) {
+            _state.value = _state.value.copy(error = null, errorRes = R.string.login_totp_required)
+            return
+        }
+        _state.value = _state.value.copy(signingIn = true, error = null, errorRes = null)
+        viewModelScope.launch {
+            try {
+                container.auth.completeGoogleTotp(code, _state.value.googleTotpChallengeId)
+                container.biometric.clearKeyInvalidatedNotice()
+                _state.value = _state.value.copy(
+                    googleTotpRequired = false,
+                    googleTotpChallengeId = null,
+                    totpCode = "",
+                )
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(error = e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    error = e.message?.takeIf { it.isNotBlank() },
+                    errorRes = if (e.message.isNullOrBlank()) R.string.login_failed else null,
+                )
+            } finally {
+                _state.value = _state.value.copy(signingIn = false)
+            }
+        }
+    }
+
+    fun cancelGoogleTotp() {
+        _state.value = _state.value.copy(
+            googleTotpRequired = false,
+            googleTotpChallengeId = null,
+            totpCode = "",
+            error = null,
+            errorRes = null,
+        )
+    }
+
+    private fun googleErrorResForCode(code: String?): Int? = when (code?.uppercase()) {
+        "GOOGLE_AUTH_CANCELLED" -> R.string.google_err_cancelled
+        "GOOGLE_NOT_MEMBER" -> R.string.google_err_not_member
+        "GOOGLE_NOT_VERIFIED" -> R.string.google_err_not_verified
+        "GOOGLE_EMAIL_MISMATCH" -> R.string.google_err_email_mismatch
+        "GOOGLE_ALREADY_LINKED" -> R.string.google_err_already_linked
+        "GOOGLE_AUTH_FAILED" -> R.string.google_err_failed
+        else -> null
     }
 
     companion object {

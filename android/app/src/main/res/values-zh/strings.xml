@@ -5,10 +5,11 @@
     <string name="nav_rides">乘车</string>
     <string name="nav_events">活动</string>
     <string name="nav_profile">我的</string>
-    <string name="login_title">登录</string>
     <string name="login_subtitle">恩典同行仅限受邀成员。请使用您注册的通行密钥登录。</string>
     <string name="login_passkey">使用通行密钥登录</string>
     <string name="login_dev_title">演示账号（仅限开发服务器）</string>
+    <string name="login_dev_search">按姓名、邮箱或角色筛选演示账号</string>
+    <string name="login_dev_showing">显示 %1$d / %2$d 个账号</string>
     <string name="login_no_passkey">此设备上没有本站的通行密钥。请先在网页版注册，或申请账号恢复。</string>
     <string name="login_failed">登录失败，请重试。</string>
     <string name="common_retry">重试</string>
@@ -22,13 +23,10 @@
     <string name="common_error_title">出了点问题</string>
     <string name="common_offline">当前离线，显示已保存的数据。</string>
     <string name="common_refresh">刷新</string>
-    <string name="common_ok">好的</string>
     <string name="home_greeting">你好，%1$s</string>
     <string name="home_next_ride">您的下一程</string>
     <string name="home_no_ride">暂无即将到来的行程</string>
-    <string name="home_book_ride">预约乘车</string>
     <string name="home_today_driving">今日驾驶</string>
-    <string name="home_no_drive_today">今天没有出车任务</string>
     <string name="home_next_drive_upcoming">下一次出车：%1$s</string>
     <string name="home_drive_for">接送 %1$s</string>
     <string name="drive_offline_snapshot">离线预览（缓存于 %1$s）。重新连接后可更新。</string>
@@ -55,11 +53,9 @@
     <string name="ride_pickup">上车</string>
     <string name="ride_destination">目的地</string>
     <string name="ride_seats">座位</string>
-    <string name="ride_assistance">协助需求</string>
     <string name="ride_notes">备注</string>
     <string name="ride_driver">司机</string>
     <string name="ride_passenger">乘客</string>
-    <string name="ride_vehicle">车辆</string>
     <string name="ride_event">活动</string>
     <string name="ride_cancel">取消行程</string>
     <string name="ride_cancel_confirm">确定取消此行程？</string>
@@ -71,17 +67,16 @@
     <string name="ride_respond_accept">接受行程</string>
     <string name="ride_respond_decline">婉拒</string>
     <string name="ride_attention">需要关注</string>
-    <string name="ride_leg_outbound">去程</string>
     <string name="ride_leg_return">回程</string>
     <string name="ride_new_title">预约乘车</string>
     <string name="ride_new_pickup_time">上车时间</string>
     <string name="ride_new_area">上车区域</string>
+    <string name="ride_new_dropoff_area">下车区域</string>
     <string name="ride_new_address">上车地址</string>
     <string name="ride_new_destination">目的地</string>
     <string name="ride_new_seats">所需座位</string>
     <string name="ride_new_assistance">协助需求</string>
     <string name="ride_new_notes">给司机的备注</string>
-    <string name="ride_new_event">关联活动（可选）</string>
     <string name="ride_new_event_label">活动</string>
     <string name="ride_new_event_first_title">请先选择活动</string>
     <string name="ride_new_event_first_desc">接送为活动而安排。请先报名活动，然后在活动页面申请乘车。</string>
@@ -92,12 +87,10 @@
     <string name="ride_new_signup_required_title">请先报名活动</string>
     <string name="ride_new_signup_required_desc">您必须先报名参加「%1$s」，才能申请接送。</string>
     <string name="ride_new_go_to_event">前往活动</string>
-    <string name="ride_new_trip_type_label">行程方向</string>
     <string name="ride_new_trip_type_outbound">去程（前往活动）</string>
     <string name="ride_new_trip_type_round">往返接送</string>
     <string name="ride_new_trip_type_return">返程（活动后送回）</string>
     <string name="ride_new_time_hint_return">活动结束 / 出发返程时间</string>
-    <string name="ride_new_proxy_section">乘车人资料</string>
     <string name="ride_new_is_proxy">代家人或朋友预约</string>
     <string name="ride_new_rider_name">乘车人姓名</string>
     <string name="ride_new_rider_phone">乘车人电话</string>
@@ -111,10 +104,7 @@
     <string name="ride_new_frequent_riders">常用乘车人</string>
     <string name="ride_proxy_label">代 %1$s 预约</string>
     <string name="ride_proxy_booker">由 %1$s 代订</string>
-    <string name="ride_new_round_trip">往返</string>
     <string name="ride_new_return_time">回程上车时间</string>
-    <string name="ride_new_pick_time">选择时间</string>
-    <string name="ride_new_pick_date">选择日期</string>
     <string name="ride_new_saved_addresses">常用地址</string>
     <string name="ride_new_save_address">保存此地址，下次一键选择</string>
     <string name="ride_new_save_address_label">地址标签</string>
@@ -169,7 +159,6 @@
     <string name="event_deadline">报名截止</string>
     <string name="event_my_status">我的报名</string>
     <string name="event_join_as_group">以小组身份参加</string>
-    <string name="event_checkin_code">签到码</string>
     <string name="event_withdraw_confirm">确定退出此活动？</string>
     <string name="event_schedule_title">您的活动行程</string>
     <string name="event_you_are_driving">您负责的接送</string>
@@ -220,25 +209,20 @@
     <string name="costs_submitted">凭证已提交，等待核实。</string>
     <string name="history_title">行程历史</string>
     <string name="history_empty">暂无历史行程。</string>
-    <string name="profile_title">我的</string>
     <string name="profile_language">语言</string>
     <string name="profile_lang_en">English</string>
     <string name="profile_lang_zh">中文</string>
     <string name="profile_passkeys">通行密钥</string>
     <string name="profile_add_passkey">添加通行密钥</string>
-    <string name="profile_totp">两步验证</string>
     <string name="profile_auto_lock">自动锁定</string>
     <string name="profile_logout">退出登录</string>
     <string name="profile_logout_all">退出所有设备</string>
-    <string name="profile_notifications">通知</string>
     <string name="profile_family">家人与代订</string>
     <string name="profile_report">月度报告</string>
     <string name="profile_admin_reports">同工报表</string>
     <string name="profile_reimbursements">报销</string>
     <string name="profile_help">帮助</string>
     <string name="profile_terms">使用条款</string>
-    <string name="profile_licences">开源许可</string>
-    <string name="profile_edit">编辑资料</string>
     <string name="profile_personal">个人资料</string>
     <string name="profile_name">姓名</string>
     <string name="profile_phone">电话</string>
@@ -282,29 +266,22 @@
     <string name="profile_avatar_grok">Grok 机器人</string>
     <string name="profile_avatar_muse">Muse 机器人</string>
     <string name="profile_security">安全</string>
-    <string name="profile_section_rides">乘车与驾驶</string>
-    <string name="profile_section_more">更多</string>
     <string name="unlock_title">会话已锁定</string>
     <string name="unlock_subtitle">为保护您的隐私，会话已锁定。请输入验证器代码继续。</string>
     <string name="unlock_code">6 位代码</string>
     <string name="unlock_backup">备用代码</string>
     <string name="unlock_submit">解锁</string>
-    <string name="unlock_failed">代码错误，请重试。</string>
     <string name="pending_title">等待审核</string>
     <string name="pending_body">您的成员资格正在等待同工审核。期间可以先完善个人资料。</string>
     <string name="error_network">网络错误，请检查连接后重试。</string>
-    <string name="error_ride_changed">此行程刚刚更新，正在刷新…</string>
-    <string name="error_session_expired">会话已过期，请重新登录。</string>
     <string name="notif_title">通知</string>
     <string name="notif_empty">暂无通知。</string>
     <string name="notif_mark_all_read">全部标为已读</string>
-    <string name="search_hint">搜索地点…</string>
-    <string name="money_rm">RM %1$s</string>
     <string name="today">今天</string>
     <string name="tomorrow">明天</string>
     <string name="a11y_back">返回</string>
     <string name="terms_title">使用条款与隐私声明</string>
-    <string name="terms_updated">第 3 版 · 2026 年 11 月 25 日起生效</string>
+    <string name="terms_updated">第 4 版 · 2026 年 12 月 5 日起生效</string>
     <string name="terms_intro">恩典同行（Grace Ride）是 PJ State CMC 的内部接送协调应用，不是公开的召车或电召车服务。你必须亲自选择加入。勾选框不会预先勾上。</string>
     <string name="terms_service_title">这项服务</string>
     <string name="terms_service_body">本应用帮助受邀会员安排教会活动的接送。管理员发出连结。你自己填写姓名和电邮。管理员之后才分配职务与群体。在批准之前，你只能使用个人资料。</string>
@@ -326,6 +303,8 @@
     <string name="terms_third_body">为了查找地址、估算到达时间与规划接送顺序，应用会把地址和地图坐标（不含你的姓名）发送到免费的 OpenStreetMap 服务：Nominatim、OSRM 和 Photon；你的设备也可能从 OpenStreetMap 载入地图图块。这些服务器可能位于马来西亚境外。地图资料 © OpenStreetMap 贡献者。当你点击“导航”或“在地图中打开”时，目的地地址或坐标会交由你选择的外部地图应用（如 Google Maps、Waze 或系统默认地图）处理，并受该服务商自身的条款与隐私政策约束。</string>
     <string name="terms_external_title">通知、安全与其他服务</string>
     <string name="terms_external_body">登入、邀请注册和账号找回页面可能使用 Cloudflare Turnstile 防止恶意自动化攻击；Cloudflare 会依其隐私政策处理浏览器与设备技术信号，服务器可能位于马来西亚境外。若你选择开启提醒：网页推送通知会经由你所用浏览器的推送服务商（如 Google FCM、Apple、Mozilla、Microsoft 或 Samsung）送达；在网页端，如教会后台已启用，你也可选择开启 Telegram 机器人提醒（仅用于文字通知，绝不用于位置共享）或 WhatsApp / 教会提醒 Webhook。Android 应用使用实时事件流、定时后台通知同步、本地加密与离线缓存及桌面小组件快照（登出时均会清除）。通行密钥登入使用 WebAuthn / Android Credential Manager（生物识别资料仅保留在你的设备中）。Android 端可选的二维码扫码签到使用 Google Play Services Code Scanner（随时也可手动输入签到码）。导出日历、订阅私人日历连结（.ics）、拨打电话及系统分享功能仅在你主动点击时触发。</string>
+    <string name="terms_security_title">账号安全与 NIST 标准</string>
+    <string name="terms_security_body">本应用的身份验证、会话保护与传输加密均参照美国国家标准与技术研究院最新《数字身份指南》（NIST SP 800-63-4）及《TLS 安全传输指南》（NIST SP 800-52 Rev. 2，TLS 1.2/1.3）设计。我们建议优先使用通行密钥或设备生物识别登入，无需记忆密码。若您设置登入密码，密码长度至少须为 15 个字符（支持空格与中文/Unicode 短语，不强制符号组合，亦不强制定期更换），系统会自动筛查常见、已泄露、重复及包含账号或应用信息的弱密码，并采用加盐抗内存攻击的 Argon2id 算法安全存储。管理与同工后台强制要求多重验证（通行密钥、生物识别或 2FA），会话最长有效期为 12 小时，并强制启用不超过 60 分钟的闲置自动锁屏（默认 15 分钟）。每当账号新增、更改或移除验证方式、密码或收到账号找回申请时，系统都会通过您已开启的通知渠道发送安全提醒。恩典同行为教会内部事工应用，参照上述 NIST 指南构建，并非美国联邦政府认证系统。</string>
     <string name="terms_retention_title">资料保存多久</string>
     <string name="terms_retention_body">实时位置：保存到行程结束（乘客候车位置于上车后即删除）。地址地理编码缓存：最多 30 天（未匹配记录 1 天）。外部通知发送记录：30 天。未被引用的上传文件：24 小时。行程聊天：默认 180 天。已读通知：90 天；未读通知：一年。安全记录：默认两年。备份：30 天。个人资料、常用地址、车辆资料和接送记录在账号有效期间保存；账号关闭后，按教会记录所需期限保存。</string>
     <string name="terms_rights_title">你的权利</string>
@@ -354,11 +333,6 @@
     <string name="driver_withdraw">退出接送</string>
     <string name="driver_withdraw_confirm">确认将此接送退回司机接单池吗？</string>
     <string name="driver_withdraw_reason">原因（选填）</string>
-    <string name="ride_open_web_live">在网页端查看实时地图与聊天</string>
-    <string name="event_open_web_full">在网页端签到或查看完整活动</string>
-    <string name="profile_section_web">前往网页端使用更多功能</string>
-    <string name="profile_web_drive">出车排班与接送路线（网页端）</string>
-    <string name="profile_web_staff">交通组与同工工作台</string>
     <string name="driver_settings_title">车辆与接送设置</string>
     <string name="driver_vehicles_title">车辆管理</string>
     <string name="driver_no_vehicles">尚未配置车辆。请添加车辆以开始义工接送。</string>
@@ -367,7 +341,6 @@
     <string name="driver_delete_vehicle">删除车辆</string>
     <string name="driver_delete_vehicle_confirm">确定要删除车辆 %1$s (%2$s) 吗？</string>
     <string name="driver_select_vehicle">选用</string>
-    <string name="driver_selected_for_driving">当前出车</string>
     <string name="driver_vehicles_instant">新增、编辑或切换出车车辆会立即保存。</string>
     <string name="driver_vehicle_model">车型</string>
     <string name="driver_vehicle_color">颜色</string>
@@ -634,10 +607,8 @@
     <string name="profile_logout_all_confirm">确定退出您账号在所有手机和浏览器上的登录状态吗？</string>
     <string name="profile_passkey_count">已注册 %1$d 个</string>
     <string name="profile_phone_not_set">未填写手机号</string>
-    <string name="home_quick_actions">快捷操作</string>
     <string name="home_quick_rides">我的行程</string>
     <string name="home_quick_costs">分摊费用</string>
-    <string name="home_quick_drive">司机设置</string>
     <string name="home_quick_addresses">常用地址</string>
     <string name="home_action_respond">已匹配司机 — 点击确认或婉拒</string>
     <string name="home_action_readiness">点击更新您的上车准备状态</string>
@@ -652,8 +623,6 @@
     <string name="a11y_clear">清除</string>
     <string name="a11y_decrease">减少</string>
     <string name="a11y_increase">增加</string>
-    <string name="a11y_expand">展开</string>
-    <string name="a11y_collapse">收起</string>
     <string name="a11y_show_password">显示密码</string>
     <string name="a11y_hide_password">隐藏密码</string>
     <string name="ride_step_requested">已申请</string>
@@ -667,7 +636,6 @@
     <string name="ride_new_section_location">上车点与目的地</string>
     <string name="ride_new_section_details">座位与备注</string>
     <string name="costs_total_due">待缴总额</string>
-    <string name="costs_items_due">共 %1$d 笔待处理</string>
     <string name="costs_change_photo">更换转账截图</string>
     <string name="costs_copy_account">复制账号</string>
     <string name="events_filter_going">我已报名</string>
@@ -748,7 +716,6 @@
     <string name="nav_chooser_title">选择导航应用</string>
     <string name="nav_app_title">默认导航应用</string>
     <string name="nav_app_ask">询问</string>
-    <string name="nav_app_ask_desc">每次询问</string>
     <string name="nav_app_waze">Waze</string>
     <string name="nav_app_google">Google 地图</string>
     <string name="nav_waze_subtitle">使用 Waze 开启语音导航</string>
@@ -772,13 +739,11 @@
 
     <!-- Event QR Check-In & Calendar -->
     <string name="event_add_to_calendar">添加到日历</string>
-    <string name="event_checkin_title">签到与入场码</string>
     <string name="event_pass_label">我的活动通行码</string>
     <string name="event_pass_hint">到场后请向活动负责人出示此二维码。</string>
     <string name="event_checkin_done">已签到</string>
     <string name="event_checkin_btn">自助签到</string>
     <string name="event_scan_qr">扫描二维码</string>
-    <string name="event_enter_code">手动输入签到码</string>
     <string name="event_code_hint">活动签到码</string>
     <string name="event_scan_member_btn">扫码核验成员通行码</string>
     <string name="event_member_code_hint">成员通行码（如 GRPASS:…）</string>
@@ -800,9 +765,7 @@
 
     <!-- Audit & role-fix strings -->
     <string name="role_driver_access_required">需要志愿司机权限才能查看此页面。</string>
-    <string name="role_rides_access_required">您的账号未开启接送行程权限。</string>
     <string name="role_costs_access_required">您的账号未开启分摊费用权限。</string>
-    <string name="role_events_access_required">您的账号未开启教会活动权限。</string>
     <string name="ride_unable_confirm_title">确认取消本次接送？</string>
     <string name="ride_unable_confirm_body">选择“无法前往”将会取消本趟接送，方便司机安排其他弟兄姐妹。</string>
     <string name="costs_err_ref_short">交易参考编号至少需要 4 个字符。</string>
@@ -897,7 +860,6 @@
     <string name="event_plan_transport">规划接送安排</string>
 
     <string name="traffic_title">交通</string>
-    <string name="traffic_subtitle">活动接送规划、乘车审批、实时司机与区域配置</string>
     <string name="traffic_tab_plans">接送规划</string>
     <string name="traffic_tab_rides">乘车</string>
     <string name="traffic_tab_live">实时</string>
@@ -908,7 +870,6 @@
     <string name="traffic_plans_pending">待审批</string>
     <string name="traffic_plans_returned">已退回</string>
     <string name="traffic_plans_empty">暂无需要安排接送的活动。</string>
-    <string name="traffic_plan_rides_count">%1$d 程</string>
     <string name="traffic_plan_unassigned">%1$d 位未指派</string>
     <string name="traffic_plan_pending_confirm">%1$d 位待司机确认</string>
     <string name="traffic_plan_visitors">%1$d 位访客</string>
@@ -947,7 +908,6 @@
     <string name="traffic_live_cap_banner">实时定位中：%1$d / %2$d 位司机</string>
     <string name="traffic_live_empty">目前没有司机共享实时定位。</string>
     <string name="traffic_live_stale">信号较旧</string>
-    <string name="traffic_live_trips">%1$d 程进行中</string>
     <string name="traffic_live_first_pickup">下一接载：%1$s</string>
 
     <string name="traffic_areas_sub_photos">区域照片</string>
@@ -1051,14 +1011,11 @@
 
     <string name="plan_export_title">导出接送排班图</string>
     <string name="plan_export_car_number">%1$d 号车</string>
-    <string name="plan_export_share">分享图片</string>
-    <string name="plan_export_ready">排班图片已生成</string>
 
     <string name="plan_post_event_title">活动后司机车资报销</string>
     <string name="plan_post_event_supper_note">活动夜宵或行程统称备注（可选）</string>
     <string name="plan_post_event_trip_supper">参加夜宵</string>
     <string name="plan_post_event_trip_direct">直接返程</string>
-    <string name="plan_post_event_already_claimed">已提交（%1$s · %2$s）</string>
     <string name="plan_post_event_excluded">%1$d/%2$d 程已设为不计入报销</string>
     <string name="plan_post_event_submit">提交 %1$d 笔报销申请</string>
     <string name="plan_post_event_submitted">已提交司机报销申请</string>
@@ -1079,7 +1036,6 @@
     <string name="ride_draft_section">行程修改草稿</string>
     <string name="ride_draft_new">发起修改草稿</string>
     <string name="ride_draft_edit">编辑草稿</string>
-    <string name="ride_draft_action_label">提议操作</string>
     <string name="ride_draft_action_assign">指派司机</string>
     <string name="ride_draft_action_reassign">改派司机</string>
     <string name="ride_draft_action_return">退回待接单</string>
@@ -1125,7 +1081,6 @@
     <string name="traffic_live_zoom_out">缩小地图</string>
     <string name="traffic_fare_edit">编辑车资</string>
     <string name="traffic_fare_search_hint">按区域筛选车资…</string>
-    <string name="traffic_fare_same_area_error">起点与终点区域不能相同。</string>
     <string name="plan_unsaved_badge">未保存</string>
     <string name="plan_unsaved_title">有未保存的改动</string>
     <string name="plan_unsaved_body">当前看板或访客仍有未保存改动，离开前是否保存？</string>
@@ -1186,7 +1141,6 @@
     <string name="notif_pref_telegram_linked">已绑定（Chat ID：%1$s）</string>
     <string name="notif_pref_telegram_blocked">机器人被屏蔽或无法送达 — 请前往网页设置重新连接。</string>
     <string name="notif_pref_telegram_not_linked">未绑定 — 可前往网页设置一键绑定 Telegram 提醒。</string>
-    <string name="notif_pref_manage_web">前往网页管理</string>
     <string name="notif_pref_lang_title">通知内容语言</string>
     <string name="notif_pref_lang_desc">服务器新发送的通知将以「%1$s」生成。</string>
     <string name="notif_pref_lang_mismatch">服务器通知语言（%1$s）与当前应用语言（%2$s）不一致。</string>
@@ -1204,7 +1158,6 @@
     <string name="profile_admin_announcements">公告管理</string>
     <string name="profile_admin_announcements_desc">发布、置顶与定向发送教会公告</string>
     <string name="home_admin_card_title">行政管理</string>
-    <string name="home_admin_pending_members">%1$d 位待审核会员</string>
     <string name="home_admin_pending_recovery">%1$d 项账号恢复</string>
     <string name="home_admin_members_btn">会员与邀请</string>
     <string name="home_admin_announcements_btn">管理公告</string>
@@ -1233,7 +1186,6 @@
     <string name="members_sort_newest">最新加入</string>
     <string name="members_sort_status">状态</string>
     <string name="members_clear_filters">清除筛选</string>
-    <string name="members_total_page">共 %1$d 位 · 第 %2$d/%3$d 页</string>
     <string name="members_empty">没有符合条件的会员</string>
     <string name="members_select_all">全选本页</string>
     <string name="members_selected_count">已选 %1$d 位</string>
@@ -1358,7 +1310,6 @@
     <string name="invite_step_of">第 %1$d 步，共 %2$d 步</string>
     <string name="invite_step_details">个人资料</string>
     <string name="invite_step_terms">条款与隐私</string>
-    <string name="invite_step_passkey">设置通行密钥</string>
     <string name="invite_family_prefix">家庭群组：%1$s</string>
     <string name="invite_name_label">姓名</string>
     <string name="invite_name_required">请输入您的姓名。</string>
@@ -1417,7 +1368,6 @@
     <string name="visit_ask_host">联系邀请人（%1$s）</string>
     <string name="visit_driver_here">司机实时位置</string>
     <string name="visit_updated">更新于 %1$s</string>
-    <string name="visit_stale_location">位置最后更新于 %1$s</string>
     <string name="visit_open_map">在地图中打开</string>
 
     <string name="care_badge">关怀安全到达链接</string>
@@ -1463,7 +1413,6 @@
     <string name="notif_pref_telegram_open_bot">打开 @%1$s</string>
     <string name="notif_pref_telegram_test">发送测试消息</string>
     <string name="notif_pref_telegram_test_sent">测试消息已发送至 Telegram</string>
-    <string name="notif_pref_telegram_test_failed">Telegram 测试消息发送失败</string>
     <string name="notif_pref_telegram_disconnect">解除绑定</string>
     <string name="notif_pref_telegram_disconnected">已解除 Telegram 绑定</string>
     <string name="notif_pref_telegram_not_configured">此服务器尚未配置 Telegram 机器人。</string>
@@ -1472,7 +1421,6 @@
     <string name="notif_pref_push_test">发送网页推送测试</string>
     <string name="notif_pref_push_test_sent">已发送测试推送（送达 %1$d/%2$d）</string>
     <string name="notif_pref_push_test_zero">未能送达任何网页推送设备。</string>
-    <string name="notif_pref_push_test_failed">推送测试失败</string>
     <string name="notif_pref_push_device_web">网页</string>
     <string name="notif_pref_push_device_mobile">手机</string>
     <string name="notif_pref_push_remove">移除</string>
@@ -1529,12 +1477,6 @@
 
     <string name="profile_family_and_proxy">家庭圈与代订乘车人</string>
     <string name="profile_family_and_proxy_desc">管理家庭成员、邀请链接及常用代订资料</string>
-    <string name="profile_my_report">个人报告与徽章</string>
-    <string name="profile_my_reimbursements">我的报销</string>
-    <string name="profile_my_settlements">费用结算单</string>
-    <string name="profile_help_center">帮助与指南</string>
-    <string name="profile_admin_console">管理控制台</string>
-    <string name="profile_admin_console_desc">仪表盘、审计日志、角色权限、系统设置与报表</string>
     <string name="profile_section_legal">条款与声明</string>
     <string name="profile_licenses">开源软件许可</string>
 
@@ -1580,7 +1522,6 @@
     <string name="event_form_save_draft">保存草稿</string>
     <string name="event_form_save_publish">保存并发布</string>
     <string name="event_form_save">保存修改</string>
-    <string name="event_form_saved">活动已保存</string>
     <string name="event_form_group_required">请至少选择一个可见小组。</string>
     <string name="event_form_datetime_invalid">请输入有效的日期 (YYYY-MM-DD) 与时间 (HH:MM)。</string>
 
@@ -1772,7 +1713,6 @@
     <string name="settlement_qr_ready">已上传收款二维码</string>
     <string name="settlement_participants_section">分摊成员</string>
     <string name="settlement_revision_reason">修订已发布账单原因</string>
-    <string name="settlement_total_preview">净额 %1$s · 共 %2$d 人分摊</string>
     <string name="settlement_save_draft">保存草稿</string>
     <string name="settlement_save_changes">保存修订</string>
     <string name="settlement_form_required">请填写账单名称、至少一项有效费用项目并选择参与成员。</string>
@@ -1840,10 +1780,8 @@
     <string name="help_guides_empty">暂无操作指南</string>
     <string name="help_tickets_empty">暂无求助记录</string>
     <string name="help_guide_draft">草稿</string>
-    <string name="help_guide_steps_count">%1$d 个步骤</string>
     <string name="help_guide_new">新建指南</string>
     <string name="help_guide_edit">编辑指南</string>
-    <string name="help_guide_step_title">第 %1$d 步 · %2$s</string>
     <string name="help_guide_open_link">打开页面</string>
     <string name="help_feedback_prompt">这份指南对您有帮助吗？</string>
     <string name="help_feedback_yes">有帮助</string>
@@ -1919,7 +1857,6 @@
     <string name="admin_reports_total_rides">总预约</string>
     <string name="admin_reports_completed">已完成</string>
     <string name="admin_reports_unfilled">未配对</string>
-    <string name="admin_reports_fulfillment">满足率</string>
     <string name="admin_reports_events_count">活动场数</string>
     <string name="admin_reports_going_attended">实到 / 报名</string>
     <string name="admin_reports_attendance_rate">出席率</string>
@@ -1942,9 +1879,7 @@
     <string name="traffic_fare_export_csv">导出 CSV</string>
     <string name="traffic_fare_import_action">导入 CSV/XLSX</string>
     <string name="traffic_fare_import_title">导入区域车费</string>
-    <string name="traffic_fare_import_summary">新增：%1$d · 更新：%2$d · 不变：%3$d · 跳过：%4$d</string>
     <string name="traffic_fare_import_create_areas">自动创建缺失区域（%1$s）</string>
-    <string name="traffic_fare_import_issues_title">应用前请先修复 %1$d 个问题</string>
     <string name="traffic_fare_import_apply">应用 %1$d 项车费</string>
     <string name="traffic_fare_import_done">已导入 %1$d 项新车费并更新 %2$d 项。</string>
     <string name="traffic_fare_import_err_xls">不支持旧版 .xls 文件，请先另存为 .xlsx 或 .csv。</string>
@@ -1959,6 +1894,7 @@
     <string name="admin_kpi_changes">需关注</string>
     <string name="admin_queue_section">待办队列</string>
     <string name="admin_q_no_driver">未分配司机的接送</string>
+    <string name="admin_q_assign">前往配对</string>
     <string name="admin_q_approve">待审批行程</string>
     <string name="admin_q_attention">需关注行程</string>
     <string name="admin_q_help">待处理求助</string>
@@ -1976,7 +1912,6 @@
     <string name="roles_title">角色与权限</string>
     <string name="roles_new_role">新建角色</string>
     <string name="roles_everyone">全体成员</string>
-    <string name="roles_member_count">%1$d 位成员</string>
     <string name="roles_everyone_hint">所有已激活成员自动拥有此角色。</string>
     <string name="roles_fixed_hint">超级管理员始终拥有全部权限，不可编辑。</string>
     <string name="roles_read_only">您当前仅有只读查看权限。</string>
@@ -2062,7 +1997,6 @@
     <string name="settings_empty_groups">尚未配置分组。</string>
     <string name="settings_all_members">全体成员</string>
     <string name="settings_visitor_pill">访客</string>
-    <string name="settings_member_count">%1$d 位成员</string>
     <string name="settings_members_btn">成员</string>
     <string name="settings_group_members_title">%1$s（已选 %2$d 人）</string>
     <string name="settings_delete_group_confirm">确定删除分组“%1$s”？</string>
@@ -2196,7 +2130,6 @@
     <string name="common_save_qr">保存二维码</string>
     <string name="common_saved_gallery">已保存到相册</string>
     <string name="common_save_failed">无法保存图片</string>
-    <string name="common_copy_failed">无法复制到剪贴板</string>
     <string name="common_discard_changes">放弃未保存的更改？</string>
     <string name="common_discard_changes_body">您有尚未保存的修改，离开后将会丢失。</string>
     <string name="common_discard">放弃</string>
@@ -2259,4 +2192,38 @@
     <string name="admin_reports_no_members">无匹配成员</string>
     <string name="profile_backup_codes_ack">我已将这些备用码妥善保存</string>
     <string name="profile_backup_codes_copied_inline">已复制 ✓</string>
+    <string name="profile_export_data_btn">导出我的个人资料 (JSON)</string>
+    <string name="profile_export_data_done">个人资料 JSON 已导出</string>
+    <string name="settings_inactive_account_retention">停用账号匿名化期限（天）</string>
+    <string name="settings_ride_history_retention">历史接送地址清理期限（天）</string>
+    <string name="settings_retention_hint">0 为禁用，或输入 90–3650 天</string>
+    <string name="traffic_unmatched_24h_title">未来 24 小时内有 %1$d 趟待配司机接送</string>
+    <string name="traffic_unmatched_24h_no_group">未分组</string>
+    <string name="settings_fcm_title">直连 FCM 推送（Android）</string>
+    <string name="settings_fcm_json">FCM 服务账号 JSON</string>
+    <string name="settings_apns_title">直连 APNs HTTP/2 推送（iOS）</string>
+    <string name="settings_apns_key_id">APNs Key ID</string>
+    <string name="settings_apns_team_id">Apple Team ID</string>
+    <string name="settings_apns_bundle_id">iOS Bundle ID</string>
+    <string name="settings_apns_key_p8">APNs .p8 私钥</string>
+    <string name="settings_apns_use_sandbox">使用 APNs Sandbox</string>
+    <string name="settings_apns_clear">清除 APNs 凭据</string>
+    <string name="login_google_btn">使用 Google 账号继续</string>
+    <string name="login_google_totp_title">完成 Google 两步验证</string>
+    <string name="login_google_totp_desc">请输入 6 位身份验证器验证码或备用码以完成 Google 登录。</string>
+    <string name="login_google_totp_submit">验证并登录</string>
+    <string name="google_err_cancelled">已取消 Google 登录。</string>
+    <string name="google_err_failed">Google 验证失败或已过期，请重试。</string>
+    <string name="google_err_not_member">此 Google 账号尚未注册为 Grace Ride 成员。</string>
+    <string name="google_err_not_verified">请先在“个人资料 → 账号安全”中验证您的 Google 账号后再使用 Google 登录。</string>
+    <string name="google_err_email_mismatch">所选 Google 账号邮箱与您注册的 Grace Ride 邮箱不一致。</string>
+    <string name="google_err_already_linked">此 Google 账号已绑定至其他成员账号。</string>
+    <string name="profile_google_title">Google 账号</string>
+    <string name="profile_google_linked_desc">已验证 %1$s，可用于 Google 登录。</string>
+    <string name="profile_google_unlinked_desc">绑定与您注册邮箱一致的 Google 账号，即可在此设备使用 Google 登录。</string>
+    <string name="profile_google_link_btn">验证并绑定 Google</string>
+    <string name="profile_google_unlink_btn">解除绑定 Google</string>
+    <string name="profile_google_unlink_confirm">确定要解除已绑定的 Google 账号吗？</string>
+    <string name="profile_google_linked_msg">已绑定 Google 账号</string>
+    <string name="profile_google_unlinked_msg">已解除绑定 Google 账号</string>
 </resources>

@@ -197,6 +197,75 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                 onRetry = vm::refresh,
             )
             else -> Column(Modifier.fillMaxSize()) {
+                AdaptiveContentFrame(maxWidth = 920.dp, compactHorizontalPadding = 0.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        ) {
+                            GraceRideBrandMark(
+                                modifier = Modifier.size(28.dp),
+                                mode = BrandMarkMode.IDLE_HOP,
+                            )
+                            GraceRideWordmark(fontSize = 20.sp)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
+                        ) {
+                            val unreadState = if (unreadCount > 0) {
+                                stringResource(R.string.notif_a11y_unread_count, unreadCount)
+                            } else {
+                                null
+                            }
+                            IconButton(onClick = { showQuickJump = true }) {
+                                Icon(
+                                    Icons.Outlined.Search,
+                                    contentDescription = stringResource(R.string.quick_jump_title),
+                                )
+                            }
+                            NotificationBellButton(
+                                unreadCount = unreadCount,
+                                onClick = { nav.navigate(AppRoute.Notifications) },
+                                contentDescription = stringResource(R.string.notif_title),
+                                modifier = Modifier.semantics {
+                                    if (unreadState != null) stateDescription = unreadState
+                                },
+                            )
+                            val profileLabel = stringResource(R.string.nav_profile)
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = profileLabel,
+                                    ) {
+                                        UiHaptics.tick(view)
+                                        nav.navigateTab(AppRoute.Profile)
+                                    }
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = profileLabel
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MemberAvatar(
+                                    name = me?.name ?: "",
+                                    photoUrl = me?.photoFileId?.let(container::fileUrl),
+                                    avatarColor = me?.avatarColor,
+                                    avatarIcon = me?.avatarIcon,
+                                    size = 34.dp,
+                                )
+                            }
+                        }
+                    }
+                }
                 AnimatedOfflineBanner(
                     visible = state.offline,
                     modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
@@ -206,89 +275,22 @@ fun HomeScreen(container: AppContainer, nav: NavHostController) {
                         LazyColumn(
                             Modifier.fillMaxSize().padding(horizontal = Spacing.sm),
                             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-                            contentPadding = PaddingValues(top = Spacing.sm, bottom = Spacing.sm + bottomClearance),
+                            contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.sm + bottomClearance),
                         ) {
                         item(key = "home_header") {
-                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                                    ) {
-                                        GraceRideBrandMark(
-                                            modifier = Modifier.size(28.dp),
-                                            mode = BrandMarkMode.IDLE_HOP,
-                                        )
-                                        GraceRideWordmark(fontSize = 20.sp)
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
-                                    ) {
-                                        val unreadState = if (unreadCount > 0) {
-                                            stringResource(R.string.notif_a11y_unread_count, unreadCount)
-                                        } else {
-                                            null
-                                        }
-                                        IconButton(onClick = { showQuickJump = true }) {
-                                            Icon(
-                                                Icons.Outlined.Search,
-                                                contentDescription = stringResource(R.string.quick_jump_title),
-                                            )
-                                        }
-                                        NotificationBellButton(
-                                            unreadCount = unreadCount,
-                                            onClick = { nav.navigate(AppRoute.Notifications) },
-                                            contentDescription = stringResource(R.string.notif_title),
-                                            modifier = Modifier.semantics {
-                                                if (unreadState != null) stateDescription = unreadState
-                                            },
-                                        )
-                                        val profileLabel = stringResource(R.string.nav_profile)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .clickable(
-                                                    role = Role.Button,
-                                                    onClickLabel = profileLabel,
-                                                ) {
-                                                    UiHaptics.tick(view)
-                                                    nav.navigateTab(AppRoute.Profile)
-                                                }
-                                                .semantics(mergeDescendants = true) {
-                                                    contentDescription = profileLabel
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            MemberAvatar(
-                                                name = me?.name ?: "",
-                                                photoUrl = me?.photoFileId?.let(container::fileUrl),
-                                                avatarColor = me?.avatarColor,
-                                                avatarIcon = me?.avatarIcon,
-                                                size = 34.dp,
-                                            )
-                                        }
-                                    }
-                                }
-                                Column {
-                                    Text(
-                                        stringResource(R.string.home_greeting, me?.name ?: ""),
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        KlTime.displayDate(KlTime.today()),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                            Column {
+                                Text(
+                                    stringResource(R.string.home_greeting, me?.name ?: ""),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    KlTime.displayDate(KlTime.today()),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
 

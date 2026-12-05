@@ -10,7 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -456,7 +457,9 @@ class FoldableLayoutAndFlowsAndroidTest {
 
         compose.setContent {
             GraceRideTheme {
-                screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+                val density = LocalDensity.current
+                val containerWidth = LocalWindowInfo.current.containerSize.width
+                screenWidthDp = with(density) { containerWidth.toDp() }
                 TimePickerDialog(
                     title = "Pick pickup time",
                     initialHour = 14,

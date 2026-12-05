@@ -1,6 +1,6 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="288dp"
-    android:height="288dp"
+    android:width="192dp"
+    android:height="192dp"
     android:viewportWidth="288"
     android:viewportHeight="288">
     <!-- Scaled to 0.72 inside 288dp so the full 240x240 mark sits comfortably inside Android 12+'s 160dp safe circle. -->

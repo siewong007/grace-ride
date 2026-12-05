@@ -102,8 +102,19 @@ class MainActivity : FragmentActivity() {
             pendingDeepLink.value = extraLink
             return
         }
-        val uriStr = intent?.data?.toString() ?: return
+        val uri = intent?.data ?: return
+        val uriStr = uri.toString()
         intent.data = null
+        if (uri.scheme.equals("graceride", ignoreCase = true) &&
+            uri.host.equals("auth", ignoreCase = true) &&
+            uri.path == "/google"
+        ) {
+            container.onGoogleCallback(
+                exchange = uri.getQueryParameter("exchange"),
+                error = uri.getQueryParameter("google_error"),
+            )
+            return
+        }
         val extraHost = runCatching { java.net.URI(container.baseUrl).host?.lowercase() }.getOrNull()
         val extraHosts = if (extraHost != null) setOf(extraHost) else emptySet()
         NotifLinkRouter.extractPathFromIntentUri(uriStr, extraHosts)?.let { path ->

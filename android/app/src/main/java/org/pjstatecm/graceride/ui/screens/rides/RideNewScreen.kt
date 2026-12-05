@@ -571,7 +571,13 @@ fun RideNewScreen(
                                 value = s.areas.firstOrNull { it.id == s.areaId }?.name ?: "",
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text(stringResource(R.string.ride_new_area)) },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            if (s.tripType == TripType.RETURN) R.string.ride_new_dropoff_area else R.string.ride_new_area,
+                                        ),
+                                    )
+                                },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = areaExpanded) },
                                 modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
                             )

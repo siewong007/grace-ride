@@ -240,12 +240,12 @@ internal fun buildTransportTimelineNodes(
     }
 
     preDrives.forEach { ride ->
-        val riderName = if (ride.isProxy && !ride.proxy?.riderName.isNullOrBlank()) ride.proxy!!.riderName else ride.passenger.name
+        val riderName = org.pjstatecm.graceride.domain.RideDisplay.riderShortDisplay(ride)
         nodes += TimelineNode(
             id = "drv-${ride.id}",
             timeLabel = KlTime.time(ride.pickupAt),
             title = riderName,
-            subtitle = "${ride.area.name} → ${ride.destination}",
+            subtitle = org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(ride),
             kind = TimelineKind.DRIVE,
             state = if (doneAll || ride.status == "completed") TimelineState.DONE else TimelineState.ACTIVE,
             badge = TimelineBadge(stringResource(RideStatus.labelRes(ride.status)), RideStatus.kind(ride.status)),
@@ -283,12 +283,12 @@ internal fun buildTransportTimelineNodes(
     }
 
     postDrives.forEach { ride ->
-        val riderName = if (ride.isProxy && !ride.proxy?.riderName.isNullOrBlank()) ride.proxy!!.riderName else ride.passenger.name
+        val riderName = org.pjstatecm.graceride.domain.RideDisplay.riderShortDisplay(ride)
         nodes += TimelineNode(
             id = "drv-${ride.id}",
             timeLabel = KlTime.time(ride.pickupAt),
             title = riderName,
-            subtitle = "${ride.area.name} → ${ride.destination}",
+            subtitle = org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(ride),
             kind = TimelineKind.RETURN,
             state = if (doneAll || ride.status == "completed") TimelineState.DONE else TimelineState.UPCOMING,
             badge = TimelineBadge(stringResource(RideStatus.labelRes(ride.status)), RideStatus.kind(ride.status)),

@@ -56,6 +56,9 @@ class TrafficRepository(
     suspend fun dashboardStats(passive: Boolean = false): Result<AdminDashboardStatsDto> =
         runSuspendCatching { apiCall(bus) { api.adminDashboard(if (passive) "1" else null) } }
 
+    suspend fun unmatched24h(): Result<org.pjstatecm.graceride.data.api.Unmatched24hDto> =
+        runSuspendCatching { apiCall(bus) { api.trafficUnmatched24h() } }
+
     suspend fun trafficPlans(): Result<List<TrafficEventPlanItemDto>> =
         runSuspendCatching { apiCall(bus) { api.trafficPlans() } }
 

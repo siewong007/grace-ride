@@ -202,7 +202,12 @@ class RealtimeStreamClient(
                     ) {
                         val trimmed = data.trim()
                         if (type == "unread") {
-                            trimmed.toIntOrNull()?.let { auth.updateUnread(it) }
+                            trimmed.toIntOrNull()?.let { count ->
+                                auth.updateUnread(count)
+                                if (count <= 0 && appContext != null) {
+                                    NotificationHelper.cancelAllUserNotifications(appContext)
+                                }
+                            }
                             return
                         }
                         if (type == "theme") {
@@ -235,6 +240,10 @@ class RealtimeStreamClient(
                                 } else {
                                     auth.onUnauthorized()
                                 }
+                            }
+                            403 -> {
+                                terminalAuthStatus = true
+                                scope.launch { runCatching { auth.refresh() } }
                             }
                             423 -> {
                                 terminalAuthStatus = true
@@ -383,6 +392,9 @@ class RealtimeStreamClient(
         ): SyncResult = globalSyncMutex.withLock {
             val page = community.notificationsPage(limit = 15, passive = passive)
             auth.updateUnread(page.unread)
+            if (page.unread <= 0 && appContext != null) {
+                NotificationHelper.cancelAllUserNotifications(appContext)
+            }
             val maxId = page.items.maxOfOrNull { it.id } ?: 0L
             val existing = readWatermark(store, userId) ?: inMemoryLastSeenId
             if (existing == null) {

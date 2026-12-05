@@ -34,6 +34,8 @@ data class AdminSettingsUiState(
     val chatDaysText: String = "",
     val maxDriversText: String = "",
     val sessionTimeoutText: String = "",
+    val inactiveAccountDaysText: String = "0",
+    val rideHistoryDaysText: String = "0",
     val seasonalTheme: String = "normal",
 
     // Alerts tab
@@ -47,6 +49,14 @@ data class AdminSettingsUiState(
     val clearWebhookSecret: Boolean = false,
     val mobileWebhookUrlInput: String = "",
     val clearMobileWebhookUrl: Boolean = false,
+    val fcmJsonInput: String = "",
+    val clearFcmJson: Boolean = false,
+    val apnsKeyP8Input: String = "",
+    val apnsKeyIdInput: String = "",
+    val apnsTeamIdInput: String = "",
+    val apnsBundleIdInput: String = "",
+    val apnsSandboxInput: Boolean = false,
+    val clearApns: Boolean = false,
     val vapidPubInput: String = "",
     val vapidPrivInput: String = "",
     val rotateVapidKeys: Boolean = false,
@@ -100,10 +110,16 @@ class AdminSettingsViewModel(
                         chatDaysText = sys?.chatRetentionDays?.toString() ?: cur.chatDaysText,
                         maxDriversText = sys?.maxLiveDrivers?.toString() ?: cur.maxDriversText,
                         sessionTimeoutText = sys?.sessionTimeoutMins?.toString() ?: cur.sessionTimeoutText,
+                        inactiveAccountDaysText = sys?.inactiveAccountRetentionDays?.toString() ?: cur.inactiveAccountDaysText,
+                        rideHistoryDaysText = sys?.rideHistoryRetentionDays?.toString() ?: cur.rideHistoryDaysText,
                         seasonalTheme = sys?.seasonalTheme ?: container.serverSeasonalTheme.value,
                         alertSettings = alerts ?: cur.alertSettings,
                         tgUsernameInput = alerts?.telegramBotUsername ?: cur.tgUsernameInput,
                         vapidPubInput = alerts?.vapidPublicKey ?: cur.vapidPubInput,
+                        apnsKeyIdInput = alerts?.apnsKeyId ?: cur.apnsKeyIdInput,
+                        apnsTeamIdInput = alerts?.apnsTeamId ?: cur.apnsTeamIdInput,
+                        apnsBundleIdInput = alerts?.apnsBundleId ?: cur.apnsBundleIdInput,
+                        apnsSandboxInput = alerts?.apnsUseSandbox ?: cur.apnsSandboxInput,
                         groups = groups ?: cur.groups,
                     )
                 }
@@ -115,6 +131,8 @@ class AdminSettingsViewModel(
     fun setChatDays(v: String) = _state.update { it.copy(chatDaysText = v) }
     fun setMaxDrivers(v: String) = _state.update { it.copy(maxDriversText = v) }
     fun setSessionTimeout(v: String) = _state.update { it.copy(sessionTimeoutText = v) }
+    fun setInactiveAccountDays(v: String) = _state.update { it.copy(inactiveAccountDaysText = v) }
+    fun setRideHistoryDays(v: String) = _state.update { it.copy(rideHistoryDaysText = v) }
 
     fun updateSeasonalTheme(themeKey: String, savedMsg: String) {
         val cur = _state.value
@@ -138,7 +156,10 @@ class AdminSettingsViewModel(
         val chat = cur.chatDaysText.trim().toIntOrNull() ?: return
         val drivers = cur.maxDriversText.trim().toIntOrNull() ?: return
         val timeout = cur.sessionTimeoutText.trim().toIntOrNull() ?: return
+        val inactiveDays = cur.inactiveAccountDaysText.trim().toIntOrNull() ?: return
+        val rideHistDays = cur.rideHistoryDaysText.trim().toIntOrNull() ?: return
         if (audit !in 30..3650 || chat !in 7..3650 || drivers !in 1..100 || timeout !in 0..1440) return
+        if ((inactiveDays != 0 && inactiveDays !in 90..3650) || (rideHistDays != 0 && rideHistDays !in 90..3650)) return
         if (cur.busy) return
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
@@ -148,6 +169,8 @@ class AdminSettingsViewModel(
                     chatRetentionDays = chat,
                     maxLiveDrivers = drivers,
                     sessionTimeoutMins = timeout,
+                    inactiveAccountRetentionDays = inactiveDays,
+                    rideHistoryRetentionDays = rideHistDays,
                 ),
             ).onSuccess {
                 _state.update { it.copy(busy = false, message = savedMsg) }
@@ -167,6 +190,14 @@ class AdminSettingsViewModel(
     fun setClearWebhookSecret(v: Boolean) = _state.update { it.copy(clearWebhookSecret = v, webhookSecretInput = if (v) "" else it.webhookSecretInput) }
     fun setMobileWebhookUrl(v: String) = _state.update { it.copy(mobileWebhookUrlInput = v, clearMobileWebhookUrl = false) }
     fun setClearMobileWebhookUrl(v: Boolean) = _state.update { it.copy(clearMobileWebhookUrl = v, mobileWebhookUrlInput = if (v) "" else it.mobileWebhookUrlInput) }
+    fun setFcmJson(v: String) = _state.update { it.copy(fcmJsonInput = v, clearFcmJson = false) }
+    fun setClearFcmJson(v: Boolean) = _state.update { it.copy(clearFcmJson = v, fcmJsonInput = if (v) "" else it.fcmJsonInput) }
+    fun setApnsKeyP8(v: String) = _state.update { it.copy(apnsKeyP8Input = v, clearApns = false) }
+    fun setApnsKeyId(v: String) = _state.update { it.copy(apnsKeyIdInput = v, clearApns = false) }
+    fun setApnsTeamId(v: String) = _state.update { it.copy(apnsTeamIdInput = v, clearApns = false) }
+    fun setApnsBundleId(v: String) = _state.update { it.copy(apnsBundleIdInput = v, clearApns = false) }
+    fun setApnsSandbox(v: Boolean) = _state.update { it.copy(apnsSandboxInput = v, clearApns = false) }
+    fun setClearApns(v: Boolean) = _state.update { it.copy(clearApns = v, apnsKeyP8Input = if (v) "" else it.apnsKeyP8Input) }
     fun setVapidPub(v: String) = _state.update { it.copy(vapidPubInput = v) }
     fun setVapidPriv(v: String) = _state.update { it.copy(vapidPrivInput = v) }
     fun setRotateVapidKeys(v: Boolean) = _state.update { it.copy(rotateVapidKeys = v) }
@@ -186,6 +217,14 @@ class AdminSettingsViewModel(
                 clearAlertWebhookSecret = cur.clearWebhookSecret.takeIf { it },
                 mobilePushWebhookUrl = cur.mobileWebhookUrlInput.trim().takeIf { it.isNotEmpty() },
                 clearMobilePushWebhookUrl = cur.clearMobileWebhookUrl.takeIf { it },
+                fcmServiceAccountJson = cur.fcmJsonInput.trim().takeIf { it.isNotEmpty() },
+                clearFcmServiceAccountJson = cur.clearFcmJson.takeIf { it },
+                apnsKeyP8 = cur.apnsKeyP8Input.trim().takeIf { it.isNotEmpty() },
+                apnsKeyId = cur.apnsKeyIdInput.trim().takeIf { it != (cur.alertSettings?.apnsKeyId ?: "") },
+                apnsTeamId = cur.apnsTeamIdInput.trim().takeIf { it != (cur.alertSettings?.apnsTeamId ?: "") },
+                apnsBundleId = cur.apnsBundleIdInput.trim().takeIf { it != (cur.alertSettings?.apnsBundleId ?: "") },
+                apnsUseSandbox = cur.apnsSandboxInput.takeIf { it != (cur.alertSettings?.apnsUseSandbox ?: false) },
+                clearApns = cur.clearApns.takeIf { it },
                 vapidPublicKey = cur.vapidPubInput.trim().takeIf { it.isNotEmpty() && !cur.rotateVapidKeys },
                 vapidPrivateKey = cur.vapidPrivInput.trim().takeIf { it.isNotEmpty() && !cur.rotateVapidKeys },
                 rotateVapidKeys = cur.rotateVapidKeys.takeIf { it },
@@ -203,6 +242,10 @@ class AdminSettingsViewModel(
                             clearWebhookSecret = false,
                             mobileWebhookUrlInput = "",
                             clearMobileWebhookUrl = false,
+                            fcmJsonInput = "",
+                            clearFcmJson = false,
+                            apnsKeyP8Input = "",
+                            clearApns = false,
                             vapidPrivInput = "",
                             rotateVapidKeys = false,
                             message = savedMsg,

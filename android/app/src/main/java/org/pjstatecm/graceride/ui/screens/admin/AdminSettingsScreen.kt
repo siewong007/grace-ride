@@ -185,7 +185,11 @@ fun AdminSettingsScreen(
     val chatVal = state.chatDaysText.trim().toIntOrNull()
     val driversVal = state.maxDriversText.trim().toIntOrNull()
     val timeoutVal = state.sessionTimeoutText.trim().toIntOrNull()
-    val systemInvalid = auditVal !in 30..3650 || chatVal !in 7..3650 || driversVal !in 1..100 || timeoutVal !in 0..1440
+    val inactiveVal = state.inactiveAccountDaysText.trim().toIntOrNull()
+    val rideHistVal = state.rideHistoryDaysText.trim().toIntOrNull()
+    val systemInvalid = auditVal !in 30..3650 || chatVal !in 7..3650 || driversVal !in 1..100 || timeoutVal !in 0..1440 ||
+        inactiveVal == null || (inactiveVal != 0 && inactiveVal !in 90..3650) ||
+        rideHistVal == null || (rideHistVal != 0 && rideHistVal !in 90..3650)
     val isInitialLoading = state.loading && state.systemSettings == null && state.alertSettings == null && state.groups.isEmpty()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -570,10 +574,14 @@ private fun SystemSettingsTab(
     val chatVal = state.chatDaysText.trim().toIntOrNull()
     val driversVal = state.maxDriversText.trim().toIntOrNull()
     val timeoutVal = state.sessionTimeoutText.trim().toIntOrNull()
+    val inactiveVal = state.inactiveAccountDaysText.trim().toIntOrNull()
+    val rideHistVal = state.rideHistoryDaysText.trim().toIntOrNull()
     val auditErr = auditVal !in 30..3650
     val chatErr = chatVal !in 7..3650
     val driversErr = driversVal !in 1..100
     val timeoutErr = timeoutVal !in 0..1440
+    val inactiveErr = inactiveVal == null || (inactiveVal != 0 && inactiveVal !in 90..3650)
+    val rideHistErr = rideHistVal == null || (rideHistVal != 0 && rideHistVal !in 90..3650)
 
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
@@ -741,6 +749,48 @@ private fun SystemSettingsTab(
                             )
                         }
                     }
+
+                    OutlinedTextField(
+                        value = state.inactiveAccountDaysText,
+                        onValueChange = vm::setInactiveAccountDays,
+                        label = { Text(stringResource(R.string.settings_inactive_account_retention)) },
+                        supportingText = { Text(stringResource(R.string.settings_retention_hint)) },
+                        isError = inactiveErr,
+                        enabled = canUpdate && !state.busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        listOf(0, 90, 365, 730).forEach { days ->
+                            FilterChip(
+                                selected = inactiveVal == days,
+                                onClick = { if (canUpdate) { UiHaptics.tick(view); vm.setInactiveAccountDays(days.toString()) } },
+                                label = { Text(if (days == 0) stringResource(R.string.settings_mins_disabled) else "${days}d") },
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = state.rideHistoryDaysText,
+                        onValueChange = vm::setRideHistoryDays,
+                        label = { Text(stringResource(R.string.settings_ride_history_retention)) },
+                        supportingText = { Text(stringResource(R.string.settings_retention_hint)) },
+                        isError = rideHistErr,
+                        enabled = canUpdate && !state.busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        listOf(0, 90, 365, 730).forEach { days ->
+                            FilterChip(
+                                selected = rideHistVal == days,
+                                onClick = { if (canUpdate) { UiHaptics.tick(view); vm.setRideHistoryDays(days.toString()) } },
+                                label = { Text(if (days == 0) stringResource(R.string.settings_mins_disabled) else "${days}d") },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -761,6 +811,8 @@ private fun AlertsSettingsTab(
     var showTgToken by remember { mutableStateOf(false) }
     var showWebhookSecret by remember { mutableStateOf(false) }
     var showVapidPriv by remember { mutableStateOf(false) }
+    var showFcmJson by remember { mutableStateOf(false) }
+    var showApnsP8 by remember { mutableStateOf(false) }
     var showRotateVapidConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -1048,6 +1100,168 @@ private fun AlertsSettingsTab(
                         ) {
                             Text(stringResource(R.string.settings_rotate_vapid), style = MaterialTheme.typography.bodySmall)
                             Switch(checked = state.rotateVapidKeys, onCheckedChange = null)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_fcm_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                        )
+                        if (cfg?.fcmConfigured == true) {
+                            StatusPill(
+                                cfg.fcmProjectId.ifBlank { stringResource(R.string.settings_configured_badge) },
+                                RideStatusKind.ACTIVE,
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = state.fcmJsonInput,
+                        onValueChange = vm::setFcmJson,
+                        label = { Text(stringResource(R.string.settings_fcm_json)) },
+                        placeholder = { Text(if (cfg?.fcmConfigured == true) "••••••••" else "{\"type\":\"service_account\",...}") },
+                        visualTransformation = if (showFcmJson) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showFcmJson = !showFcmJson }, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    if (showFcmJson) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = stringResource(R.string.settings_reveal_secret),
+                                )
+                            }
+                        },
+                        enabled = canUpdate && !state.busy && !state.clearFcmJson,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (canUpdate && cfg?.fcmConfigured == true) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .toggleable(
+                                    value = state.clearFcmJson,
+                                    role = Role.Switch,
+                                    onValueChange = { UiHaptics.tick(view); vm.setClearFcmJson(it) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "${stringResource(R.string.settings_fcm_json)}: ${stringResource(R.string.admin_settings_clear_secret)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                            )
+                            Switch(checked = state.clearFcmJson, onCheckedChange = null)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_apns_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                        )
+                        if (cfg?.apnsConfigured == true) {
+                            StatusPill(stringResource(R.string.settings_configured_badge), RideStatusKind.ACTIVE)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = state.apnsKeyIdInput,
+                        onValueChange = vm::setApnsKeyId,
+                        label = { Text(stringResource(R.string.settings_apns_key_id)) },
+                        placeholder = { Text("ABC123DEF4") },
+                        enabled = canUpdate && !state.busy && !state.clearApns,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.apnsTeamIdInput,
+                        onValueChange = vm::setApnsTeamId,
+                        label = { Text(stringResource(R.string.settings_apns_team_id)) },
+                        placeholder = { Text("TEAM123456") },
+                        enabled = canUpdate && !state.busy && !state.clearApns,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.apnsBundleIdInput,
+                        onValueChange = vm::setApnsBundleId,
+                        label = { Text(stringResource(R.string.settings_apns_bundle_id)) },
+                        placeholder = { Text("org.pjstatecm.graceride") },
+                        enabled = canUpdate && !state.busy && !state.clearApns,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.apnsKeyP8Input,
+                        onValueChange = vm::setApnsKeyP8,
+                        label = { Text(stringResource(R.string.settings_apns_key_p8)) },
+                        placeholder = { Text(if (cfg?.apnsConfigured == true) "••••••••" else "-----BEGIN PRIVATE KEY-----") },
+                        visualTransformation = if (showApnsP8) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApnsP8 = !showApnsP8 }, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    if (showApnsP8) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = stringResource(R.string.settings_reveal_secret),
+                                )
+                            }
+                        },
+                        enabled = canUpdate && !state.busy && !state.clearApns,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .toggleable(
+                                enabled = canUpdate && !state.busy && !state.clearApns,
+                                value = state.apnsSandboxInput,
+                                role = Role.Switch,
+                                onValueChange = { UiHaptics.tick(view); vm.setApnsSandbox(it) },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(stringResource(R.string.settings_apns_use_sandbox), style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = state.apnsSandboxInput, onCheckedChange = null, enabled = canUpdate && !state.busy && !state.clearApns)
+                    }
+                    if (canUpdate && cfg?.apnsConfigured == true) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .toggleable(
+                                    value = state.clearApns,
+                                    role = Role.Switch,
+                                    onValueChange = { UiHaptics.tick(view); vm.setClearApns(it) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(stringResource(R.string.settings_apns_clear), style = MaterialTheme.typography.bodySmall)
+                            Switch(checked = state.clearApns, onCheckedChange = null)
                         }
                     }
                 }

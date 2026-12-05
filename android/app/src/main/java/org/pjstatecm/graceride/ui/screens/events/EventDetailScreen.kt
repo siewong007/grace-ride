@@ -908,12 +908,11 @@ fun EventDetailScreen(
                                                     ) {
                                                         Column(Modifier.weight(1f)) {
                                                             Text(
-                                                                reqRide.proxy?.riderName?.takeIf { reqRide.isProxy && it.isNotBlank() }
-                                                                    ?: reqRide.passenger.name,
+                                                                org.pjstatecm.graceride.domain.RideDisplay.riderShortDisplay(reqRide),
                                                                 style = MaterialTheme.typography.titleSmall,
                                                             )
                                                             Text(
-                                                                "${KlTime.displayTime(reqRide.pickupAt)} · ${reqRide.area.name} → ${reqRide.destination}",
+                                                                "${KlTime.displayTime(reqRide.pickupAt)} · ${org.pjstatecm.graceride.domain.RideDisplay.routeHeadline(reqRide)}",
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                             )

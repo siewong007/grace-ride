@@ -5,10 +5,11 @@
     <string name="nav_rides">Rides</string>
     <string name="nav_events">Events</string>
     <string name="nav_profile">Profile</string>
-    <string name="login_title">Sign in</string>
     <string name="login_subtitle">Grace Ride is invite-only. Sign in with the passkey you registered.</string>
     <string name="login_passkey">Sign in with passkey</string>
     <string name="login_dev_title">Demo accounts (dev server only)</string>
+    <string name="login_dev_search">Filter demo accounts by name, email, or role</string>
+    <string name="login_dev_showing">Showing %1$d of %2$d accounts</string>
     <string name="login_no_passkey">No passkey for this site was found on this device. Register one from the web app first, or use account recovery.</string>
     <string name="login_failed">Sign-in failed. Please try again.</string>
     <string name="common_retry">Retry</string>
@@ -22,13 +23,10 @@
     <string name="common_error_title">Something went wrong</string>
     <string name="common_offline">You are offline. Showing saved data.</string>
     <string name="common_refresh">Refresh</string>
-    <string name="common_ok">OK</string>
     <string name="home_greeting">Hello, %1$s</string>
     <string name="home_next_ride">Your next ride</string>
     <string name="home_no_ride">No upcoming ride</string>
-    <string name="home_book_ride">Book a ride</string>
     <string name="home_today_driving">Driving today</string>
-    <string name="home_no_drive_today">No driving tasks today</string>
     <string name="home_next_drive_upcoming">Next drive on %1$s</string>
     <string name="home_drive_for">Drive for %1$s</string>
     <string name="drive_offline_snapshot">Offline preview (cached %1$s). Reconnect to update.</string>
@@ -55,11 +53,9 @@
     <string name="ride_pickup">Pickup</string>
     <string name="ride_destination">Destination</string>
     <string name="ride_seats">Seats</string>
-    <string name="ride_assistance">Assistance</string>
     <string name="ride_notes">Notes</string>
     <string name="ride_driver">Driver</string>
     <string name="ride_passenger">Passenger</string>
-    <string name="ride_vehicle">Vehicle</string>
     <string name="ride_event">Event</string>
     <string name="ride_cancel">Cancel ride</string>
     <string name="ride_cancel_confirm">Cancel this ride?</string>
@@ -71,17 +67,16 @@
     <string name="ride_respond_accept">Accept ride</string>
     <string name="ride_respond_decline">Decline</string>
     <string name="ride_attention">Needs attention</string>
-    <string name="ride_leg_outbound">Outbound</string>
     <string name="ride_leg_return">Return</string>
     <string name="ride_new_title">Book a ride</string>
     <string name="ride_new_pickup_time">Pickup time</string>
     <string name="ride_new_area">Pickup area</string>
+    <string name="ride_new_dropoff_area">Drop-off area</string>
     <string name="ride_new_address">Pickup address</string>
     <string name="ride_new_destination">Destination</string>
     <string name="ride_new_seats">Seats needed</string>
     <string name="ride_new_assistance">Assistance needed</string>
     <string name="ride_new_notes">Notes for the driver</string>
-    <string name="ride_new_event">Linked event (optional)</string>
     <string name="ride_new_event_label">Event</string>
     <string name="ride_new_event_first_title">Choose an event first</string>
     <string name="ride_new_event_first_desc">Rides are arranged for events. Sign up for an event, then request a ride from its page.</string>
@@ -92,12 +87,10 @@
     <string name="ride_new_signup_required_title">Event signup required</string>
     <string name="ride_new_signup_required_desc">You must sign up for \"%1$s\" before requesting a ride to it.</string>
     <string name="ride_new_go_to_event">Go to event</string>
-    <string name="ride_new_trip_type_label">Trip direction</string>
     <string name="ride_new_trip_type_outbound">To event</string>
     <string name="ride_new_trip_type_round">Round trip</string>
     <string name="ride_new_trip_type_return">Return only</string>
     <string name="ride_new_time_hint_return">Departure time from event</string>
-    <string name="ride_new_proxy_section">Passenger details</string>
     <string name="ride_new_is_proxy">Book for family or friend</string>
     <string name="ride_new_rider_name">Rider name</string>
     <string name="ride_new_rider_phone">Rider phone</string>
@@ -111,10 +104,7 @@
     <string name="ride_new_frequent_riders">Saved riders</string>
     <string name="ride_proxy_label">For %1$s</string>
     <string name="ride_proxy_booker">Booked by %1$s</string>
-    <string name="ride_new_round_trip">Round trip</string>
     <string name="ride_new_return_time">Return pickup time</string>
-    <string name="ride_new_pick_time">Choose time</string>
-    <string name="ride_new_pick_date">Choose date</string>
     <string name="ride_new_saved_addresses">Saved addresses</string>
     <string name="ride_new_save_address">Save this address for next time</string>
     <string name="ride_new_save_address_label">Address label</string>
@@ -169,7 +159,6 @@
     <string name="event_deadline">Signup deadline</string>
     <string name="event_my_status">My signup</string>
     <string name="event_join_as_group">Join as group</string>
-    <string name="event_checkin_code">Check-in code</string>
     <string name="event_withdraw_confirm">Withdraw from this event?</string>
     <string name="event_schedule_title">Your event schedule</string>
     <string name="event_you_are_driving">You are driving</string>
@@ -220,25 +209,20 @@
     <string name="costs_submitted">Proof submitted for verification.</string>
     <string name="history_title">Ride history</string>
     <string name="history_empty">No past rides yet.</string>
-    <string name="profile_title">Profile</string>
     <string name="profile_language">Language</string>
     <string name="profile_lang_en">English</string>
     <string name="profile_lang_zh">中文</string>
     <string name="profile_passkeys">Passkeys</string>
     <string name="profile_add_passkey">Add passkey</string>
-    <string name="profile_totp">Two-factor authentication</string>
     <string name="profile_auto_lock">Auto-lock</string>
     <string name="profile_logout">Sign out</string>
     <string name="profile_logout_all">Sign out all devices</string>
-    <string name="profile_notifications">Notifications</string>
     <string name="profile_family">Family &amp; proxy riders</string>
     <string name="profile_report">Monthly report</string>
     <string name="profile_admin_reports">Staff reports</string>
     <string name="profile_reimbursements">Reimbursements</string>
     <string name="profile_help">Help</string>
     <string name="profile_terms">Terms of use</string>
-    <string name="profile_licences">Open-source licences</string>
-    <string name="profile_edit">Edit profile</string>
     <string name="profile_personal">Personal details</string>
     <string name="profile_name">Name</string>
     <string name="profile_phone">Phone</string>
@@ -282,29 +266,22 @@
     <string name="profile_avatar_grok">Grok Bot</string>
     <string name="profile_avatar_muse">Muse Bot</string>
     <string name="profile_security">Security</string>
-    <string name="profile_section_rides">Rides &amp; driving</string>
-    <string name="profile_section_more">More</string>
     <string name="unlock_title">Session locked</string>
     <string name="unlock_subtitle">For your privacy, this session was locked. Enter your authenticator code to continue.</string>
     <string name="unlock_code">6-digit code</string>
     <string name="unlock_backup">Backup code</string>
     <string name="unlock_submit">Unlock</string>
-    <string name="unlock_failed">Wrong code. Try again.</string>
     <string name="pending_title">Awaiting approval</string>
     <string name="pending_body">Your membership is pending staff approval. You can finish setting up your profile meanwhile.</string>
     <string name="error_network">Network error. Check your connection and retry.</string>
-    <string name="error_ride_changed">This ride was just updated. Refreshing…</string>
-    <string name="error_session_expired">Your session expired. Please sign in again.</string>
     <string name="notif_title">Notifications</string>
     <string name="notif_empty">No notifications.</string>
     <string name="notif_mark_all_read">Mark all read</string>
-    <string name="search_hint">Search places…</string>
-    <string name="money_rm">RM %1$s</string>
     <string name="today">Today</string>
     <string name="tomorrow">Tomorrow</string>
     <string name="a11y_back">Navigate back</string>
     <string name="terms_title">Terms of use and privacy notice</string>
-    <string name="terms_updated">Version 3 · Effective 25 November 2026</string>
+    <string name="terms_updated">Version 4 · Effective 5 December 2026</string>
     <string name="terms_intro">Grace Ride (恩典同行) is a private ride-coordination app for PJ State CMC. It is not a public taxi or e-hailing service. You must opt in yourself. The box is never ticked for you.</string>
     <string name="terms_service_title">The service</string>
     <string name="terms_service_body">The app helps invited members arrange rides to church activities. An admin sends a link. You enter your own name and email. An admin later assigns your role and group. Until that approval, you can use your profile and nothing else.</string>
@@ -326,6 +303,8 @@
     <string name="terms_third_body">To find addresses, estimate arrival times and plan pickup order, the app sends addresses and map coordinates (never your name) to free OpenStreetMap services: Nominatim, OSRM and Photon. Your device may also load map tiles from OpenStreetMap. These servers may be outside Malaysia. Map data © OpenStreetMap contributors. When you tap Navigate or Open in Maps, the destination address or coordinates are handed off to your chosen external maps app (such as Google Maps, Waze or your device’s default maps app), which is governed by that provider’s own terms and privacy policy.</string>
     <string name="terms_external_title">Notifications, security and other services</string>
     <string name="terms_external_body">Sign-in, invite and account recovery pages may use Cloudflare Turnstile to block automated abuse; Cloudflare processes technical browser/device signals under its privacy policy and may operate outside Malaysia. If you opt in to alerts: web push notifications travel through your browser’s push provider (such as Google FCM, Apple, Mozilla, Microsoft or Samsung); on the web app you may also opt in to Telegram bot alerts (for alert messages only, never location) or WhatsApp/church alert webhooks when enabled by the church office. The Android app uses real-time event streams, periodic background notification sync, local encrypted/offline cache and home-screen widget snapshots on your device (all cleared on sign-out). Passkey sign-in uses WebAuthn / Android Credential Manager (biometrics stay on your device). Optional Android QR check-in scanning uses Google Play Services Code Scanner (manual code entry is always available). Optional calendar exports, private calendar feeds (.ics), phone dialling and share links open only when you choose them.</string>
+    <string name="terms_security_title">Account security and NIST standards</string>
+    <string name="terms_security_body">Our authentication, session protection and transport encryption are designed to align with the NIST SP 800-63-4 Digital Identity Guidelines and NIST SP 800-52 Rev. 2 (TLS 1.2/1.3). We recommend passkeys or device biometrics so you never have to remember a password. If you set a password, it must be at least 15 characters long (spaces and Unicode passphrases are allowed, with no forced symbol rules or routine expiry), is screened against common, compromised, repetitive and account-specific passwords, and is stored using salted memory-hard Argon2id hashing. Staff and admin access requires multi-factor authentication (passkey, biometric or 2FA), enforces a 12-hour maximum session lifetime and an idle screen lock of at most 60 minutes (15 minutes by default). We send security alerts through your registered notification channels whenever an authenticator or password is added, changed or removed, or when account recovery is requested. Grace Ride is a private church ministry app aligned with these guidelines and is not a U.S. government-certified system.</string>
     <string name="terms_retention_title">How long we keep it</string>
     <string name="terms_retention_body">Live location: until the trip ends (or until picked up for a passenger waiting pin). Geocoded address cache: up to 30 days (1 day for failed lookups). Alert delivery logs: 30 days. Unreferenced uploads: 24 hours. Trip chats: 180 days by default. Read notifications: 90 days; unread: one year. Security logs: two years by default. Backups: 30 days. Your profile, saved addresses, vehicles and ride history are kept while your account is open and for as long as church records require after it is closed.</string>
     <string name="terms_rights_title">Your rights</string>
@@ -354,11 +333,6 @@
     <string name="driver_withdraw">Withdraw from ride</string>
     <string name="driver_withdraw_confirm">Release this ride back to the driver pool?</string>
     <string name="driver_withdraw_reason">Reason (optional)</string>
-    <string name="ride_open_web_live">Open live map &amp; chat in Web</string>
-    <string name="event_open_web_full">Open check-in &amp; full event in Web</string>
-    <string name="profile_section_web">More in Web App</string>
-    <string name="profile_web_drive">Driving schedule &amp; routes (Web)</string>
-    <string name="profile_web_staff">Staff &amp; traffic workspace</string>
     <string name="driver_settings_title">Vehicle &amp; driving settings</string>
     <string name="driver_vehicles_title">Vehicles</string>
     <string name="driver_no_vehicles">No vehicles configured yet. Add your vehicle to begin volunteer driving.</string>
@@ -367,7 +341,6 @@
     <string name="driver_delete_vehicle">Delete vehicle</string>
     <string name="driver_delete_vehicle_confirm">Delete vehicle %1$s (%2$s)?</string>
     <string name="driver_select_vehicle">Select</string>
-    <string name="driver_selected_for_driving">Selected for driving</string>
     <string name="driver_vehicles_instant">Vehicle additions, edits and active car selection save immediately.</string>
     <string name="driver_vehicle_model">Model</string>
     <string name="driver_vehicle_color">Colour</string>
@@ -634,10 +607,8 @@
     <string name="profile_logout_all_confirm">Sign out on every phone and browser signed into your account?</string>
     <string name="profile_passkey_count">%1$d registered</string>
     <string name="profile_phone_not_set">Phone not set</string>
-    <string name="home_quick_actions">Quick actions</string>
     <string name="home_quick_rides">Rides</string>
     <string name="home_quick_costs">Costs</string>
-    <string name="home_quick_drive">Vehicle</string>
     <string name="home_quick_addresses">Addresses</string>
     <string name="home_action_respond">Driver matched — tap to confirm or decline</string>
     <string name="home_action_readiness">Tap to update your pickup readiness</string>
@@ -652,8 +623,6 @@
     <string name="a11y_clear">Clear</string>
     <string name="a11y_decrease">Decrease</string>
     <string name="a11y_increase">Increase</string>
-    <string name="a11y_expand">Expand section</string>
-    <string name="a11y_collapse">Collapse section</string>
     <string name="a11y_show_password">Show password</string>
     <string name="a11y_hide_password">Hide password</string>
     <string name="ride_step_requested">Requested</string>
@@ -667,7 +636,6 @@
     <string name="ride_new_section_location">Pickup &amp; destination</string>
     <string name="ride_new_section_details">Seats &amp; notes</string>
     <string name="costs_total_due">Total outstanding</string>
-    <string name="costs_items_due">%1$d item(s) awaiting payment</string>
     <string name="costs_change_photo">Change proof screenshot</string>
     <string name="costs_copy_account">Copy account</string>
     <string name="events_filter_going">My signups</string>
@@ -748,7 +716,6 @@
     <string name="nav_chooser_title">Open turn-by-turn navigation</string>
     <string name="nav_app_title">Navigation app</string>
     <string name="nav_app_ask">Ask</string>
-    <string name="nav_app_ask_desc">Ask every time</string>
     <string name="nav_app_waze">Waze</string>
     <string name="nav_app_google">Google Maps</string>
     <string name="nav_waze_subtitle">Open turn-by-turn navigation in Waze</string>
@@ -772,13 +739,11 @@
 
     <!-- Event QR Check-In & Calendar -->
     <string name="event_add_to_calendar">Add to calendar</string>
-    <string name="event_checkin_title">Check-in &amp; Pass</string>
     <string name="event_pass_label">My Check-in Pass</string>
     <string name="event_pass_hint">Show this QR code to the organiser at the venue.</string>
     <string name="event_checkin_done">Checked in</string>
     <string name="event_checkin_btn">Check in</string>
     <string name="event_scan_qr">Scan QR code</string>
-    <string name="event_enter_code">Enter check-in code</string>
     <string name="event_code_hint">Event check-in code</string>
     <string name="event_scan_member_btn">Scan member pass</string>
     <string name="event_member_code_hint">Pass code (e.g. GRPASS:…)</string>
@@ -800,9 +765,7 @@
 
     <!-- Audit & role-fix strings -->
     <string name="role_driver_access_required">Volunteer driver access is required to view this screen.</string>
-    <string name="role_rides_access_required">Ride access is not enabled for your account.</string>
     <string name="role_costs_access_required">Cost settlement access is not enabled for your account.</string>
-    <string name="role_events_access_required">Event access is not enabled for your account.</string>
     <string name="ride_unable_confirm_title">Cancel ride?</string>
     <string name="ride_unable_confirm_body">Marking yourself unable to join will cancel this ride so the driver can assist someone else.</string>
     <string name="costs_err_ref_short">Transaction reference must be at least 4 characters.</string>
@@ -897,7 +860,6 @@
     <string name="event_plan_transport">Plan transport</string>
 
     <string name="traffic_title">Traffic</string>
-    <string name="traffic_subtitle">Event plans, ride approvals, live drivers &amp; area setup</string>
     <string name="traffic_tab_plans">Plans</string>
     <string name="traffic_tab_rides">Rides</string>
     <string name="traffic_tab_live">Live</string>
@@ -908,7 +870,6 @@
     <string name="traffic_plans_pending">Pending approval</string>
     <string name="traffic_plans_returned">Returned</string>
     <string name="traffic_plans_empty">No events need transport planning.</string>
-    <string name="traffic_plan_rides_count">%1$d ride(s)</string>
     <string name="traffic_plan_unassigned">%1$d unassigned</string>
     <string name="traffic_plan_pending_confirm">%1$d awaiting driver confirm</string>
     <string name="traffic_plan_visitors">%1$d visitor(s)</string>
@@ -947,7 +908,6 @@
     <string name="traffic_live_cap_banner">Live tracking: %1$d / %2$d driver(s)</string>
     <string name="traffic_live_empty">No drivers sharing live location right now.</string>
     <string name="traffic_live_stale">Stale</string>
-    <string name="traffic_live_trips">%1$d active ride(s)</string>
     <string name="traffic_live_first_pickup">Next pickup: %1$s</string>
 
     <string name="traffic_areas_sub_photos">Photos</string>
@@ -1051,14 +1011,11 @@
 
     <string name="plan_export_title">Export transport board</string>
     <string name="plan_export_car_number">Car %1$d</string>
-    <string name="plan_export_share">Share image</string>
-    <string name="plan_export_ready">Schedule image ready</string>
 
     <string name="plan_post_event_title">Post-event driver claims</string>
     <string name="plan_post_event_supper_note">Shared supper / trip note (optional)</string>
     <string name="plan_post_event_trip_supper">Supper</string>
     <string name="plan_post_event_trip_direct">Direct return</string>
-    <string name="plan_post_event_already_claimed">Claimed (%1$s · %2$s)</string>
     <string name="plan_post_event_excluded">%1$d/%2$d ride(s) excluded from claim</string>
     <string name="plan_post_event_submit">Submit %1$d claim(s)</string>
     <string name="plan_post_event_submitted">Submitted driver reimbursements</string>
@@ -1079,7 +1036,6 @@
     <string name="ride_draft_section">Proposed change drafts</string>
     <string name="ride_draft_new">Propose change</string>
     <string name="ride_draft_edit">Edit draft</string>
-    <string name="ride_draft_action_label">Action</string>
     <string name="ride_draft_action_assign">Assign driver</string>
     <string name="ride_draft_action_reassign">Reassign driver</string>
     <string name="ride_draft_action_return">Return to pool</string>
@@ -1125,7 +1081,6 @@
     <string name="traffic_live_zoom_out">Zoom out</string>
     <string name="traffic_fare_edit">Edit fare</string>
     <string name="traffic_fare_search_hint">Filter fares by area…</string>
-    <string name="traffic_fare_same_area_error">From and To areas must be different.</string>
     <string name="plan_unsaved_badge">Unsaved</string>
     <string name="plan_unsaved_title">Unsaved changes</string>
     <string name="plan_unsaved_body">You have unsaved board or visitor edits. Save before leaving?</string>
@@ -1186,7 +1141,6 @@
     <string name="notif_pref_telegram_linked">Connected (Chat ID: %1$s)</string>
     <string name="notif_pref_telegram_blocked">Bot blocked or unreachable — open Web settings to reconnect.</string>
     <string name="notif_pref_telegram_not_linked">Not connected — pair in Web settings to receive Telegram alerts.</string>
-    <string name="notif_pref_manage_web">Manage in Web</string>
     <string name="notif_pref_lang_title">Notification alert language</string>
     <string name="notif_pref_lang_desc">New alerts from the server are written in %1$s.</string>
     <string name="notif_pref_lang_mismatch">Server alert language (%1$s) differs from app language (%2$s).</string>
@@ -1204,7 +1158,6 @@
     <string name="profile_admin_announcements">Announcements</string>
     <string name="profile_admin_announcements_desc">Publish, pin &amp; target church notices</string>
     <string name="home_admin_card_title">Administration</string>
-    <string name="home_admin_pending_members">%1$d pending member(s)</string>
     <string name="home_admin_pending_recovery">%1$d recovery request(s)</string>
     <string name="home_admin_members_btn">Members &amp; invites</string>
     <string name="home_admin_announcements_btn">Manage announcements</string>
@@ -1233,7 +1186,6 @@
     <string name="members_sort_newest">Newest joined</string>
     <string name="members_sort_status">Status</string>
     <string name="members_clear_filters">Clear filters</string>
-    <string name="members_total_page">%1$d member(s) · Page %2$d/%3$d</string>
     <string name="members_empty">No matching members</string>
     <string name="members_select_all">Select all</string>
     <string name="members_selected_count">%1$d selected</string>
@@ -1358,7 +1310,6 @@
     <string name="invite_step_of">Step %1$d of %2$d</string>
     <string name="invite_step_details">Your details</string>
     <string name="invite_step_terms">Terms &amp; privacy</string>
-    <string name="invite_step_passkey">Set up passkey</string>
     <string name="invite_family_prefix">Family: %1$s</string>
     <string name="invite_name_label">Full name</string>
     <string name="invite_name_required">Please enter your name.</string>
@@ -1417,7 +1368,6 @@
     <string name="visit_ask_host">Contact host (%1$s)</string>
     <string name="visit_driver_here">Driver live location</string>
     <string name="visit_updated">Updated %1$s</string>
-    <string name="visit_stale_location">Location last updated %1$s</string>
     <string name="visit_open_map">Open in Maps</string>
 
     <string name="care_badge">Caregiver safe-arrival pass</string>
@@ -1463,7 +1413,6 @@
     <string name="notif_pref_telegram_open_bot">Open @%1$s</string>
     <string name="notif_pref_telegram_test">Send test message</string>
     <string name="notif_pref_telegram_test_sent">Test Telegram message sent</string>
-    <string name="notif_pref_telegram_test_failed">Could not deliver Telegram test message</string>
     <string name="notif_pref_telegram_disconnect">Disconnect</string>
     <string name="notif_pref_telegram_disconnected">Telegram disconnected</string>
     <string name="notif_pref_telegram_not_configured">Telegram bot is not configured on this server.</string>
@@ -1472,7 +1421,6 @@
     <string name="notif_pref_push_test">Send test web push</string>
     <string name="notif_pref_push_test_sent">Test push sent (%1$d/%2$d delivered)</string>
     <string name="notif_pref_push_test_zero">No web push devices could be reached.</string>
-    <string name="notif_pref_push_test_failed">Test push failed</string>
     <string name="notif_pref_push_device_web">Web</string>
     <string name="notif_pref_push_device_mobile">Mobile</string>
     <string name="notif_pref_push_remove">Remove</string>
@@ -1529,12 +1477,6 @@
 
     <string name="profile_family_and_proxy">Family &amp; proxy riders</string>
     <string name="profile_family_and_proxy_desc">Family circle, invites, and saved proxy riders</string>
-    <string name="profile_my_report">Activity report &amp; badges</string>
-    <string name="profile_my_reimbursements">My reimbursements</string>
-    <string name="profile_my_settlements">Cost settlements</string>
-    <string name="profile_help_center">Help &amp; guides</string>
-    <string name="profile_admin_console">Administration console</string>
-    <string name="profile_admin_console_desc">Dashboard, audit log, roles, settings, and reports</string>
     <string name="profile_section_legal">Legal &amp; Notices</string>
     <string name="profile_licenses">Open-source licences</string>
 
@@ -1580,7 +1522,6 @@
     <string name="event_form_save_draft">Save as draft</string>
     <string name="event_form_save_publish">Save &amp; publish</string>
     <string name="event_form_save">Save changes</string>
-    <string name="event_form_saved">Event saved</string>
     <string name="event_form_group_required">Select at least one audience group.</string>
     <string name="event_form_datetime_invalid">Enter valid date (YYYY-MM-DD) and time (HH:MM).</string>
 
@@ -1772,7 +1713,6 @@
     <string name="settlement_qr_ready">Payment QR attached</string>
     <string name="settlement_participants_section">Participants</string>
     <string name="settlement_revision_reason">Reason for editing published bill</string>
-    <string name="settlement_total_preview">Net %1$s across %2$d member(s)</string>
     <string name="settlement_save_draft">Save draft</string>
     <string name="settlement_save_changes">Save changes</string>
     <string name="settlement_form_required">Please fill title, at least one valid expense item, and select participants.</string>
@@ -1840,10 +1780,8 @@
     <string name="help_guides_empty">No guides yet</string>
     <string name="help_tickets_empty">No help requests</string>
     <string name="help_guide_draft">Draft</string>
-    <string name="help_guide_steps_count">%1$d steps</string>
     <string name="help_guide_new">New guide</string>
     <string name="help_guide_edit">Edit guide</string>
-    <string name="help_guide_step_title">Step %1$d · %2$s</string>
     <string name="help_guide_open_link">Open page</string>
     <string name="help_feedback_prompt">Was this guide helpful?</string>
     <string name="help_feedback_yes">Yes</string>
@@ -1919,7 +1857,6 @@
     <string name="admin_reports_total_rides">Total requests</string>
     <string name="admin_reports_completed">Completed</string>
     <string name="admin_reports_unfilled">Unfilled</string>
-    <string name="admin_reports_fulfillment">Fulfillment rate</string>
     <string name="admin_reports_events_count">Events</string>
     <string name="admin_reports_going_attended">Attended / Going</string>
     <string name="admin_reports_attendance_rate">Attendance rate</string>
@@ -1942,9 +1879,7 @@
     <string name="traffic_fare_export_csv">Export CSV</string>
     <string name="traffic_fare_import_action">Import CSV/XLSX</string>
     <string name="traffic_fare_import_title">Import Area Fares</string>
-    <string name="traffic_fare_import_summary">New: %1$d · Update: %2$d · Unchanged: %3$d · Skipped: %4$d</string>
     <string name="traffic_fare_import_create_areas">Create missing areas (%1$s)</string>
-    <string name="traffic_fare_import_issues_title">Fix %1$d issue(s) before applying</string>
     <string name="traffic_fare_import_apply">Apply %1$d fare(s)</string>
     <string name="traffic_fare_import_done">Imported %1$d new and %2$d updated fare(s).</string>
     <string name="traffic_fare_import_err_xls">Legacy .xls files are not supported. Save as .xlsx or .csv first.</string>
@@ -1959,6 +1894,7 @@
     <string name="admin_kpi_changes">Needs attention</string>
     <string name="admin_queue_section">Work Queue</string>
     <string name="admin_q_no_driver">Pickups without a driver</string>
+    <string name="admin_q_assign">Assign drivers</string>
     <string name="admin_q_approve">Rides awaiting approval</string>
     <string name="admin_q_attention">Rides needing attention</string>
     <string name="admin_q_help">Open help tickets</string>
@@ -1976,7 +1912,6 @@
     <string name="roles_title">Roles &amp; Permissions</string>
     <string name="roles_new_role">New role</string>
     <string name="roles_everyone">Everyone</string>
-    <string name="roles_member_count">%1$d member(s)</string>
     <string name="roles_everyone_hint">Held by every active member automatically.</string>
     <string name="roles_fixed_hint">Superadmin always holds every permission and cannot be edited.</string>
     <string name="roles_read_only">You have read-only access to roles.</string>
@@ -2062,7 +1997,6 @@
     <string name="settings_empty_groups">No groups configured yet.</string>
     <string name="settings_all_members">All members</string>
     <string name="settings_visitor_pill">Visitors</string>
-    <string name="settings_member_count">%1$d member(s)</string>
     <string name="settings_members_btn">Members</string>
     <string name="settings_group_members_title">%1$s (%2$d selected)</string>
     <string name="settings_delete_group_confirm">Delete group \"%1$s\"?</string>
@@ -2084,7 +2018,7 @@
     <string name="settings_reveal_secret">Toggle visibility</string>
     <string name="settings_select_all">Select all</string>
     <string name="settings_clear_all">Clear</string>
-    <string name="settings_delivery_ok">%1$d ok</string>
+    <string name="settings_delivery_ok">%1$d OK</string>
     <string name="settings_delivery_queue">%1$d queued</string>
     <string name="settings_delivery_fail">%1$d failed</string>
     <string name="settlement_copy_account">Copy</string>
@@ -2204,7 +2138,6 @@
     <string name="common_save_qr">Save QR</string>
     <string name="common_saved_gallery">Saved to gallery</string>
     <string name="common_save_failed">Could not save image</string>
-    <string name="common_copy_failed">Could not copy to clipboard</string>
     <string name="common_discard_changes">Discard unsaved changes?</string>
     <string name="common_discard_changes_body">You have unsaved edits that will be lost if you leave.</string>
     <string name="common_discard">Discard</string>
@@ -2267,4 +2200,38 @@
     <string name="admin_reports_no_members">No matching members</string>
     <string name="profile_backup_codes_ack">I have saved these codes in a secure place</string>
     <string name="profile_backup_codes_copied_inline">Copied ✓</string>
+    <string name="profile_export_data_btn">Export my personal data (JSON)</string>
+    <string name="profile_export_data_done">Personal data export ready</string>
+    <string name="settings_inactive_account_retention">Inactive account anonymisation (days)</string>
+    <string name="settings_ride_history_retention">Ride address scrubbing (days)</string>
+    <string name="settings_retention_hint">0 = disabled, or 90–3650 days</string>
+    <string name="traffic_unmatched_24h_title">%1$d unmatched rides within 24 hours</string>
+    <string name="traffic_unmatched_24h_no_group">General</string>
+    <string name="settings_fcm_title">Direct FCM (Android)</string>
+    <string name="settings_fcm_json">FCM service-account JSON</string>
+    <string name="settings_apns_title">Direct APNs HTTP/2 (iOS)</string>
+    <string name="settings_apns_key_id">APNs Key ID</string>
+    <string name="settings_apns_team_id">Apple Team ID</string>
+    <string name="settings_apns_bundle_id">iOS Bundle ID</string>
+    <string name="settings_apns_key_p8">APNs .p8 private key</string>
+    <string name="settings_apns_use_sandbox">Use APNs Sandbox</string>
+    <string name="settings_apns_clear">Clear APNs credentials</string>
+    <string name="login_google_btn">Continue with Google</string>
+    <string name="login_google_totp_title">Complete Google 2FA</string>
+    <string name="login_google_totp_desc">Enter your 6-digit authenticator code or backup code to finish Google sign-in.</string>
+    <string name="login_google_totp_submit">Verify &amp; sign in</string>
+    <string name="google_err_cancelled">Google sign-in was cancelled.</string>
+    <string name="google_err_failed">Google verification failed or expired. Please try again.</string>
+    <string name="google_err_not_member">This Google account is not registered as a Grace Ride member.</string>
+    <string name="google_err_not_verified">Verify your Google account in Profile → Account Security before signing in with Google.</string>
+    <string name="google_err_email_mismatch">The selected Google account email does not match your Grace Ride email.</string>
+    <string name="google_err_already_linked">This Google account is already linked to another member.</string>
+    <string name="profile_google_title">Google Account</string>
+    <string name="profile_google_linked_desc">Verified as %1$s for Google sign-in.</string>
+    <string name="profile_google_unlinked_desc">Link your registered Google email so you can sign in with Google from this device.</string>
+    <string name="profile_google_link_btn">Verify &amp; link Google</string>
+    <string name="profile_google_unlink_btn">Unlink Google</string>
+    <string name="profile_google_unlink_confirm">Disconnect your linked Google account?</string>
+    <string name="profile_google_linked_msg">Google account linked</string>
+    <string name="profile_google_unlinked_msg">Google account unlinked</string>
 </resources>

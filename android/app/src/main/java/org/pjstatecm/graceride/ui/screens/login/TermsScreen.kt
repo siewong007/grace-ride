@@ -87,6 +87,7 @@ fun TermsScreen(
         R.string.terms_see_title to R.string.terms_see_body,
         R.string.terms_third_title to R.string.terms_third_body,
         R.string.terms_external_title to R.string.terms_external_body,
+        R.string.terms_security_title to R.string.terms_security_body,
         R.string.terms_retention_title to R.string.terms_retention_body,
         R.string.terms_rights_title to R.string.terms_rights_body,
         R.string.terms_drivers_title to R.string.terms_drivers_body,

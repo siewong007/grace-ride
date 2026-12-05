@@ -65,6 +65,23 @@ data class AdminDashboardStatsDto(
     @SerialName("pending_ride_drafts") val pendingRideDrafts: Long = 0,
     @SerialName("my_returned_plan_drafts") val myReturnedPlanDrafts: Long = 0,
     @SerialName("my_returned_ride_drafts") val myReturnedRideDrafts: Long = 0,
+    @SerialName("unmatched_24h_total") val unmatched24hTotal: Long = 0,
+    @SerialName("unmatched_24h_by_group") val unmatched24hByGroup: List<Unmatched24hGroupDto> = emptyList(),
+)
+
+@Serializable
+data class Unmatched24hGroupDto(
+    @SerialName("group_id") val groupId: Long? = null,
+    @SerialName("group_name") val groupName: String = "",
+    val count: Long = 0,
+    @SerialName("earliest_pickup_at") val earliestPickupAt: String? = null,
+    @SerialName("event_ids") val eventIds: List<Long> = emptyList(),
+)
+
+@Serializable
+data class Unmatched24hDto(
+    val total: Long = 0,
+    @SerialName("by_group") val byGroup: List<Unmatched24hGroupDto> = emptyList(),
 )
 
 @Serializable

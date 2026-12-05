@@ -389,7 +389,8 @@ fun RideDetailScreen(
                                     Modifier.padding(Spacing.sm),
                                     verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 ) {
-                                    val pickupLabel = ride.area.name + (ride.pickupAddress?.let { " — $it" } ?: "")
+                                    val pickupLabel = org.pjstatecm.graceride.domain.RideDisplay.pickupLabel(ride)
+                                    val destinationLabel = org.pjstatecm.graceride.domain.RideDisplay.destinationLabel(ride)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -420,7 +421,7 @@ fun RideDetailScreen(
                                             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
                                         ) {
                                             InfoRow(stringResource(R.string.ride_pickup), pickupLabel)
-                                            InfoRow(stringResource(R.string.ride_destination), ride.destination)
+                                            InfoRow(stringResource(R.string.ride_destination), destinationLabel)
                                         }
                                     }
                                     val mapQuery = ride.pickupAddress?.takeIf {

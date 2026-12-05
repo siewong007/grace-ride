@@ -106,6 +106,8 @@ data class Me(
     @SerialName("whatsapp_opt_in") val whatsappOptIn: Boolean = false,
     @SerialName("badges_opt_out") val badgesOptOut: Boolean = false,
     @SerialName("readiness_prompt_mins") val readinessPromptMins: Int? = null,
+    @SerialName("google_verified") val googleVerified: Boolean = false,
+    @SerialName("google_email") val googleEmail: String? = null,
 ) {
     fun can(page: String, act: String = "view"): Boolean = permissions.contains("$page.$act")
 
@@ -529,6 +531,16 @@ data class NotificationActionResp(
 data class ReadAllReq(val category: String? = null)
 
 @Serializable
+data class ReadPathReq(val path: String)
+
+@Serializable
+data class ReadPathResp(
+    val ok: Boolean = true,
+    val changed: Boolean = false,
+    val unread: Int = 0,
+)
+
+@Serializable
 data class NotificationPrefsDto(
     @SerialName("push_opt_in") val pushOptIn: Boolean = true,
     @SerialName("whatsapp_opt_in") val whatsappOptIn: Boolean = false,
@@ -922,4 +934,50 @@ data class ExtractRefReq(val text: String? = null)
 data class ExtractRefResp(
     val ref: String = "",
     val candidates: List<String> = emptyList(),
+)
+
+@Serializable
+data class GoogleConfigDto(
+    val enabled: Boolean = false,
+)
+
+@Serializable
+data class GoogleStartReq(
+    val purpose: String = "login",
+    val email: String? = null,
+    val client: String? = null,
+    val redirect: String? = null,
+)
+
+@Serializable
+data class GoogleLinkStartReq(
+    val client: String? = null,
+    val redirect: String? = null,
+)
+
+@Serializable
+data class GoogleStartResp(
+    val url: String = "",
+    @SerialName("native_verifier") val nativeVerifier: String? = null,
+)
+
+@Serializable
+data class GoogleNativeExchangeReq(
+    val exchange: String,
+    val native_verifier: String,
+)
+
+@Serializable
+data class GoogleNativeExchangeResp(
+    val ok: Boolean = true,
+    @SerialName("mfa_required") val mfaRequired: Boolean = false,
+    @SerialName("challenge_id") val challengeId: String? = null,
+    val linked: Boolean = false,
+    @SerialName("google_email") val googleEmail: String? = null,
+)
+
+@Serializable
+data class GoogleTotpCompleteReq(
+    val code: String,
+    val challenge_id: String? = null,
 )

@@ -20,6 +20,13 @@ import org.pjstatecm.graceride.data.api.BiometricLoginStartReq
 import org.pjstatecm.graceride.data.api.BiometricReauthStartReq
 import org.pjstatecm.graceride.data.api.BiometricRegisterFinishReq
 import org.pjstatecm.graceride.data.api.DevUser
+import org.pjstatecm.graceride.data.api.GoogleConfigDto
+import org.pjstatecm.graceride.data.api.GoogleLinkStartReq
+import org.pjstatecm.graceride.data.api.GoogleNativeExchangeReq
+import org.pjstatecm.graceride.data.api.GoogleNativeExchangeResp
+import org.pjstatecm.graceride.data.api.GoogleStartReq
+import org.pjstatecm.graceride.data.api.GoogleStartResp
+import org.pjstatecm.graceride.data.api.GoogleTotpCompleteReq
 import org.pjstatecm.graceride.data.api.LogoutReq
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.OkResponse
@@ -37,6 +44,7 @@ import org.pjstatecm.graceride.data.api.apiJson
 import org.pjstatecm.graceride.data.session.OfflineSnapshotStore
 import org.pjstatecm.graceride.data.session.PersistentCookieJar
 import org.pjstatecm.graceride.data.session.SecureStore
+import org.pjstatecm.graceride.notifications.PushTokenRegistrar
 import org.pjstatecm.graceride.platform.BiometricAuthManager
 import org.pjstatecm.graceride.platform.BiometricSignResult
 
@@ -96,10 +104,15 @@ class AuthRepository(
     internal fun cachedMemberId(): Long? = loadCachedMe()?.id
 
     private fun isCachedIdleExpired(m: Me): Boolean {
-        val effectiveMins = when {
+        val rawMins = when {
             m.autoLockMins > 0 -> m.autoLockMins
             m.autoLockMins == 0 -> m.sessionTimeoutMins
             else -> 0
+        }
+        val effectiveMins = if (m.privileged) {
+            if (rawMins <= 0) 60 else rawMins.coerceAtMost(60)
+        } else {
+            rawMins
         }
         val hasUnlockMethod = m.passkeyCount > 0 || m.biometricCount > 0 || m.totpEnabled || m.devMode
         if (effectiveMins <= 0 || m.status != "active" || !hasUnlockMethod) return false
@@ -209,6 +222,14 @@ class AuthRepository(
         }
     }
 
+    fun onTermsRequired() {
+        val m = me?.copy(termsAccepted = false)
+        if (m != null) {
+            cacheMe(m)
+            _state.value = AuthState.SignedIn(m)
+        }
+    }
+
     fun updateUnread(count: Int) {
         val safe = count.coerceAtLeast(0)
         when (val s = _state.value) {
@@ -243,6 +264,105 @@ class AuthRepository(
 
     suspend fun turnstileConfig(): TurnstileConfigDto =
         apiCall(bus) { api.turnstileConfig() }
+
+    suspend fun googleConfig(): GoogleConfigDto =
+        apiCall(bus) { api.googleConfig() }
+
+    suspend fun startNativeGoogleLogin(email: String? = null): GoogleStartResp {
+        val resp = apiCall(bus) {
+            api.googleStart(
+                GoogleStartReq(
+                    purpose = "login",
+                    email = email?.trim()?.ifBlank { null },
+                    client = "native",
+                )
+            )
+        }
+        val verifier = resp.nativeVerifier?.trim().orEmpty()
+        if (verifier.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                store?.putString(GOOGLE_NATIVE_VERIFIER_KEY, verifier)
+            }
+        }
+        return resp
+    }
+
+    suspend fun startNativeGoogleLink(): GoogleStartResp {
+        val resp = apiCall(bus) {
+            api.googleLinkStart(GoogleLinkStartReq(client = "native"))
+        }
+        val verifier = resp.nativeVerifier?.trim().orEmpty()
+        if (verifier.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                store?.putString(GOOGLE_NATIVE_VERIFIER_KEY, verifier)
+            }
+        }
+        return resp
+    }
+
+    suspend fun exchangeNativeGoogle(exchange: String): GoogleNativeExchangeResp {
+        val verifier = withContext(Dispatchers.IO) {
+            val saved = store?.getString(GOOGLE_NATIVE_VERIFIER_KEY).orEmpty()
+            store?.remove(GOOGLE_NATIVE_VERIFIER_KEY)
+            saved
+        }
+        if (verifier.isBlank()) {
+            throw ApiException(0, "GOOGLE_AUTH_FAILED", "Google sign-in session expired. Please try again.")
+        }
+        val res = apiCall(bus) {
+            api.googleNativeExchange(
+                GoogleNativeExchangeReq(
+                    exchange = exchange.trim(),
+                    native_verifier = verifier,
+                )
+            )
+        }
+        if (res.linked || !res.mfaRequired) {
+            biometric?.markAppUnlocked()
+            withContext(NonCancellable) {
+                refresh(throwOnError = !res.linked)
+                if (!res.linked) {
+                    me?.let { m ->
+                        withContext(Dispatchers.IO) {
+                            biometric?.clearStaleEnrollmentIfOtherUser(m.id)
+                            biometric?.offerOptInIfEligible(m.id)
+                        }
+                    }
+                }
+            }
+        }
+        return res
+    }
+
+    suspend fun completeGoogleTotp(code: String, challengeId: String?) {
+        apiCall(bus) {
+            api.googleTotpComplete(
+                GoogleTotpCompleteReq(
+                    code = code.trim(),
+                    challenge_id = challengeId?.trim()?.ifBlank { null },
+                )
+            )
+        }
+        biometric?.markAppUnlocked()
+        withContext(NonCancellable) {
+            refresh(throwOnError = true)
+            me?.let { m ->
+                withContext(Dispatchers.IO) {
+                    biometric?.clearStaleEnrollmentIfOtherUser(m.id)
+                    biometric?.offerOptInIfEligible(m.id)
+                }
+            }
+        }
+    }
+
+    suspend fun unlinkGoogle() {
+        apiCall(bus) { api.googleUnlink() }
+        refresh(throwOnError = false)
+    }
+
+    fun clearPendingGoogleVerifier() {
+        store?.remove(GOOGLE_NATIVE_VERIFIER_KEY)
+    }
 
     suspend fun passkeyLoginStart(email: String, turnstileToken: String? = null): PasskeyStart =
         apiCall(bus) { api.passkeyLoginStart(PasskeyStartReq(email.trim(), turnstileToken)) }
@@ -535,13 +655,17 @@ class AuthRepository(
 
     suspend fun logout(mobileToken: String? = null) {
         withContext(NonCancellable + Dispatchers.IO) {
+            val resolvedToken = mobileToken?.takeIf { it.isNotBlank() }
+                ?: PushTokenRegistrar.currentToken(store)
             try {
                 apiCall(bus) {
-                    api.logout(LogoutReq(mobile_token = mobileToken?.takeIf { it.isNotBlank() }))
+                    api.logout(LogoutReq(mobile_token = resolvedToken))
                 }
             } catch (_: ApiException) {
                 // Even if the server call fails, drop the local credential.
             } finally {
+                PushTokenRegistrar.clearStoredToken(store)
+                clearPendingGoogleVerifier()
                 clearLocalSessionIfNeeded(preserveVisitCookies = false)
             }
         }
@@ -598,6 +722,7 @@ class AuthRepository(
         private const val CACHED_ME_KEY = "cached_me_v1"
         private const val CACHED_ME_AT_KEY = "cached_me_at_ms"
         private const val HIDE_LOCK_DETAILS_KEY = "notif_hide_lock_details"
+        private const val GOOGLE_NATIVE_VERIFIER_KEY = "google_native_verifier_v1"
         const val NOTIF_PREFS_KEY = "notif_prefs_v1"
 
         fun defaultBiometricDeviceLabel(): String {

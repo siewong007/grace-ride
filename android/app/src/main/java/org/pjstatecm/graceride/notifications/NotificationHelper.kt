@@ -259,6 +259,7 @@ object NotificationHelper {
             .setPriority(priorityFor(channelId))
             .setGroup(GROUP_NOTIFICATIONS)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_NOTIF_LINK, link) })
 
         if (createdMs != null) {
             builder.setWhen(createdMs).setShowWhen(true)
@@ -444,6 +445,50 @@ object NotificationHelper {
         }.getOrDefault(0)
         if (childCount < 2) {
             runCatching { NotificationManagerCompat.from(context).cancel(GROUP_SUMMARY_ID) }
+        }
+    }
+
+    private fun normalizeEntityPath(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        val noQuery = trimmed.substringBefore('?').substringBefore('#')
+        return if (noQuery.length > 1) noQuery.trimEnd('/') else noQuery
+    }
+
+    /** Cancel any active OS tray notifications whose stored [EXTRA_NOTIF_LINK] matches [rawPath]. */
+    fun cancelForPath(context: Context, rawPath: String) {
+        val target = normalizeEntityPath(rawPath)
+        if (target.isEmpty() || target == "/") return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val compat = NotificationManagerCompat.from(context)
+        var cancelledAny = false
+        runCatching {
+            nm.activeNotifications.forEach { sbn ->
+                if (sbn.id == GROUP_SUMMARY_ID) return@forEach
+                val ch = sbn.notification.channelId
+                if (ch == CHANNEL_LIVE_LOCATION) return@forEach
+                val notifLink = normalizeEntityPath(sbn.notification.extras?.getString(EXTRA_NOTIF_LINK))
+                if (notifLink == target || (notifLink.startsWith("$target/") && target.count { it == '/' } >= 2)) {
+                    compat.cancel(sbn.id)
+                    cancelledAny = true
+                }
+            }
+        }
+        if (cancelledAny) {
+            reconcileGroupSummary(context)
+        }
+    }
+
+    /** Clear all Grace Ride notification tray items except active live-trip foreground alerts. */
+    fun cancelAllUserNotifications(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val compat = NotificationManagerCompat.from(context)
+        runCatching {
+            nm.activeNotifications.forEach { sbn ->
+                if (sbn.notification.channelId != CHANNEL_LIVE_LOCATION) {
+                    compat.cancel(sbn.id)
+                }
+            }
+            compat.cancel(GROUP_SUMMARY_ID)
         }
     }
 }

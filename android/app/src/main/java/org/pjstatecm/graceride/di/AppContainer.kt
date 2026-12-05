@@ -224,6 +224,27 @@ class AppContainer internal constructor(
     )
     val autoArriveGate: StateFlow<Boolean> = _autoArriveGate.asStateFlow()
 
+    data class GoogleNativeCallback(
+        val exchange: String?,
+        val error: String?,
+    )
+
+    private val _pendingGoogleCallback = MutableStateFlow<GoogleNativeCallback?>(null)
+    val pendingGoogleCallback: StateFlow<GoogleNativeCallback?> = _pendingGoogleCallback.asStateFlow()
+
+    fun onGoogleCallback(exchange: String?, error: String?) {
+        _pendingGoogleCallback.value = GoogleNativeCallback(
+            exchange = exchange?.trim()?.takeIf { it.isNotEmpty() },
+            error = error?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    fun consumeGoogleCallback(): GoogleNativeCallback? {
+        val current = _pendingGoogleCallback.value
+        _pendingGoogleCallback.value = null
+        return current
+    }
+
     /** Toggle automatic gate-arrival alert within ~80 m during active driver trips. */
     fun setAutoArriveGate(enabled: Boolean) {
         if (uiPrefs != null) {
@@ -498,6 +519,7 @@ class AppContainer internal constructor(
                         auth.onLocked()
                     }
                     org.pjstatecm.graceride.data.api.AuthEvent.Pending -> auth.onPending()
+                    org.pjstatecm.graceride.data.api.AuthEvent.TermsRequired -> auth.onTermsRequired()
                 }
             }
         }
