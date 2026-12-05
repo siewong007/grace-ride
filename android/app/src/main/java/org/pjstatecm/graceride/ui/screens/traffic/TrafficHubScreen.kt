@@ -17,6 +17,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +52,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
@@ -94,6 +98,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.pluralStringResource
@@ -370,58 +375,127 @@ fun TrafficHubScreen(
                 fadeOut(tween(80))
             }
 
-            AnimatedVisibility(visible = pendingBannerCounts != null, enter = bannerEnter, exit = bannerExit) {
-                lastPendingBannerCounts?.let { (planCnt, rideCnt) ->
-                    Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
-                        CalloutBanner(
-                            icon = Icons.Outlined.EditNote,
-                            text = stringResource(R.string.traffic_banner_pending_lead, planCnt, rideCnt),
-                            containerColor = statusColors.warningSoft,
-                            contentColor = statusColors.warning,
-                            actionLabel = stringResource(R.string.traffic_review_now),
-                            onAction = { vm.jumpToPendingReview(isLead = true) },
-                        )
-                    }
-                }
-            }
-            AnimatedVisibility(visible = returnedBannerCounts != null, enter = bannerEnter, exit = bannerExit) {
-                lastReturnedBannerCounts?.let { (planCnt, rideCnt) ->
-                    Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
-                        CalloutBanner(
-                            icon = Icons.Outlined.WarningAmber,
-                            text = stringResource(R.string.traffic_banner_returned, planCnt, rideCnt),
-                            containerColor = statusColors.infoSoft,
-                            contentColor = statusColors.info,
-                            actionLabel = stringResource(R.string.traffic_review_now),
-                            onAction = { vm.jumpToReturnedDrafts() },
-                        )
-                    }
-                }
-            }
             val unmatched24h = state.unmatched24h
+            val showUnmatched24h = currentMe?.can("admin_rides") == true && (unmatched24h?.total ?: 0L) > 0L
+            val activeAlertCount =
+                (if (pendingBannerCounts != null) 1 else 0) +
+                    (if (returnedBannerCounts != null) 1 else 0) +
+                    (if (showUnmatched24h) 1 else 0)
+            var alertsExpanded by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(state.tab) { alertsExpanded = false }
+            val collapseAlerts = shouldCollapseTrafficAlerts(activeAlertCount, state.tab)
+
+            if (activeAlertCount > 0 && collapseAlerts) {
+                Surface(
+                    color = statusColors.warningSoft,
+                    contentColor = statusColors.warning,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.xxs)
+                        .defaultMinSize(minHeight = 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { alertsExpanded = !alertsExpanded },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Spacing.sm, vertical = Spacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Icon(
+                            Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.traffic_alerts_summary, activeAlertCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (alertsExpanded) R.string.common_show_less else R.string.traffic_alerts_show,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Icon(
+                                imageVector = if (alertsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(
-                visible = currentMe?.can("admin_rides") == true && (unmatched24h?.total ?: 0L) > 0L,
+                visible = activeAlertCount > 0 && (!collapseAlerts || alertsExpanded),
                 enter = bannerEnter,
                 exit = bannerExit,
             ) {
-                if (unmatched24h != null && unmatched24h.total > 0L) {
-                    val noGroupLabel = stringResource(R.string.traffic_unmatched_24h_no_group)
-                    val summary = unmatched24h.byGroup.joinToString(" · ") { g ->
-                        "${g.groupName.ifBlank { noGroupLabel }}: ${g.count}"
+                Column(Modifier.fillMaxWidth()) {
+                    if (pendingBannerCounts != null) {
+                        lastPendingBannerCounts?.let { (planCnt, rideCnt) ->
+                            Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
+                                CalloutBanner(
+                                    icon = Icons.Outlined.EditNote,
+                                    text = stringResource(R.string.traffic_banner_pending_lead, planCnt, rideCnt),
+                                    containerColor = statusColors.warningSoft,
+                                    contentColor = statusColors.warning,
+                                    actionLabel = stringResource(R.string.traffic_review_now),
+                                    onAction = {
+                                        alertsExpanded = false
+                                        vm.jumpToPendingReview(isLead = true)
+                                    },
+                                )
+                            }
+                        }
                     }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
-                        CalloutBanner(
-                            icon = Icons.Outlined.WarningAmber,
-                            text = stringResource(R.string.traffic_unmatched_24h_title, unmatched24h.total) +
-                                if (summary.isNotEmpty()) "\n$summary" else "",
-                            containerColor = statusColors.warningSoft,
-                            contentColor = statusColors.warning,
-                            actionLabel = stringResource(R.string.admin_q_assign),
-                            onAction = {
-                                vm.setTab("rides")
-                                vm.applyRidesFilters(status = "pending_driver")
-                            },
-                        )
+                    if (returnedBannerCounts != null) {
+                        lastReturnedBannerCounts?.let { (planCnt, rideCnt) ->
+                            Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
+                                CalloutBanner(
+                                    icon = Icons.Outlined.WarningAmber,
+                                    text = stringResource(R.string.traffic_banner_returned, planCnt, rideCnt),
+                                    containerColor = statusColors.infoSoft,
+                                    contentColor = statusColors.info,
+                                    actionLabel = stringResource(R.string.traffic_review_now),
+                                    onAction = {
+                                        alertsExpanded = false
+                                        vm.jumpToReturnedDrafts()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (showUnmatched24h && unmatched24h != null && unmatched24h.total > 0L) {
+                        val noGroupLabel = stringResource(R.string.traffic_unmatched_24h_no_group)
+                        val summary = unmatched24h.byGroup.joinToString(" · ") { g ->
+                            "${g.groupName.ifBlank { noGroupLabel }}: ${g.count}"
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = Spacing.xxs)) {
+                            CalloutBanner(
+                                icon = Icons.Outlined.WarningAmber,
+                                text = stringResource(R.string.traffic_unmatched_24h_title, unmatched24h.total) +
+                                    if (summary.isNotEmpty()) "\n$summary" else "",
+                                containerColor = statusColors.warningSoft,
+                                contentColor = statusColors.warning,
+                                actionLabel = stringResource(R.string.admin_q_assign),
+                                onAction = {
+                                    alertsExpanded = false
+                                    vm.setTab("rides")
+                                    vm.applyRidesFilters(status = "pending_driver")
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1590,7 +1664,7 @@ private fun AdminRideCard(
                             }
                         }
                     }
-                    if (ride.driver != null || (ride.status != "pending_driver" && ride.status != "requested")) {
+                    if (shouldShowTrafficRideDriverBadge(ride.driver != null, ride.status)) {
                         SmallBadgePill(
                             ride.driver?.name ?: stringResource(R.string.ride_status_pending_driver),
                             if (ride.driver != null) MaterialTheme.colorScheme.primaryContainer else c.warningSoft,
@@ -2015,3 +2089,19 @@ internal fun rideDraftActionLabel(action: String): String = when (action) {
     "reimbursement_excluded" -> stringResource(R.string.ride_draft_action_reimb_excluded)
     else -> action
 }
+
+internal fun shouldShowTrafficRideDriverBadge(hasDriver: Boolean, status: String): Boolean {
+    if (hasDriver) return true
+    return status !in setOf(
+        "pending_driver",
+        "requested",
+        "cancelled",
+        "completed",
+        "alt_transport",
+        "no_show",
+        "rejected",
+    )
+}
+
+internal fun shouldCollapseTrafficAlerts(alertCount: Int, tab: String): Boolean =
+    alertCount >= 2 || (alertCount >= 1 && tab in setOf("live", "areas"))

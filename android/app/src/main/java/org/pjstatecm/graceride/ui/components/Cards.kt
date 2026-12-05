@@ -521,14 +521,16 @@ fun EventCard(
                         }
                     }
                     spotsToShow?.let { spots ->
-                        val lowSpots = spots in 1L..5L
+                        val isFull = spots <= 0L
+                        val highlightWarning = isFull || spots in 1L..5L
                         Surface(
-                            color = if (lowSpots) c.warningSoft else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (lowSpots) c.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (highlightWarning) c.warningSoft else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (highlightWarning) c.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                             shape = CircleShape,
                         ) {
                             Text(
-                                stringResource(R.string.event_spots_left, spots),
+                                if (isFull) stringResource(R.string.event_full)
+                                else stringResource(R.string.event_spots_left, spots),
                                 style = MaterialTheme.typography.labelMedium.tabular(),
                                 modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
                             )

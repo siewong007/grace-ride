@@ -609,7 +609,6 @@
     <string name="profile_phone_not_set">未填写手机号</string>
     <string name="home_quick_rides">我的行程</string>
     <string name="home_quick_costs">分摊费用</string>
-    <string name="home_quick_addresses">常用地址</string>
     <string name="home_action_respond">已匹配司机 — 点击确认或婉拒</string>
     <string name="home_action_readiness">点击更新您的上车准备状态</string>
     <string name="common_read_more">展开全文</string>
@@ -2226,4 +2225,6 @@
     <string name="profile_google_unlink_confirm">确定要解除已绑定的 Google 账号吗？</string>
     <string name="profile_google_linked_msg">已绑定 Google 账号</string>
     <string name="profile_google_unlinked_msg">已解除绑定 Google 账号</string>
+    <string name="traffic_alerts_summary">%1$d 项交通提醒</string>
+    <string name="traffic_alerts_show">展开</string>
 </resources>

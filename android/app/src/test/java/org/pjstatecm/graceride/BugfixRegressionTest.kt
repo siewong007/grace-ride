@@ -38,11 +38,14 @@ import org.pjstatecm.graceride.platform.parseCheckinInput
 import org.pjstatecm.graceride.ui.NotifDestination
 import org.pjstatecm.graceride.ui.NotifLinkRouter
 import org.pjstatecm.graceride.ui.Routes
+import org.pjstatecm.graceride.ui.components.computeMapLabelOffsetX
 import org.pjstatecm.graceride.ui.screens.drive.DriveHubViewModel
 import org.pjstatecm.graceride.ui.screens.events.EventDetailViewModel
 import org.pjstatecm.graceride.ui.screens.home.shouldShowHomeOfflineBanner
 import org.pjstatecm.graceride.ui.screens.home.shouldShowHomeOfflineSnapshotBanner
 import org.pjstatecm.graceride.ui.screens.rides.RideDetailViewModel
+import org.pjstatecm.graceride.ui.screens.traffic.shouldCollapseTrafficAlerts
+import org.pjstatecm.graceride.ui.screens.traffic.shouldShowTrafficRideDriverBadge
 import org.pjstatecm.graceride.ui.screens.rides.RideNewViewModel
 import org.pjstatecm.graceride.ui.screens.rides.TripType
 import java.time.LocalDate
@@ -466,6 +469,64 @@ class BugfixRegressionTest {
             val totalBanners = (if (global) 1 else 0) + (if (gotOffline) 1 else 0) + (if (gotSnap) 1 else 0)
             val expectTotal = if (global || offline || snap != null) 1 else 0
             assertEquals("total($input)", expectTotal, totalBanners)
+        }
+    }
+
+    @Test
+    fun trafficRideDriverBadgeHiddenForTerminalAndWaitingStatuses() {
+        val statuses = listOf(
+            "pending_driver",
+            "requested",
+            "pending_approval",
+            "pending_driver_confirm",
+            "pending_passenger",
+            "confirmed",
+            "in_progress",
+            "completed",
+            "alt_transport",
+            "no_show",
+            "cancelled",
+            "rejected",
+        )
+        for (status in statuses) {
+            assertTrue("hasDriver=true should always render badge ($status)", shouldShowTrafficRideDriverBadge(true, status))
+            val expectedNoDriver = status !in setOf(
+                "pending_driver",
+                "requested",
+                "cancelled",
+                "completed",
+                "alt_transport",
+                "no_show",
+                "rejected",
+            )
+            assertEquals("hasDriver=false ($status)", expectedNoDriver, shouldShowTrafficRideDriverBadge(false, status))
+        }
+    }
+
+    @Test
+    fun mapLabelOffsetFlipsLeftNearRightEdgeAndClampsInNarrowViewport() {
+        val pinHalf = 28
+        val gap = 8
+        val pad = 12
+        // Normal placement to right of pin
+        assertEquals(136, computeMapLabelOffsetX(pinX = 100, pinHalfPx = pinHalf, labelWidthPx = 180, viewportWidthPx = 800, gapPx = gap, edgePadPx = pad))
+        // Pin near right edge: flips cleanly to left of pin
+        val flipped = computeMapLabelOffsetX(pinX = 720, pinHalfPx = pinHalf, labelWidthPx = 180, viewportWidthPx = 800, gapPx = gap, edgePadPx = pad)
+        assertEquals(720 - pinHalf - gap - 180, flipped)
+        assertTrue(flipped >= pad && flipped + 180 + pad <= 800)
+        // Narrow viewport where label doesn't fit on left or right cleanly: clamps within [pad, viewport - label - pad]
+        val clamped = computeMapLabelOffsetX(pinX = 120, pinHalfPx = pinHalf, labelWidthPx = 240, viewportWidthPx = 280, gapPx = gap, edgePadPx = pad)
+        assertTrue(clamped >= pad && clamped + 240 + pad <= 280)
+    }
+
+    @Test
+    fun trafficAlertsCollapseOnMultipleOrMapAreasTabs() {
+        val tabs = listOf("plans", "rides", "live", "areas")
+        for (alerts in 0..3) {
+            for (tab in tabs) {
+                val expected = alerts >= 2 || (alerts >= 1 && tab in setOf("live", "areas"))
+                assertEquals("alerts=$alerts tab=$tab", expected, shouldCollapseTrafficAlerts(alerts, tab))
+            }
         }
     }
 }

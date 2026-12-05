@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -495,6 +496,8 @@ fun GraceRideLiveMap(
         if (viewportSize.width > 0 && viewportSize.height > 0) {
             val density = LocalDensity.current
             val pinHalfPx = with(density) { 14.dp.roundToPx() }
+            val gapPx = with(density) { 4.dp.roundToPx() }
+            val edgePadPx = with(density) { 6.dp.roundToPx() }
             val halfW = viewportSize.width / 2.0
             val halfH = viewportSize.height / 2.0
             points.forEach { p ->
@@ -507,66 +510,79 @@ fun GraceRideLiveMap(
                         p.kind == MapMarkerKind.DEST -> AMBER_PIN
                         else -> GrSuccess
                     }
-                    Row(
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset { IntOffset(sx - pinHalfPx, sy - pinHalfPx) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            .offset { IntOffset(sx - pinHalfPx, sy - pinHalfPx) }
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(pinBg)
+                            .border(2.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(pinBg)
-                                .border(2.dp, Color.White, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when {
-                                !p.badge.isNullOrBlank() -> Text(
-                                    text = p.badge,
-                                    color = Color.White,
-                                    fontSize = with(density) { 11.dp.toSp() },
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                                p.kind == MapMarkerKind.CAR -> Icon(
-                                    Icons.Outlined.DirectionsCar,
-                                    contentDescription = p.label,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                p.kind == MapMarkerKind.DEST -> Icon(
-                                    Icons.Outlined.Flag,
-                                    contentDescription = p.label,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                else -> Box(
-                                    Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White),
-                                )
-                            }
+                        when {
+                            !p.badge.isNullOrBlank() -> Text(
+                                text = p.badge,
+                                color = Color.White,
+                                fontSize = with(density) { 11.dp.toSp() },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                            p.kind == MapMarkerKind.CAR -> Icon(
+                                Icons.Outlined.DirectionsCar,
+                                contentDescription = p.label,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            p.kind == MapMarkerKind.DEST -> Icon(
+                                Icons.Outlined.Flag,
+                                contentDescription = p.label,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            else -> Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White),
+                            )
                         }
-                        if (p.label.isNotBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                shape = RoundedCornerShape(6.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
-                            ) {
-                                Text(
-                                    text = p.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .widthIn(max = 128.dp)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
+                    }
+                    if (p.label.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shape = RoundedCornerShape(6.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    val x = computeMapLabelOffsetX(
+                                        pinX = sx,
+                                        pinHalfPx = pinHalfPx,
+                                        labelWidthPx = placeable.width,
+                                        viewportWidthPx = viewportSize.width,
+                                        gapPx = gapPx,
+                                        edgePadPx = edgePadPx,
+                                    )
+                                    val maxY = (viewportSize.height - placeable.height - edgePadPx)
+                                        .coerceAtLeast(edgePadPx)
+                                    val y = (sy - placeable.height / 2).coerceIn(edgePadPx, maxY)
+                                    layout(placeable.width, placeable.height) {
+                                        placeable.placeRelative(x, y)
+                                    }
+                                },
+                        ) {
+                            Text(
+                                text = p.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = 128.dp)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
                         }
                     }
                 }
@@ -686,4 +702,20 @@ fun GraceRideLiveMap(
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
+}
+
+internal fun computeMapLabelOffsetX(
+    pinX: Int,
+    pinHalfPx: Int,
+    labelWidthPx: Int,
+    viewportWidthPx: Int,
+    gapPx: Int,
+    edgePadPx: Int,
+): Int {
+    val rightX = pinX + pinHalfPx + gapPx
+    if (rightX + labelWidthPx + edgePadPx <= viewportWidthPx) return rightX
+    val leftX = pinX - pinHalfPx - gapPx - labelWidthPx
+    if (leftX >= edgePadPx) return leftX
+    val maxX = (viewportWidthPx - labelWidthPx - edgePadPx).coerceAtLeast(edgePadPx)
+    return rightX.coerceIn(edgePadPx, maxX)
 }

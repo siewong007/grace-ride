@@ -33,6 +33,7 @@ import org.pjstatecm.graceride.data.api.PlanRideDto
 import org.pjstatecm.graceride.data.api.PlanVehicleDto
 import org.pjstatecm.graceride.data.api.PlanVisitorDto
 import org.pjstatecm.graceride.data.api.Ride
+import java.util.concurrent.CopyOnWriteArrayList
 import org.pjstatecm.graceride.data.api.RideArea
 import org.pjstatecm.graceride.data.api.RideDraftInReq
 import org.pjstatecm.graceride.data.api.RideDriver
@@ -210,7 +211,7 @@ class TrafficAdminAndDraftsTest {
 
     @Test
     fun planTransportAcquiresLockStagesVisitorsAndSyncsBeforeApprove() = runBlocking {
-        val requests = mutableListOf<String>()
+        val requests = CopyOnWriteArrayList<String>()
         val draftLockedJson = """
             {"id":5,"event_id":9,"version":1,"label":"Plan A","status":"draft",
              "assignments":[{"ride_id":101,"driver_id":null}],
@@ -302,7 +303,7 @@ class TrafficAdminAndDraftsTest {
              "ride":{"id":77,"status":"confirmed","pickup_at":"2026-11-29 09:00:00","passenger_name":"Lee","area_name":"PJ"}}
         """.trimIndent()
 
-        val calls = mutableListOf<String>()
+        val calls = CopyOnWriteArrayList<String>()
         server.dispatcher = object : MockDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()

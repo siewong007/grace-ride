@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -221,7 +222,13 @@ fun AdminReportsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            val tabRowState = rememberLazyListState()
+            LaunchedEffect(state.tab, tabs) {
+                val idx = tabs.indexOfFirst { it.first == state.tab }
+                if (idx >= 0) tabRowState.animateScrollToItem(idx)
+            }
             LazyRow(
+                state = tabRowState,
                 contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = Spacing.xxs),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {

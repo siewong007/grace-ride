@@ -609,7 +609,6 @@
     <string name="profile_phone_not_set">Phone not set</string>
     <string name="home_quick_rides">Rides</string>
     <string name="home_quick_costs">Costs</string>
-    <string name="home_quick_addresses">Addresses</string>
     <string name="home_action_respond">Driver matched — tap to confirm or decline</string>
     <string name="home_action_readiness">Tap to update your pickup readiness</string>
     <string name="common_read_more">Read more</string>
@@ -2234,4 +2233,6 @@
     <string name="profile_google_unlink_confirm">Disconnect your linked Google account?</string>
     <string name="profile_google_linked_msg">Google account linked</string>
     <string name="profile_google_unlinked_msg">Google account unlinked</string>
+    <string name="traffic_alerts_summary">%1$d traffic alerts</string>
+    <string name="traffic_alerts_show">Show</string>
 </resources>

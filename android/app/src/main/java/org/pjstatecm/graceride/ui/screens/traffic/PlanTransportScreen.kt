@@ -338,6 +338,7 @@ fun PlanTransportScreen(
                     isLead = isLead,
                     currentUserId = currentMe?.id,
                     changesCount = changes.size,
+                    hasPlanItems = plan.rides.isNotEmpty() || effectiveVisitors.isNotEmpty(),
                     diffSummary = diffSummary,
                     onUndo = { vm.undo() },
                     onReset = { vm.resetBoard() },
@@ -374,6 +375,9 @@ fun PlanTransportScreen(
                 val lastMatchCount = remember(plan.rides, state.assign, driversById, effectiveVisitors) {
                     val (_, count) = PlanLogic.applyLastTime(plan.rides, state.assign, driversById, effectiveVisitors)
                     count
+                }
+                val matchReturnCount = remember(plan.rides, state.assign, driversById, effectiveVisitors) {
+                    PlanLogic.applyMatchReturnDrivers(plan.rides, state.assign, driversById, effectiveVisitors).second
                 }
                 val canEditVisitorsLive = state.activeDraftId == null && (plan.visitors.any { it.canEdit } || isLead)
                 val canEditVisitorsDraft = state.activeDraftId != null && state.isEditable
@@ -540,7 +544,7 @@ fun PlanTransportScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { vm.applyMatchReturnDrivers() },
-                                    enabled = state.isEditable && !state.busy,
+                                    enabled = state.isEditable && !state.busy && matchReturnCount > 0,
                                 ) {
                                     Text(stringResource(R.string.plan_action_match_returns))
                                 }
@@ -881,6 +885,7 @@ private fun PlanBottomActionDock(
     isLead: Boolean,
     currentUserId: Long?,
     changesCount: Int,
+    hasPlanItems: Boolean,
     diffSummary: PlanDraftDiffSummary,
     onUndo: () -> Unit,
     onReset: () -> Unit,
@@ -1012,7 +1017,7 @@ private fun PlanBottomActionDock(
                         if (isLead) {
                             Button(
                                 onClick = onApproveAndNotify,
-                                enabled = !state.busy,
+                                enabled = !state.busy && hasPlanItems,
                                 colors = graceRidePrimaryButtonColors(),
                             ) {
                                 if (state.busy) {

@@ -427,4 +427,26 @@ class ComposeUiTest {
         compose.waitForIdle()
         compose.onNodeWithText(offlineLabel).assertIsDisplayed()
     }
+
+    @Test fun eventCardShowsFullWaitlistBadgeWhenSpotsLeftIsZero() {
+        var fullLabel = ""
+        val fullEvent = EventItem(
+            id = 3L,
+            title = "Full Fellowship Hike",
+            startsAt = "2099-12-31 08:00:00",
+            capacity = 10L,
+            going = 10L,
+            spotsLeft = 0L,
+            status = "published",
+        )
+        compose.setContent {
+            fullLabel = stringResource(R.string.event_full)
+            GraceRideTheme {
+                EventCard(fullEvent, onClick = {}, showSpotsLeft = true)
+            }
+        }
+        compose.onNodeWithText("Full Fellowship Hike").assertIsDisplayed()
+        compose.onNodeWithText(fullLabel).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("0 spots left").fetchSemanticsNodes().isEmpty())
+    }
 }

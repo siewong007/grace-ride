@@ -80,6 +80,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -590,7 +591,7 @@ private fun AreaFaresPane(
 
     var showImportDialog by remember { mutableStateOf(false) }
     var importWorkbook by remember { mutableStateOf<FareWorkbookParseResult?>(null) }
-    var importSheetIndex by remember { mutableStateOf(0) }
+    var importSheetIndex by remember { mutableIntStateOf(0) }
     var createMissingAreas by remember { mutableStateOf(false) }
     var parseError by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }

@@ -240,7 +240,7 @@ class FullAppPagesAndScenariosAndroidTest {
         compose.onNodeWithText(res(R.string.home_quick_costs)).assertIsDisplayed()
         compose.onNodeWithText(res(R.string.shortcut_drive_short)).assertIsDisplayed()
         compose.onNodeWithText(res(R.string.history_title)).assertIsDisplayed()
-        compose.onNodeWithText(res(R.string.home_quick_addresses)).assertDoesNotExist()
+        compose.onNodeWithText("Addresses").assertDoesNotExist()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Church Sanctuary", substring = true))
         compose.onAllNodesWithText("Church Sanctuary", substring = true).onFirst().assertIsDisplayed()
 
