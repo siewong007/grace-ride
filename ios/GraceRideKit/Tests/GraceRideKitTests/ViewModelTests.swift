@@ -70,18 +70,19 @@ final class ViewModelTests: XCTestCase {
 
     func testRideDetailOptimisticConcurrencyReloadsOnRideStatusChanged() async throws {
         let container = try await makeSignedInContainer()
-        var currentStatus = "confirmed"
+        let currentStatus = LockedBox("confirmed")
         MockURLProtocol.setHandler { req in
             let path = req.url?.path ?? ""
             if path == "/api/rides/55/start" {
-                currentStatus = "in_progress"
+                currentStatus.withValue { $0 = "in_progress" }
                 let err = #"{"code":"RIDE_STATUS_CHANGED","error":"Ride changed"}"#
                 return (HTTPURLResponse(url: req.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!, Data(err.utf8))
             }
             if path == "/api/rides/55/location" {
                 return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"sharing":false}"#.utf8))
             }
-            let ride = #"{"id":55,"status":"\#(currentStatus)","pickup_at":"2026-11-26 09:00:00","area":{"id":1,"name":"SS2"},"passenger":{"id":10,"name":"Grace"},"viewer":{"is_driver":true}}"#
+            let statusVal = currentStatus.value
+            let ride = #"{"id":55,"status":"\#(statusVal)","pickup_at":"2026-11-26 09:00:00","area":{"id":1,"name":"SS2"},"passenger":{"id":10,"name":"Grace"},"viewer":{"is_driver":true}}"#
             return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(ride.utf8))
         }
 
@@ -153,7 +154,7 @@ final class ViewModelTests: XCTestCase {
         XCTAssertTrue(vm.password.isEmpty)
     }
 
-    private static func bodyText(_ req: URLRequest) -> String {
+    nonisolated private static func bodyText(_ req: URLRequest) -> String {
         if let body = req.httpBody, let text = String(data: body, encoding: .utf8) {
             return text
         }

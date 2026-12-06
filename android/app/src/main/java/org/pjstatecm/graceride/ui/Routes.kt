@@ -39,6 +39,7 @@ sealed interface AppRoute {
     @Serializable data object TermsPublic : AppRoute
     @Serializable data object Licenses : AppRoute
     @Serializable data class Invite(val token: String) : AppRoute
+    @Serializable data class ResetPasskey(val token: String) : AppRoute
     @Serializable data class Visit(val token: String) : AppRoute
     @Serializable data class CarePass(val token: String) : AppRoute
     @Serializable data object Notifications : AppRoute
@@ -122,6 +123,7 @@ sealed interface AppRoute {
                 clean == Routes.TERMS_PUBLIC -> TermsPublic
                 clean == Routes.LICENSES -> Licenses
                 clean.startsWith("invite/") -> clean.removePrefix("invite/").trim().takeIf { it.isNotEmpty() }?.let { Invite(it) }
+                clean.startsWith("reset-passkey/") -> clean.removePrefix("reset-passkey/").trim().takeIf { it.isNotEmpty() }?.let { ResetPasskey(it) }
                 clean.startsWith("visit/") -> clean.removePrefix("visit/").trim().takeIf { it.isNotEmpty() }?.let { Visit(it) }
                 clean.startsWith("care/") -> clean.removePrefix("care/").trim().takeIf { it.isNotEmpty() }?.let { CarePass(it) }
                 clean == Routes.NOTIFICATIONS -> Notifications
@@ -231,6 +233,7 @@ object Routes {
     const val LICENSES = "licenses"
 
     fun invite(token: String) = "invite/${encodeQueryComponent(token)}"
+    fun resetPasskey(token: String) = "reset-passkey/${encodeQueryComponent(token)}"
     fun visit(token: String) = "visit/${encodeQueryComponent(token)}"
     fun carePass(token: String) = "care/${encodeQueryComponent(token)}"
     const val NOTIFICATIONS = "notifications"
@@ -377,6 +380,7 @@ object Routes {
     )
     val publicClasses: Set<String> = setOf(
         AppRoute.Invite::class.qualifiedName!!,
+        AppRoute.ResetPasskey::class.qualifiedName!!,
         AppRoute.Visit::class.qualifiedName!!,
         AppRoute.CarePass::class.qualifiedName!!,
         AppRoute.TermsPublic::class.qualifiedName!!,

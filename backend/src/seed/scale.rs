@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::bootstrap::insert_reference_data;
 use super::core::seed_core;
-use super::edge::seed_edge;
+use super::edge::seed_edge_with_uploads;
 use super::helpers::{
     analyze_current_schema, ensure_demo_batches, kl, stable_uuid, sync_identity_sequences, Rng,
     ADDRESSES, DESTINATIONS, FAMILY_NAMES, GENERATED_EVENT_ID_BASE, GENERATED_MEMBER_ID_BASE,
@@ -534,7 +534,7 @@ pub async fn seed_full(
     ensure_demo_batches(db).await?;
     crate::perms::sync(db).await?;
     seed_core(db).await?;
-    seed_edge(db).await?;
+    seed_edge_with_uploads(db, uploads_dir).await?;
     seed_scenarios_with_uploads(db, uploads_dir).await?;
     if scale > 0 {
         seed_scale(db, scale).await?;
@@ -593,6 +593,7 @@ pub async fn seed_reset(db: &PgPool, include_core: bool) -> anyhow::Result<()> {
         (BindMode::BatchesOnly, "DELETE FROM help_tickets WHERE demo_batch = ANY($1)"),
         (BindMode::UidsOnly, "DELETE FROM guide_feedback WHERE user_id = ANY($1) OR guide_id >= 90001"),
         (BindMode::None, "DELETE FROM guide_workflows WHERE id >= 90001"),
+        (BindMode::Both, "DELETE FROM entity_status_history WHERE (entity_type = 'ride' AND entity_id IN (SELECT id FROM rides WHERE demo_batch = ANY($1))) OR (entity_type = 'event' AND entity_id IN (SELECT id FROM events WHERE demo_batch = ANY($1))) OR (entity_type = 'reimbursement' AND entity_id IN (SELECT id FROM reimbursements WHERE demo_batch = ANY($1))) OR (entity_type = 'settlement' AND entity_id IN (SELECT id FROM settlements WHERE demo_batch = ANY($1))) OR changed_by = ANY($2)"),
         (BindMode::Both, "DELETE FROM reimbursements WHERE demo_batch = ANY($1) OR user_id = ANY($2)"),
         (BindMode::UidsOnly, "DELETE FROM payout_batches WHERE created_by = ANY($1) OR id >= 91001"),
         (BindMode::BatchesOnly, "DELETE FROM plan_visitors WHERE demo_batch = ANY($1) OR event_id IN (SELECT id FROM events WHERE demo_batch = ANY($1))"),
@@ -607,6 +608,10 @@ pub async fn seed_reset(db: &PgPool, include_core: bool) -> anyhow::Result<()> {
         (BindMode::Both, "DELETE FROM driver_locations WHERE demo_batch = ANY($1) OR driver_id = ANY($2)"),
         (BindMode::Both, "DELETE FROM driver_areas WHERE demo_batch = ANY($1) OR user_id = ANY($2)"),
         (BindMode::Both, "DELETE FROM vehicles WHERE demo_batch = ANY($1) OR user_id = ANY($2)"),
+        (BindMode::None, "DELETE FROM code_items ci WHERE (ci.group_key, ci.code) IN (('event_kind','fellowship'),('event_kind','legacy_retreat'),('vehicle_type','mpv'),('ride_assistance','walker')) AND NOT EXISTS (SELECT 1 FROM events e WHERE ci.group_key = 'event_kind' AND e.kind = ci.code) AND NOT EXISTS (SELECT 1 FROM vehicles v WHERE ci.group_key = 'vehicle_type' AND v.vehicle_type = ci.code) AND NOT EXISTS (SELECT 1 FROM rides r WHERE ci.group_key = 'ride_assistance' AND r.assistance = ci.code)"),
+        (BindMode::UidsOnly, "DELETE FROM passkey_resets WHERE user_id = ANY($1) OR requested_by = ANY($1) OR approved_by = ANY($1)"),
+        (BindMode::UidsOnly, "DELETE FROM telegram_link_tokens WHERE user_id = ANY($1)"),
+        (BindMode::UidsOnly, "DELETE FROM password_reset_tokens WHERE user_id = ANY($1)"),
         (BindMode::UidsOnly, "DELETE FROM family_requests WHERE user_id = ANY($1) OR family_id >= 91001"),
         (BindMode::Both, "DELETE FROM invites WHERE demo_batch = ANY($1) OR created_by = ANY($2)"),
         (BindMode::UidsOnly, "DELETE FROM family_members WHERE user_id = ANY($1) OR family_id >= 91001"),

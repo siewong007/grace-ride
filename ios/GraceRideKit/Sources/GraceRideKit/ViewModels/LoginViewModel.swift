@@ -25,6 +25,7 @@ public final class LoginViewModel {
     public var googleEnabled: Bool = false
     public var googleTotpRequired: Bool = false
     public var googleTotpChallengeId: String?
+    public var appleEnabled: Bool = false
 
     public init(container: AppContainer, devAvailable: Bool? = nil) {
         self.container = container
@@ -53,6 +54,7 @@ public final class LoginViewModel {
             turnstilePrompted = false
         }
         googleEnabled = (try? await container.auth.googleConfig().enabled) ?? false
+        appleEnabled = (try? await container.api.appleConfig().enabled) ?? false
     }
 
     public func setEmail(_ value: String) {
@@ -335,6 +337,30 @@ public final class LoginViewModel {
         totpCode = ""
         error = nil
         errorKey = nil
+    }
+
+    public func signInWithApple(idToken: String, fullName: String?) async {
+        if signingIn { return }
+        signingIn = true
+        error = nil
+        errorKey = nil
+        defer { signingIn = false }
+        do {
+            let res = try await container.api.appleNative(AppleNativeReq(idToken: idToken, name: fullName))
+            if res.requiresTotp {
+                googleTotpRequired = true
+                googleTotpChallengeId = nil
+                totpCode = ""
+            } else {
+                try await container.auth.refresh(throwOnError: true)
+                await container.refreshCodesAndFeatures()
+                container.realtimeStream.onAuthChanged()
+            }
+        } catch let e as ApiException {
+            error = e.message
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func setGoogleError(code: String?, fallbackMessage: String?) {

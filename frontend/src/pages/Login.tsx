@@ -14,6 +14,7 @@ import { clearAutoLock } from '../components/AutoLock';
 import { safeInternalPath } from '../guideLinks';
 import { clearClientSessionStorage, clearPendingLogout } from '../offlineSnapshot';
 import { detectInAppBrowser, inAppBrowserName } from '../inAppBrowser';
+import { usePasswordPolicyHint } from '../wasm/usePasswordPolicyHint';
 
 type DevUser = { name: string; email: string; roles: string };
 
@@ -78,6 +79,7 @@ export default function Login() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetValidationErr, setResetValidationErr] = useState('');
+  const resetPwHintKey = usePasswordPolicyHint(newPassword, { email: resetEmail });
   const resetAct = useAction();
   const { setError: setResetError } = resetAct;
   const [googleTotpOpen, setGoogleTotpOpen] = useState(false);
@@ -328,6 +330,16 @@ export default function Login() {
     if (Array.from(newPassword).length < 15) {
       setResetValidationErr(apiMessage({ code: 'PASSWORD_TOO_SHORT' }, 'network'));
       return;
+    }
+    try {
+      const { validatePasswordLocal, passwordReasonTranslationKey } = await import('../wasm/member');
+      const verdict = await validatePasswordLocal(newPassword, { email: resetEmail });
+      if (!verdict.ok) {
+        setResetValidationErr(t(passwordReasonTranslationKey(verdict)));
+        return;
+      }
+    } catch {
+      // Fall through to authoritative server validation if WASM failed to initialize.
     }
     if (newPassword !== confirmPassword) {
       setResetValidationErr(t('passwordsDoNotMatch'));
@@ -736,6 +748,7 @@ export default function Login() {
                   if (resetValidationErr) setResetValidationErr('');
                 }}
               />
+              {resetPwHintKey && <span className="field-error" role="status">{t(resetPwHintKey)}</span>}
             </Field>
             <Field label={t('confirmPassword')}>
               <PasswordInput

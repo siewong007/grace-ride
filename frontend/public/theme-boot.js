@@ -28,6 +28,13 @@
   if (theme !== 'system') root.setAttribute('data-theme', theme);
   if (seasonalEffects && season !== 'normal') root.setAttribute('data-season', season);
   var dark = theme === 'dark' || (theme === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var seasonColors = {
+    christmas: dark ? '#0B1520' : '#F3F8FC',
+    hari_raya: dark ? '#0D1613' : '#F5F7F5',
+    chinese_new_year: dark ? '#171010' : '#FAF6F3',
+    deepavali: dark ? '#120F1C' : '#F6F4FA',
+  };
+  var themeColor = (seasonalEffects && seasonColors[season]) || (dark ? '#141517' : '#FFFFFF');
   var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#141517' : '#FFFFFF');
+  if (meta) meta.setAttribute('content', themeColor);
 })();

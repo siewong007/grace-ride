@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { MapPin, Navigation } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { post } from '../api';
+import { useAuth } from '../auth';
+import { useFeatures } from '../codes';
 import { useWakeLock } from '../hooks/useWakeLock';
-import { Button, ErrorBox, Field, Modal, useAction } from './ui';
+import { postOrQueue } from '../offlineQueue';
+import { Button, ErrorBox, Field, Modal, useAction, useToast } from './ui';
 
 export function requestPosition(): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
@@ -48,16 +51,32 @@ export function StartTripButton({
   others?: string[];
 }) {
   const { t } = useTranslation('rideDetail');
+  const auth = useAuth();
+  const meId = auth?.me?.id;
+  const toast = useToast();
   const { busy, error, run } = useAction();
   const [open, setOpen] = useState(false);
   const [locErr, setLocErr] = useState<'denied' | 'unsupported' | null>(null);
 
   const start = async (pos: GeolocationPosition | null) => {
+    let queued = false;
     const ok = await run(async () => {
-      await post(`/rides/${ride.id}/start`);
-      if (pos) await sendDriverPosition(pos);
-    }, pos ? t('respondedStarted') : t('startedNoLocation'));
+      if (meId) {
+        const res = await postOrQueue({
+          userId: meId,
+          rideId: ride.id,
+          path: `/rides/${ride.id}/start`,
+          body: {},
+          label: label,
+        });
+        queued = res.queued;
+      } else {
+        await post(`/rides/${ride.id}/start`);
+      }
+      if (!queued && pos) await sendDriverPosition(pos);
+    }, queued ? undefined : (pos ? t('respondedStarted') : t('startedNoLocation')));
     if (ok) {
+      if (queued) toast.info(t('common:queuedOffline'));
       setOpen(false);
       onStarted();
     }
@@ -128,6 +147,8 @@ export function StartTripButton({
 
 export function ShareLocation() {
   const { t } = useTranslation('rideDetail');
+  const { isEnabled } = useFeatures();
+  const gpsEnabled = isEnabled('feature.live_gps');
   const [state, setState] = useState<'idle' | 'on' | 'denied' | 'unsupported'>('idle');
   const last = useRef(0);
   const watchRef = useRef<number | null>(null);
@@ -160,13 +181,18 @@ export function ShareLocation() {
   };
 
   useEffect(() => {
+    if (!gpsEnabled) return;
     startWatching();
     return () => {
       if (watchRef.current !== null) {
         navigator.geolocation.clearWatch(watchRef.current);
       }
     };
-  }, []);
+  }, [gpsEnabled]);
+
+  if (!gpsEnabled) {
+    return null;
+  }
 
   return (
     <div className={`notice ${state === 'on' ? 'ok' : ''}`}>
@@ -242,6 +268,7 @@ export function ReasonModal({
   onSubmit: (reason: string) => Promise<boolean>;
 }) {
   const [reason, setReason] = useState(initial);
+  const [submitting, setSubmitting] = useState(false);
   return (
     <Modal title={title} onClose={onClose}>
       <Field label={label}>
@@ -256,8 +283,16 @@ export function ReasonModal({
       <Button
         variant="primary"
         block
+        loading={submitting}
+        disabled={submitting}
         onClick={async () => {
-          if (await onSubmit(reason)) onClose();
+          if (submitting) return;
+          setSubmitting(true);
+          try {
+            if (await onSubmit(reason)) onClose();
+          } finally {
+            setSubmitting(false);
+          }
         }}
       >
         {confirm}

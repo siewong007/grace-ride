@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
 import { useWakeLock } from '../../hooks/useWakeLock';
+import { createQrDecoder, type QrDecoder } from '../../wasm/qr';
 
 export interface QrCameraScannerProps {
   onScan: (decodedText: string) => void;
@@ -50,8 +51,15 @@ export function QrCameraScanner({
     }
 
     let cancelled = false;
+    let decoder: QrDecoder | null = null;
     isScanningRef.current = true;
     setCameraError(null);
+
+    const teardown = () => {
+      stopCamera();
+      decoder?.dispose();
+      decoder = null;
+    };
 
     const startCamera = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -95,7 +103,6 @@ export function QrCameraScanner({
             barcodeDetector = null;
           }
         }
-        let jsQrFn: typeof import('jsqr').default | null = null;
 
         const scanLoop = async () => {
           if (cancelled || !isScanningRef.current) return;
@@ -111,43 +118,46 @@ export function QrCameraScanner({
                   foundRaw = barcodes[0].rawValue;
                 }
               } catch {
-                // fall back to jsQR
+                // fall back to WASM rqrr decoder
               }
             }
 
-            // 2. Fall back to jsQR via offscreen canvas
+            // 2. Fall back to off-thread WASM rqrr via transferred ImageBitmap or main-thread canvas
             if (!foundRaw) {
               try {
-                if (!canvasRef.current) {
-                  canvasRef.current = document.createElement('canvas');
-                }
-                const canvas = canvasRef.current;
                 const vw = video.videoWidth;
                 const vh = video.videoHeight;
                 if (vw > 0 && vh > 0) {
-                  const scale = Math.min(1, 640 / Math.max(vw, vh));
-                  const cw = Math.floor(vw * scale);
-                  const ch = Math.floor(vh * scale);
-                  canvas.width = cw;
-                  canvas.height = ch;
-                  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-                  if (ctx) {
-                    ctx.drawImage(video, 0, 0, cw, ch);
-                    const imgData = ctx.getImageData(0, 0, cw, ch);
-                    if (!jsQrFn) {
-                      const mod = await import('jsqr');
-                      jsQrFn = mod.default;
+                  if (!decoder) {
+                    decoder = createQrDecoder();
+                  }
+                  if (
+                    decoder.decodeBitmap &&
+                    typeof createImageBitmap !== 'undefined' &&
+                    typeof OffscreenCanvas !== 'undefined'
+                  ) {
+                    const bitmap = await createImageBitmap(video);
+                    foundRaw = await decoder.decodeBitmap(bitmap);
+                  } else {
+                    if (!canvasRef.current) {
+                      canvasRef.current = document.createElement('canvas');
                     }
-                    const qr = jsQrFn(imgData.data, cw, ch, {
-                      inversionAttempts: 'dontInvert',
-                    });
-                    if (qr && qr.data) {
-                      foundRaw = qr.data;
+                    const canvas = canvasRef.current;
+                    const scale = Math.min(1, 640 / Math.max(vw, vh));
+                    const cw = Math.floor(vw * scale);
+                    const ch = Math.floor(vh * scale);
+                    canvas.width = cw;
+                    canvas.height = ch;
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    if (ctx) {
+                      ctx.drawImage(video, 0, 0, cw, ch);
+                      const imgData = ctx.getImageData(0, 0, cw, ch);
+                      foundRaw = await decoder.decode(imgData.data, cw, ch);
                     }
                   }
                 }
               } catch {
-                // ignore canvas read errors
+                // ignore canvas/bitmap read errors
               }
             }
 
@@ -158,14 +168,14 @@ export function QrCameraScanner({
                 // ignore
               }
               isScanningRef.current = false;
-              stopCamera();
+              teardown();
               onScanRef.current(foundRaw);
               return;
             }
           }
 
           if (!cancelled && isScanningRef.current) {
-            timerRef.current = window.setTimeout(scanLoop, 200);
+            timerRef.current = window.setTimeout(scanLoop, barcodeDetector ? 200 : 120);
           }
         };
 
@@ -182,7 +192,7 @@ export function QrCameraScanner({
     return () => {
       cancelled = true;
       isScanningRef.current = false;
-      stopCamera();
+      teardown();
     };
   }, [active, t]);
 

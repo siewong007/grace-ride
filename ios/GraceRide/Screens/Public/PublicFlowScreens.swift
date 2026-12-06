@@ -1,4 +1,6 @@
+import CoreLocation
 import GraceRideKit
+import MapKit
 import SwiftUI
 
 public struct VisitScreen: View {
@@ -64,18 +66,33 @@ public struct VisitScreen: View {
                         }
                         .grCard()
 
-                        HStack(spacing: 10) {
-                            Button(L10n.tr("readiness_ready", lang: lang)) {
-                                Task { await vm.setReadiness(status: "ready") }
-                            }
-                            .buttonStyle(GrPrimaryButtonStyle())
-                            .disabled(vm.busy)
+                        VStack(spacing: 8) {
+                            HStack(spacing: 10) {
+                                Button(L10n.tr("readiness_ready", lang: lang)) {
+                                    Task { await vm.setReadiness(status: "ready") }
+                                }
+                                .buttonStyle(GrPrimaryButtonStyle())
+                                .disabled(vm.busy)
 
-                            Button(L10n.tr("readiness_delayed", lang: lang)) {
-                                Task { await vm.setReadiness(status: "delayed") }
+                                Button(L10n.tr("readiness_unable", lang: lang)) {
+                                    Task { await vm.setReadiness(status: "unable_to_join") }
+                                }
+                                .buttonStyle(GrOutlineButtonStyle())
+                                .disabled(vm.busy)
                             }
-                            .buttonStyle(GrOutlineButtonStyle())
-                            .disabled(vm.busy)
+                            HStack(spacing: 10) {
+                                Button(L10n.tr("readiness_delayed_5m", lang: lang)) {
+                                    Task { await vm.setReadiness(status: "delayed_5m") }
+                                }
+                                .buttonStyle(GrOutlineButtonStyle())
+                                .disabled(vm.busy)
+
+                                Button(L10n.tr("readiness_delayed_10m", lang: lang)) {
+                                    Task { await vm.setReadiness(status: "delayed_10m") }
+                                }
+                                .buttonStyle(GrOutlineButtonStyle())
+                                .disabled(vm.busy)
+                            }
                         }
                     } else if let preview = vm.preview {
                         VStack(alignment: .leading, spacing: 10) {
@@ -182,6 +199,29 @@ public struct CarePassScreen: View {
                         }
                         .grCard()
 
+                        if let lat = care.location.lat, let lng = care.location.lng {
+                            let driverCoord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                            let pathCoords: [CLLocationCoordinate2D] = (care.location.eta?.path ?? []).compactMap { pair in
+                                guard pair.count >= 2 else { return nil }
+                                return CLLocationCoordinate2D(latitude: pair[0], longitude: pair[1])
+                            }
+                            Map(initialPosition: .region(MKCoordinateRegion(
+                                center: driverCoord,
+                                span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
+                            ))) {
+                                if pathCoords.count >= 2 {
+                                    MapPolyline(coordinates: pathCoords)
+                                        .stroke(GrColors.primary, lineWidth: 4)
+                                }
+                                Marker(care.driver?.name ?? L10n.tr("ride_driver", lang: lang), coordinate: driverCoord)
+                                    .tint(GrColors.primary)
+                            }
+                            .frame(height: 160)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityIdentifier("care_live_map")
+                            .grCard()
+                        }
+
                         HStack(spacing: 10) {
                             Button(L10n.tr("readiness_ready", lang: lang)) {
                                 Task { await vm.setReadiness(status: "ready") }
@@ -189,8 +229,14 @@ public struct CarePassScreen: View {
                             .buttonStyle(GrPrimaryButtonStyle())
                             .disabled(vm.busy)
 
-                            Button(L10n.tr("readiness_delayed", lang: lang)) {
-                                Task { await vm.setReadiness(status: "delayed") }
+                            Button(L10n.tr("readiness_delayed_5m", lang: lang)) {
+                                Task { await vm.setReadiness(status: "delayed_5m") }
+                            }
+                            .buttonStyle(GrOutlineButtonStyle())
+                            .disabled(vm.busy)
+
+                            Button(L10n.tr("readiness_delayed_10m", lang: lang)) {
+                                Task { await vm.setReadiness(status: "delayed_10m") }
                             }
                             .buttonStyle(GrOutlineButtonStyle())
                             .disabled(vm.busy)

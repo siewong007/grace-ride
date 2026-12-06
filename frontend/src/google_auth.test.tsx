@@ -93,6 +93,7 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
     mockAuthState.me = null;
     mockApi.api.mockImplementation(async (path: string) => {
       if (path === '/auth/google/config') return { enabled: true };
+      if (path === '/auth/password-reset/status') return { valid: true, email: 'member@example.org' };
       if (path === '/auth/dev-users') return [];
       return [];
     });
@@ -274,13 +275,13 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /set a password/i }));
-    fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'InviteePass2026!' } });
-    fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'InviteePass2026!' } });
+    fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'MapleCedarLantern2026!' } });
+    fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'MapleCedarLantern2026!' } });
     fireEvent.click(screen.getByRole('button', { name: /save password/i }));
 
     await waitFor(() =>
       expect(mockApi.post).toHaveBeenCalledWith('/auth/password', {
-        new_password: 'InviteePass2026!',
+        new_password: 'MapleCedarLantern2026!',
       }),
     );
     expect(await screen.findByRole('button', { name: /continue to grace ride/i })).toBeInTheDocument();
@@ -390,13 +391,13 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
       expect(screen.getByRole('button', { name: /copy security link/i })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: /set a password/i }));
-      fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'InviteePass2026!' } });
-      fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'InviteePass2026!' } });
+      fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'MapleCedarLantern2026!' } });
+      fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'MapleCedarLantern2026!' } });
       fireEvent.click(screen.getByRole('button', { name: /save password/i }));
 
       await waitFor(() =>
         expect(mockApi.post).toHaveBeenCalledWith('/auth/password', {
-          new_password: 'InviteePass2026!',
+          new_password: 'MapleCedarLantern2026!',
         }),
       );
       await waitFor(() => expect(mockAuthState.refresh).toHaveBeenCalledTimes(2));
@@ -432,5 +433,26 @@ describe('Google Sign-In, Password Login & Forgot Password UI', () => {
       expect(assignMock).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?state=s_lock'),
     );
     expect(localStorage.getItem('gr_locked_user')).toBeNull();
+  });
+
+  it('blocks breached/sequential password reset client-side via WASM before posting to /auth/password-reset/complete', async () => {
+    render(
+      <MemoryRouter initialEntries={['/login?google_reset=1&email=member@example.org']}>
+        <Login />
+      </MemoryRouter>,
+    );
+
+    const pwInput = await screen.findByLabelText(/^new password/i);
+    const confirmInput = screen.getByLabelText(/^confirm password$/i);
+    fireEvent.change(pwInput, { target: { value: '123456789012345' } });
+    fireEvent.change(confirmInput, { target: { value: '123456789012345' } });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/breached|sequence|1234567890/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /reset password/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(/breached|sequence|1234567890/i),
+    );
+    expect(mockApi.post).not.toHaveBeenCalledWith('/auth/password-reset/complete', expect.anything());
   });
 });

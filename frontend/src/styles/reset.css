@@ -2,6 +2,7 @@
 html {
   -webkit-text-size-adjust: 100%;
   font-size: 106.25%;
+  background: var(--bg);
 }
 html[data-text='large'] {
   font-size: 120%;

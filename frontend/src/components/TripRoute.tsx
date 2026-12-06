@@ -4,6 +4,7 @@ import { AlertTriangle, Flag, MapPin, Navigation } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '../api';
 import { fmtDistance, fmtDuration, fmtTime, useFormatT } from '../format';
+import { optimizeStopOrderLocal } from '../pages/admin/planLogic';
 import LiveMap, { MapPoint, RouteLine } from './LiveMap';
 import { Card, Pill } from './ui';
 
@@ -95,6 +96,44 @@ export function wazeStopUrl(s: Place) {
 /** Google Maps in a phone browser accepts only 3 waypoints in a directions link. */
 const MOBILE_WAYPOINT_LIMIT = 3;
 
+/** Orders located stops locally using WASM TSP/2-opt when the routing API is offline. */
+export async function orderStopsOffline(
+  origin: { lat: number; lng: number } | null,
+  stops: RouteStop[],
+  destination: { lat: number | null; lng: number | null },
+): Promise<RouteStop[]> {
+  const located = stops.filter((s): s is RouteStop & { lat: number; lng: number } => s.lat != null && s.lng != null);
+  if (located.length < 2) return stops;
+
+  const points: Array<{ lat: number; lng: number }> = [];
+  let start: number | null = null;
+  if (origin) {
+    start = points.length;
+    points.push({ lat: origin.lat, lng: origin.lng });
+  }
+  const stopIndices = located.map((s) => {
+    const idx = points.length;
+    points.push({ lat: s.lat, lng: s.lng });
+    return idx;
+  });
+  let end: number | null = null;
+  if (destination.lat != null && destination.lng != null) {
+    end = points.length;
+    points.push({ lat: destination.lat, lng: destination.lng });
+  }
+
+  const res = await optimizeStopOrderLocal({ points, start, stops: stopIndices, end });
+  const offset = origin ? 1 : 0;
+  const ordered: RouteStop[] = res.order
+    .map((ptIdx) => located[ptIdx - offset])
+    .filter((s): s is RouteStop & { lat: number; lng: number } => Boolean(s));
+  const seen = new Set(ordered.map((s) => s.ride_id));
+  for (const s of stops) {
+    if (!seen.has(s.ride_id)) ordered.push(s);
+  }
+  return ordered;
+}
+
 /**
  * The driver's current (or next) trip: pickups in the best order, the route on the map,
  * and one-tap hand-off to Google Maps (all stops) or Waze (next stop). Renders nothing
@@ -103,14 +142,32 @@ const MOBILE_WAYPOINT_LIMIT = 3;
 export function DriverRouteCard({ refreshKey }: { refreshKey?: string }) {
   const { t } = useTranslation('drive');
   const ft = useFormatT();
-  const { data, reload } = useApi<{ route: TripRoute | null }>('/driver/route', 20000);
+  const { data, error, reload } = useApi<{ route: TripRoute | null }>('/driver/route', 20000);
   const [cachedRoute, setCachedRoute] = useState<TripRoute | null>(null);
+  const [offlineStops, setOfflineStops] = useState<RouteStop[] | null>(null);
 
   useEffect(() => {
     if (data?.route) {
       setCachedRoute(data.route);
+      setOfflineStops(null);
     }
   }, [data]);
+
+  useEffect(() => {
+    if (!error || !cachedRoute || cachedRoute.stops.length < 2) {
+      setOfflineStops(null);
+      return;
+    }
+    let cancelled = false;
+    void orderStopsOffline(cachedRoute.origin, cachedRoute.stops, cachedRoute.destination)
+      .then((ordered) => {
+        if (!cancelled) setOfflineStops(ordered);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [error, cachedRoute]);
 
   // Refresh when the schedule changes (pickup recorded, trip started, …), without firing
   // a duplicate initial request when `scheduleRides` first resolves from `undefined`.
@@ -127,7 +184,12 @@ export function DriverRouteCard({ refreshKey }: { refreshKey?: string }) {
     }
   }, [refreshKey, reload]);
 
-  const route = data?.route ?? cachedRoute;
+  const rawRoute = data?.route ?? cachedRoute;
+  const route =
+    rawRoute && error && !data?.route && offlineStops
+      ? { ...rawRoute, stops: offlineStops }
+      : rawRoute;
+  const usingOfflineOrder = Boolean(rawRoute && error && !data?.route && offlineStops);
   if (!route) return null;
   // A single planned pickup is already fully covered by its ride card (address, Google/Waze,
   // warnings). The route block earns its place for several stops, or once the trip is live.
@@ -186,6 +248,7 @@ export function DriverRouteCard({ refreshKey }: { refreshKey?: string }) {
           )}
         </div>
         {route.live && <Pill tone="success">{t('routeLive')}</Pill>}
+        {usingOfflineOrder && <Pill tone="info">{t('offlineOrderFallback')}</Pill>}
       </div>
 
       <div className="trip-route-nav">

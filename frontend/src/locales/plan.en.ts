@@ -274,5 +274,15 @@ export default {
   reimbIncludedSaved: 'Reimbursement enabled for this ride.',
   moreTools: 'More tools',
   visitorsChip: 'Visitors ({count})',
+  routeOrderPreview: 'Suggested order · {count} stops · ~{mins} min',
+  arrangeStrategyLabel: 'Arrange mode',
+  arrangeStrategyBalanced: 'Balanced',
+  arrangeStrategyMinCars: 'Fewest cars',
+  arrangeStrategyMinDetour: 'Shortest detour',
+  arrangeScenarioSummary: '{cars} cars · {placed} placed · ~{km} km spread',
+  arrangeScenarioApplyHint: 'Click to apply this scenario',
+  arrangeScenarioApplied: 'Applied {strategy} scenario ({placed} placed).',
+  whiteboardDownloadPdf: 'Download PDF',
+  downloadPdf: 'Download PDF',
 };
 

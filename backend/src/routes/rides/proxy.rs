@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::auth::CurrentUser;
-use crate::error::{bad, conflict, not_found, AppResult};
+use crate::error::{bad, conflict, forbidden, not_found, AppResult};
 use crate::perms::{Act, Page};
 use crate::state::AppState;
 use crate::util::{now, require, ErrorKey};
@@ -125,6 +125,13 @@ pub(super) async fn create_proxy_rider(
     u: CurrentUser,
     Json(req): Json<CreateProxyRiderReq>,
 ) -> AppResult<Json<Value>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.proxy_riders", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     require(&u, Page::Rides, Act::Create)?;
     let name = req.name.trim();
     if name.is_empty() {

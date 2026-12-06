@@ -26,6 +26,7 @@ import {
   BackToTop,
   Button,
   EmptyState,
+  ErrorBox,
   InfiniteSentinel,
   Notice,
   Page,
@@ -135,7 +136,7 @@ export default function Notifications() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [category, setCategory] = useState('');
   const listPath = buildNotifsPath(unreadOnly, category);
-  const { data, loading, reload } = useApi<NotifsPage | Notif[]>(
+  const { data, error, loading, reload } = useApi<NotifsPage | Notif[]>(
     listPath,
     20000,
     ['notify', 'resume'],
@@ -552,9 +553,11 @@ export default function Notifications() {
           </div>
         </div>
 
+        <ErrorBox error={error} onRetry={reload} />
+
         {loading ? (
           <Spinner />
-        ) : !items.length ? (
+        ) : error && !items.length ? null : !items.length ? (
           <EmptyState title={t('none')} />
         ) : (
           <>

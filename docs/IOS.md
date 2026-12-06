@@ -6,7 +6,7 @@ Native Swift / SwiftUI iOS 17+ companion client for **PJ State Chinese Methodist
 
 ## Requirements
 
-- **macOS + Xcode 16+** (Xcode Swift 5.10+ / iOS 17.0 deployment target)
+- **macOS + Xcode 16+** (`SWIFT_VERSION = 6.0` with `SWIFT_STRICT_CONCURRENCY = complete` across `GraceRideKit`, `GraceRide`, and `GraceRideWidget`; iOS `17.0` minimum deployment target, with `#available(iOS 26.0, *)` Liquid Glass progressive enhancement)
 - Zero external third-party Swift Package Manager or CocoaPods dependencies (pure Apple SDK frameworks: `SwiftUI`, `Observation`, `Foundation`, `Network`, `Security`, `AuthenticationServices`, `CoreLocation`, `MapKit`, `WebKit`, `SafariServices`, `EventKit`, `PhotosUI`, `AVFoundation`, `CoreImage`, `ImageIO`, `BackgroundTasks`, `UserNotifications`, `WidgetKit`, `AppIntents`)
 - **Active Xcode developer directory**: If your Mac defaults `xcode-select` to Command Line Tools, prefix commands with:
   ```sh
@@ -97,5 +97,5 @@ ios/
 4. **Strict Journey-Only Location Privacy**:
    - `LiveTripLocationManager` enforces `LocationServicePolicy`: background driver GPS updates (`allowsBackgroundLocationUpdates`, `showsBackgroundLocationIndicator = true`, ~10s / ≥25m throttle, 60s watchdog) run **strictly** during an active `live == true` route and stop immediately when the trip completes, cancels, locks, or signs out.
 
-5. **Bilingual EN / 简体中文, Grok Bot Motion, Seasonal Themes & Accessibility**:
-   - All 899 UI strings live in `Localizable.xcstrings` (`en` and `zh-Hans`), resolved dynamically via `L10n` when toggling language without restarting the app, alongside Light/Dark/System `ThemeMode`, organization-wide **Seasonal Themes** (`SeasonalTheme.swift`, `Theme.swift`, `Colors.swift` — `normal`, `christmas`, `hari_raya`, `chinese_new_year`, `deepavali`, synced via `GET /api/theme` & SSE across Auth/Home/Events/Rides/Profile with a per-user `seasonalEffectsEnabled` opt-out toggle in Profile), `GrokBotMotion.swift` 8 complex moves gated by `accessibilityReduceMotion` and Low Power Mode, ≥44pt touch targets, and 14pt readable body/label hierarchy.
+5. **Bilingual EN / 简体中文, Swift 6 Concurrency, iOS 26 Liquid Glass & Accessibility**:
+   - All 899 UI strings live in `Localizable.xcstrings` (`en` and `zh-Hans`), resolved dynamically via `L10n` when toggling language without restarting the app, alongside Light/Dark/System `ThemeMode`, organization-wide **Seasonal Themes** (`SeasonalTheme.swift`, `Theme.swift`, `Colors.swift` — `normal`, `christmas`, `hari_raya`, `chinese_new_year`, `deepavali`, synced via `GET /api/theme` & SSE across Auth/Home/Events/Rides/Profile with a per-user `seasonalEffectsEnabled` opt-out toggle in Profile), `#available(iOS 26.0, *)` Liquid Glass helpers (`grGlassCard`, `grGlassCapsule`, `grTabBarMinimizeOnScroll`, gated behind `accessibilityReduceTransparency` with frosted fallback on iOS 17–18), 1024×1024 `AppIcon` Light/Dark/Tinted variants in `Assets.xcassets`, strict Swift 6 concurrency (`ManagedTask`, `LockedBox`, actor/MainActor isolation), `GrokBotMotion.swift` 8 complex moves gated by `accessibilityReduceMotion` and Low Power Mode, ≥44pt touch targets, and 14pt readable body/label hierarchy.

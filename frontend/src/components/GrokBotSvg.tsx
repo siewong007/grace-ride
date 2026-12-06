@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   GROKBOT_COLOR_PALETTES,
   GROKBOT_SVG_META,
@@ -13,6 +13,7 @@ import {
   staticGrokBotFrame,
   subscribeGrokBotFrames,
 } from '../grokBotMotion';
+import { ensureStudioWasm, getStudioWasmSync } from '../wasm/studio';
 
 export interface GrokBotSvgProps {
   shape: GrokBotShape;
@@ -71,6 +72,24 @@ export default function GrokBotSvg({
   const animatorRef = useRef<GrokBotAnimator | null>(null);
   if (!animatorRef.current) animatorRef.current = new GrokBotAnimator(uid);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [wasmReady, setWasmReady] = useState(() => getStudioWasmSync() !== null);
+
+  useEffect(() => {
+    if (wasmReady) return;
+    let cancelled = false;
+    ensureStudioWasm()
+      .then(() => {
+        if (!cancelled) setWasmReady(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [wasmReady]);
+
+  useEffect(() => () => {
+    animatorRef.current?.dispose();
+  }, []);
 
   // Shape / face / colour tiles and Move tiles are stills, like the reference picker.
   const isStatic = staticMovePreview || (variant === 'tile' && !trackCursor && move === 'idle');
@@ -80,8 +99,11 @@ export default function GrokBotSvg({
   livePropsRef.current = { shape, face, color, trackCursor, reducedMotion };
 
   const initialFrame = useMemo<GrokBotRenderFrame>(
-    () => staticGrokBotFrame(shape, face, color, staticMovePreview ? move : 'idle', uid),
-    [shape, face, color, move, staticMovePreview, uid],
+    () => {
+      void wasmReady;
+      return staticGrokBotFrame(shape, face, color, staticMovePreview ? move : 'idle', uid);
+    },
+    [shape, face, color, move, staticMovePreview, uid, wasmReady],
   );
 
   // Each new playKey (or a newly chosen move) performs the move once, then the bot settles to idle.

@@ -26,7 +26,9 @@ public enum ImageUploadPrep {
         guard let rawData = try await item.loadTransferable(type: Data.self) else {
             return nil
         }
-        return prepare(rawData: rawData, prefix: prefix)
+        return await Task.detached(priority: .userInitiated) {
+            Self.prepare(rawData: rawData, prefix: prefix)
+        }.value
     }
 
     public static func prepare(rawData: Data, prefix: String = "upload") -> PreparedImageUpload? {

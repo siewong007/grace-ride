@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.pjstatecm.graceride.data.api.AdminCodeGroupDto
+import org.pjstatecm.graceride.data.api.AdminCodeItemDto
+import org.pjstatecm.graceride.data.api.AdminCreateCodeItemReq
+import org.pjstatecm.graceride.data.api.AdminFeatureFlagDto
+import org.pjstatecm.graceride.data.api.AdminUpdateCodeItemReq
 import org.pjstatecm.graceride.data.api.AdminUserDto
 import org.pjstatecm.graceride.data.api.AlertSettingsDto
 import org.pjstatecm.graceride.data.api.GroupDto
@@ -69,6 +74,11 @@ data class AdminSettingsUiState(
     val editingGroupMembersIds: Set<Long> = emptySet(),
     val groupMembersTarget: GroupDto? = null,
     val groupMembersLoading: Boolean = false,
+
+    // Codes & Flags tab
+    val codeGroups: List<AdminCodeGroupDto> = emptyList(),
+    val codeItems: Map<String, List<AdminCodeItemDto>> = emptyMap(),
+    val featureFlags: List<AdminFeatureFlagDto> = emptyList(),
 )
 
 class AdminSettingsViewModel(
@@ -97,10 +107,14 @@ class AdminSettingsViewModel(
                 val sysDef = if (me?.can("admin_settings") == true) async { container.admin.systemSettings() } else null
                 val alertDef = if (me?.can("admin_settings") == true) async { container.admin.alertSettings() } else null
                 val grpDef = if (me?.can("admin_groups") == true) async { container.admin.groups() } else null
+                val codesDef = if (me?.can("admin_settings") == true) async { container.admin.adminCodes() } else null
+                val flagsDef = if (me?.can("admin_settings") == true) async { container.admin.adminFeatures() } else null
 
                 val sys = sysDef?.await()?.getOrNull()
                 val alerts = alertDef?.await()?.getOrNull()
                 val groups = grpDef?.await()?.getOrNull()
+                val codes = codesDef?.await()?.getOrNull()
+                val flags = flagsDef?.await()?.getOrNull()
 
                 _state.update { cur ->
                     cur.copy(
@@ -121,6 +135,9 @@ class AdminSettingsViewModel(
                         apnsBundleIdInput = alerts?.apnsBundleId ?: cur.apnsBundleIdInput,
                         apnsSandboxInput = alerts?.apnsUseSandbox ?: cur.apnsSandboxInput,
                         groups = groups ?: cur.groups,
+                        codeGroups = codes?.groups ?: cur.codeGroups,
+                        codeItems = codes?.items ?: cur.codeItems,
+                        featureFlags = flags?.flags ?: cur.featureFlags,
                     )
                 }
             }
@@ -391,10 +408,67 @@ class AdminSettingsViewModel(
         _state.update { it.copy(message = null, error = null) }
     }
 
+    fun toggleFeatureFlag(flagKey: String, enabled: Boolean, rolloutGroupIds: List<Long>? = null, savedMsg: String) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            container.admin.updateAdminFeature(flagKey, enabled, rolloutGroupIds)
+                .onSuccess {
+                    container.refreshCodesAndFeatures()
+                    _state.update { it.copy(busy = false, message = savedMsg) }
+                    refresh()
+                }
+                .onFailure { err -> _state.update { it.copy(busy = false, error = err.message) } }
+        }
+    }
+
+    fun toggleCodeActive(groupKey: String, item: AdminCodeItemDto, savedMsg: String) {
+        if (_state.value.busy || item.isSystem) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            container.admin.updateAdminCode(
+                groupKey,
+                item.code,
+                AdminUpdateCodeItemReq(
+                    label_en = item.labelEn,
+                    label_zh = item.labelZh,
+                    description_en = item.descriptionEn.takeIf { it.isNotBlank() },
+                    description_zh = item.descriptionZh.takeIf { it.isNotBlank() },
+                    sort_order = item.sortOrder,
+                    is_active = !item.isActive,
+                ),
+            ).onSuccess {
+                container.refreshCodesAndFeatures()
+                _state.update { it.copy(busy = false, message = savedMsg) }
+                refresh()
+            }.onFailure { err -> _state.update { it.copy(busy = false, error = err.message) } }
+        }
+    }
+
+    fun createCodeItem(groupKey: String, code: String, labelEn: String, labelZh: String, savedMsg: String) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            container.admin.createAdminCode(
+                groupKey,
+                AdminCreateCodeItemReq(
+                    code = code.trim().lowercase(),
+                    label_en = labelEn.trim(),
+                    label_zh = labelZh.trim(),
+                ),
+            ).onSuccess {
+                container.refreshCodesAndFeatures()
+                _state.update { it.copy(busy = false, message = savedMsg) }
+                refresh()
+            }.onFailure { err -> _state.update { it.copy(busy = false, error = err.message) } }
+        }
+    }
+
     companion object {
         private fun resolveInitialTab(requested: String?, me: org.pjstatecm.graceride.data.api.Me?): String =
             when {
                 requested == "alerts" && me?.can("admin_settings") == true -> "alerts"
+                requested == "codes" && me?.can("admin_settings") == true -> "codes"
                 requested == "groups" && me?.can("admin_groups") == true -> "groups"
                 me?.can("admin_settings") == true -> "system"
                 me?.can("admin_groups") == true -> "groups"

@@ -6,8 +6,8 @@ import UIKit
 public final class AuthenticatedImageCache {
     public static let shared = AuthenticatedImageCache()
     private let cache = NSCache<NSNumber, UIImage>()
-    private static let redirectDelegate = CookieStrippingRedirectDelegate()
-    private static let ephemeralSession: URLSession = {
+    private nonisolated static let redirectDelegate = CookieStrippingRedirectDelegate()
+    private nonisolated static let ephemeralSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData

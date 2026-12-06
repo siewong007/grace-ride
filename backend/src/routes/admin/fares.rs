@@ -4,20 +4,21 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     body::Body,
-    extract::State,
+    extract::{Query, State},
     http::{header, StatusCode},
     response::Response,
     Json,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::PgPool;
 
 use crate::auth::CurrentUser;
 use crate::error::{bad, AppError, AppResult};
 use crate::i18n::ErrorKey;
 use crate::perms::{Act, Page};
 use crate::state::AppState;
-use crate::util::{audit, fmt_rm, now, require};
+use crate::util::{audit, fmt_rm, now, require, today_local};
 
 const MAX_BULK_FARES: usize = 10_000;
 const MAX_AREA_NAME_CHARS: usize = 80;
@@ -70,9 +71,19 @@ pub(super) struct FareIn {
     area_a_id: i64,
     area_b_id: i64,
     amount_cents: i64,
+    effective_from: Option<String>,
 }
 
-/// Add or change the fare for a pair of areas.
+fn parse_effective_date(raw: Option<&str>) -> Option<String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Some(today_local().format("%Y-%m-%d").to_string()),
+        Some(s) => chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+            .ok()
+            .map(|d| d.format("%Y-%m-%d").to_string()),
+    }
+}
+
+/// Add or change the fare for a pair of areas, recording effective-dated history.
 pub(super) async fn put_fare(
     State(st): State<AppState>,
     u: CurrentUser,
@@ -82,6 +93,9 @@ pub(super) async fn put_fare(
     if req.amount_cents < 0 || req.amount_cents > 50_000 {
         return Err(bad(u.lang, ErrorKey::AmountRangeInvalid));
     }
+    let Some(eff_date) = parse_effective_date(req.effective_from.as_deref()) else {
+        return Err(bad(u.lang, ErrorKey::InvalidDate));
+    };
     let (lo, hi) = (
         req.area_a_id.min(req.area_b_id),
         req.area_a_id.max(req.area_b_id),
@@ -94,6 +108,12 @@ pub(super) async fn put_fare(
     if found != if lo == hi { 1 } else { 2 } {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
+    let mut tx = st.db.begin().await?;
+    sqlx::query("SELECT set_config('app.fare_effective_date', $1, true), set_config('app.actor_id', $2, true)")
+        .bind(&eff_date)
+        .bind(u.id.to_string())
+        .execute(&mut *tx)
+        .await?;
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO area_fares (area_a_id, area_b_id, amount_cents, updated_at)
          VALUES ($1, $2, $3, $4)
@@ -105,18 +125,125 @@ pub(super) async fn put_fare(
     .bind(hi)
     .bind(req.amount_cents)
     .bind(now())
-    .fetch_one(&st.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     audit(
         &st.db,
         Some(u.id),
         "settings.fare",
         "area_fares",
         Some(id),
-        format!("{lo}-{hi}: {}", fmt_rm(req.amount_cents)),
+        format!("{lo}-{hi}: {} (eff {eff_date})", fmt_rm(req.amount_cents)),
     )
     .await;
-    Ok(Json(json!({ "id": id })))
+    Ok(Json(json!({ "id": id, "effective_from": eff_date })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct FareHistoryQuery {
+    area_a_id: Option<i64>,
+    area_b_id: Option<i64>,
+}
+
+/// Inspect effective-dated area fare periods (`area_fare_history`).
+pub(super) async fn list_fare_history(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Query(q): Query<FareHistoryQuery>,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::AdminFares, Act::View)?;
+    let (lo, hi) = match (q.area_a_id, q.area_b_id) {
+        (Some(a), Some(b)) => (Some(a.min(b)), Some(a.max(b))),
+        (Some(a), None) => (Some(a), None),
+        (None, Some(b)) => (Some(b), None),
+        (None, None) => (None, None),
+    };
+    let rows: Vec<(i64, String, i64, String, i64, String, Option<String>, bool, String)> =
+        sqlx::query_as(
+            "SELECT h.area_a_id, a.name, h.area_b_id, b.name, h.amount_cents,
+                    to_char(lower(h.valid_period), 'YYYY-MM-DD') AS effective_from,
+                    to_char(upper(h.valid_period), 'YYYY-MM-DD') AS effective_to,
+                    (upper(h.valid_period) IS NULL) AS is_current,
+                    h.created_at
+             FROM area_fare_history h
+             JOIN areas a ON a.id = h.area_a_id
+             JOIN areas b ON b.id = h.area_b_id
+             WHERE ($1::BIGINT IS NULL OR ($2::BIGINT IS NOT NULL AND h.area_a_id = $1 AND h.area_b_id = $2)
+                    OR ($2::BIGINT IS NULL AND (h.area_a_id = $1 OR h.area_b_id = $1)))
+             ORDER BY a.name, b.name, lower(h.valid_period) DESC",
+        )
+        .bind(lo)
+        .bind(hi)
+        .fetch_all(&st.db)
+        .await?;
+
+    let history: Vec<Value> = rows
+        .into_iter()
+        .map(
+            |(a, an, b, bn, amount_cents, eff_from, eff_to, is_current, created_at)| {
+                json!({
+                    "area_a": { "id": a, "name": an },
+                    "area_b": { "id": b, "name": bn },
+                    "amount_cents": amount_cents,
+                    "effective_from": eff_from,
+                    "effective_to": eff_to,
+                    "is_current": is_current,
+                    "created_at": created_at,
+                })
+            },
+        )
+        .collect();
+    Ok(Json(json!({ "history": history })))
+}
+
+/// Look up the effective fare for `(area_a, area_b)` on a `YYYY-MM-DD` date,
+/// falling back to `area_fares` if no historical range covers that date.
+pub async fn fare_for_date_conn(
+    conn: &mut sqlx::PgConnection,
+    area_a: i64,
+    area_b: i64,
+    date_yyyy_mm_dd: &str,
+) -> AppResult<Option<i64>> {
+    let lo = area_a.min(area_b);
+    let hi = area_a.max(area_b);
+    let valid_date = date_yyyy_mm_dd.len() == 10
+        && chrono::NaiveDate::parse_from_str(date_yyyy_mm_dd, "%Y-%m-%d").is_ok();
+    if valid_date {
+        let hist: Option<i64> = sqlx::query_scalar(
+            "SELECT amount_cents FROM area_fare_history
+             WHERE area_a_id = $1 AND area_b_id = $2 AND valid_period @> $3::date
+             ORDER BY lower(valid_period) DESC LIMIT 1",
+        )
+        .bind(lo)
+        .bind(hi)
+        .bind(date_yyyy_mm_dd)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if hist.is_some() {
+            return Ok(hist);
+        }
+    }
+    let cur: Option<i64> = sqlx::query_scalar(
+        "SELECT amount_cents FROM area_fares WHERE area_a_id = $1 AND area_b_id = $2",
+    )
+    .bind(lo)
+    .bind(hi)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(cur)
+}
+
+/// Look up the effective fare for `(area_a, area_b)` on a `YYYY-MM-DD` date,
+/// falling back to `area_fares` if no historical range covers that date.
+pub async fn fare_for_date(
+    db: &PgPool,
+    area_a: i64,
+    area_b: i64,
+    date_yyyy_mm_dd: &str,
+) -> AppResult<Option<i64>> {
+    let mut conn = db.acquire().await?;
+    fare_for_date_conn(&mut conn, area_a, area_b, date_yyyy_mm_dd).await
 }
 
 pub(super) async fn delete_fare(
@@ -125,10 +252,18 @@ pub(super) async fn delete_fare(
     axum::extract::Path(id): axum::extract::Path<i64>,
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminFares, Act::Update)?;
+    let eff_date = today_local().format("%Y-%m-%d").to_string();
+    let mut tx = st.db.begin().await?;
+    sqlx::query("SELECT set_config('app.fare_effective_date', $1, true), set_config('app.actor_id', $2, true)")
+        .bind(&eff_date)
+        .bind(u.id.to_string())
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM area_fares WHERE id = $1")
         .bind(id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     audit(
         &st.db,
         Some(u.id),
@@ -277,6 +412,12 @@ pub(super) async fn bulk_put_fares(
         }
     }
     if !area_a_ids.is_empty() {
+        let eff_date = today_local().format("%Y-%m-%d").to_string();
+        sqlx::query("SELECT set_config('app.fare_effective_date', $1, true), set_config('app.actor_id', $2, true)")
+            .bind(&eff_date)
+            .bind(u.id.to_string())
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "INSERT INTO area_fares (area_a_id, area_b_id, amount_cents, updated_at)
              SELECT a, b, c, $4

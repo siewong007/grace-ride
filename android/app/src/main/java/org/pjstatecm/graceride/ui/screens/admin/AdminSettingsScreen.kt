@@ -167,6 +167,7 @@ fun AdminSettingsScreen(
             if (canSettings) {
                 add("system" to R.string.settings_tab_rates)
                 add("alerts" to R.string.settings_tab_alerts)
+                add("codes" to R.string.settings_tab_codes)
             }
             if (canGroups) {
                 add("groups" to R.string.settings_tab_groups)
@@ -226,7 +227,7 @@ fun AdminSettingsScreen(
             )
         },
         bottomBar = {
-            if (tabs.isNotEmpty() && !isInitialLoading && canUpdateSettings && state.tab != "groups") {
+            if (tabs.isNotEmpty() && !isInitialLoading && canUpdateSettings && state.tab in setOf("system", "alerts")) {
                 Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.navigationBarsPadding().imePadding()) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -288,9 +289,15 @@ fun AdminSettingsScreen(
                             canUpdate = canUpdateSettings,
                             vm = vm,
                             onCopy = { label, value ->
-                                copyToClipboard(context, label, value)
+                                copyToClipboard(context, label, value, sensitive = true)
                                 scope.launch { snackbar.showSnackbar(copiedMsg) }
                             },
+                        )
+                        "codes" -> CodesAndFlagsTab(
+                            state = state,
+                            canUpdate = canUpdateSettings,
+                            uiLang = container.lang,
+                            vm = vm,
                         )
                         "groups" -> GroupsSettingsTab(
                             state = state,
@@ -1289,6 +1296,156 @@ private fun AlertsSettingsTab(
             },
             dismissButton = {
                 TextButton(onClick = { showRotateVapidConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CodesAndFlagsTab(
+    state: AdminSettingsUiState,
+    canUpdate: Boolean,
+    uiLang: String,
+    vm: AdminSettingsViewModel,
+) {
+    var addCodeGroup by remember { mutableStateOf<String?>(null) }
+    var codeSlug by remember { mutableStateOf("") }
+    var codeEn by remember { mutableStateOf("") }
+    var codeZh by remember { mutableStateOf("") }
+    val savedMsg = stringResource(R.string.common_saved)
+
+    LazyColumn(
+        Modifier.fillMaxSize().navigationBarsPadding(),
+        contentPadding = PaddingValues(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        item { SectionHeader(stringResource(R.string.settings_feature_flags_title)) }
+        items(state.featureFlags, key = { "flag-${it.flagKey}" }) { flag ->
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = Spacing.xs)) {
+                        Text(flag.flagKey, style = MaterialTheme.typography.titleSmall)
+                        val desc = if (uiLang.startsWith("zh")) flag.descriptionZh.ifBlank { flag.descriptionEn } else flag.descriptionEn.ifBlank { flag.descriptionZh }
+                        if (desc.isNotBlank()) {
+                            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Switch(
+                        checked = flag.enabled,
+                        enabled = canUpdate && !state.busy,
+                        onCheckedChange = { next -> vm.toggleFeatureFlag(flag.flagKey, next, null, savedMsg) },
+                    )
+                }
+            }
+        }
+
+        item { SectionHeader(stringResource(R.string.settings_codes_title)) }
+        items(state.codeGroups, key = { "cg-${it.groupKey}" }) { group ->
+            val items = state.codeItems[group.groupKey].orEmpty()
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val title = if (uiLang.startsWith("zh")) group.nameZh.ifBlank { group.nameEn } else group.nameEn.ifBlank { group.nameZh }
+                        Text("$title (${group.groupKey})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        if (canUpdate && group.allowCustom) {
+                            TextButton(onClick = {
+                                codeSlug = ""
+                                codeEn = ""
+                                codeZh = ""
+                                addCodeGroup = group.groupKey
+                            }) {
+                                Text(stringResource(R.string.common_add))
+                            }
+                        }
+                    }
+                    items.forEach { item ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val label = if (uiLang.startsWith("zh")) item.labelZh else item.labelEn
+                            Text(
+                                "${item.code} · $label",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (item.isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (canUpdate && !item.isSystem && group.allowDeactivate) {
+                                TextButton(
+                                    onClick = { vm.toggleCodeActive(group.groupKey, item, savedMsg) },
+                                    enabled = !state.busy,
+                                ) {
+                                    Text(stringResource(if (item.isActive) R.string.settings_code_deactivate else R.string.settings_code_activate))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    addCodeGroup?.let { gk ->
+        AlertDialog(
+            onDismissRequest = { addCodeGroup = null },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.settings_code_add_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    OutlinedTextField(
+                        value = codeSlug,
+                        onValueChange = { codeSlug = it },
+                        label = { Text(stringResource(R.string.settings_code_slug)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = codeEn,
+                        onValueChange = { codeEn = it },
+                        label = { Text(stringResource(R.string.settings_code_label_en)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = codeZh,
+                        onValueChange = { codeZh = it },
+                        label = { Text(stringResource(R.string.settings_code_label_zh)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.createCodeItem(gk, codeSlug, codeEn, codeZh, savedMsg)
+                        addCodeGroup = null
+                    },
+                    enabled = codeSlug.isNotBlank() && codeEn.isNotBlank() && codeZh.isNotBlank() && !state.busy,
+                    colors = graceRidePrimaryButtonColors(),
+                ) {
+                    Text(stringResource(R.string.common_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { addCodeGroup = null }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },

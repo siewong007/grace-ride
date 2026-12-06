@@ -3,6 +3,9 @@ on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,6 +16,7 @@ concurrency:
 
 jobs:
   changes:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -38,13 +42,24 @@ jobs:
         with:
           filters: |
             backend:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'crates/**'
               - 'backend/**'
               - 'scripts/backup.sh'
               - 'scripts/restore.sh'
               - 'scripts/restore_drill.sh'
+              - 'scripts/build_mobile_ffi.sh'
               - 'LICENSE'
               - '.github/workflows/ci.yml'
             frontend:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'crates/**'
+              - 'scripts/build_wasm.sh'
+              - 'scripts/check_wasm_budgets.mjs'
               - 'frontend/**'
               - '.github/workflows/ci.yml'
             android:
@@ -57,15 +72,45 @@ jobs:
             docker:
               - 'Dockerfile'
               - '.dockerignore'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'crates/**'
               - 'LICENSE'
               - '.github/workflows/ci.yml'
+
+  wasm:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { targets: "wasm32-unknown-unknown" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "."
+          key: wasm
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: wasm-pack,wasm-bindgen-cli@0.2.130
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+      - run: cargo test -p graceride-core --all-features --locked
+      - run: ./scripts/build_wasm.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-pkg
+          path: frontend/src/wasm/pkg
+          retention-days: 1
 
   backend:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults: { run: { working-directory: backend } }
     env:
       TEST_DATABASE_URL: postgres://grace:grace@localhost:5432/grace_ride_test
     services:
@@ -88,21 +133,25 @@ jobs:
         with: { components: "clippy, rustfmt" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: backend
+          workspaces: "."
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
           tool: nextest,cargo-audit@0.23.0
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo nextest run --locked --test-threads=4 --no-fail-fast
-      - run: cargo test --doc --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test -p graceride-core --all-features --locked
+      - run: cargo test -p graceride-ffi --locked
+      - name: Verify UniFFI bindings generation
+        run: ./scripts/build_mobile_ffi.sh
+      - run: cargo nextest run -p grace-ride --locked --test-threads=4 --no-fail-fast
+      - run: cargo test -p grace-ride --doc --locked
       - name: Dependency advisories
-        # Advisory ignores are maintained in backend/.cargo/audit.toml (single source of truth).
+        # Advisory ignores are maintained in .cargo/audit.toml (single source of truth).
         run: cargo audit
 
   frontend:
-    needs: changes
+    needs: [changes, wasm]
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -126,6 +175,10 @@ jobs:
               process.exit(1);
             }
           '
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90db75c86f00 # v4.3.0
+        with:
+          name: wasm-pkg
+          path: frontend/src/wasm/pkg
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -309,7 +362,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [changes, backend, frontend, android, ios, image]
-    if: always()
+    if: always() && github.event_name != 'schedule'
     env:
       RESULT_CHANGES: ${{ needs.changes.result }}
       RESULT_BACKEND: ${{ needs.backend.result }}
@@ -336,3 +389,22 @@ jobs:
                 ;;
             esac
           done
+
+  security-audit:
+    name: Scheduled Dependency Security Audit
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Rust dependency advisories
+        run: cargo audit
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - name: Node dependency advisories
+        working-directory: frontend
+        run: npm ci --ignore-scripts && npm audit --omit=dev --audit-level=high

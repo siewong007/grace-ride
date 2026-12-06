@@ -1,8 +1,11 @@
 //! Admin settings: system retention/concurrency settings, and alert channels.
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Path, State},
+    Json,
+};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::auth::CurrentUser;
 use crate::error::{bad, AppError, AppResult};
@@ -27,34 +30,42 @@ pub fn normalize_seasonal_theme(raw: &str) -> Option<&'static str> {
         .find(|&candidate| candidate == trimmed)
 }
 
-pub async fn load_seasonal_theme(db: &sqlx::PgPool) -> AppResult<&'static str> {
+pub async fn load_seasonal_theme(db: &sqlx::PgPool) -> AppResult<String> {
     let stored: Option<String> =
         sqlx::query_scalar("SELECT value FROM system_settings WHERE key = 'seasonal_theme'")
             .fetch_optional(db)
             .await?;
-    Ok(stored
-        .as_deref()
-        .and_then(normalize_seasonal_theme)
-        .unwrap_or("normal"))
+    let trimmed = stored.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Ok("normal".to_string());
+    }
+    if let Some(builtin) = normalize_seasonal_theme(&trimmed) {
+        return Ok(builtin.to_string());
+    }
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM code_items WHERE group_key = 'seasonal_theme' AND code = $1 AND is_active = TRUE)",
+    )
+    .bind(&trimmed)
+    .fetch_one(db)
+    .await
+    .unwrap_or(false);
+    Ok(if exists {
+        trimmed
+    } else {
+        "normal".to_string()
+    })
 }
 
 pub async fn get_public_theme(State(st): State<AppState>) -> AppResult<Json<Value>> {
-    let theme = load_seasonal_theme(&st.db).await?;
+    let theme = st.codes.seasonal_theme().await;
+    let mut available = st.codes.active_codes("seasonal_theme").await;
+    if available.is_empty() {
+        available = SEASONAL_THEMES.iter().map(|s| (*s).to_string()).collect();
+    }
     Ok(Json(json!({
         "seasonal_theme": theme,
-        "available": SEASONAL_THEMES,
+        "available": available,
     })))
-}
-
-#[derive(Deserialize)]
-pub(super) struct UpdateSystemSettingsIn {
-    audit_retention_days: i64,
-    chat_retention_days: i64,
-    max_live_drivers: i64,
-    session_timeout_mins: Option<i64>,
-    auto_lock_mins: Option<i64>,
-    inactive_account_retention_days: Option<i64>,
-    ride_history_retention_days: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -67,55 +78,77 @@ pub(super) async fn get_system_settings(
     u: CurrentUser,
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminSettings, Act::View)?;
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, value FROM system_settings
-         WHERE key IN (
-             'audit_retention_days', 'chat_retention_days', 'max_live_drivers',
-             'session_timeout_mins', 'seasonal_theme',
-             'inactive_account_retention_days', 'ride_history_retention_days'
-         )",
-    )
-    .fetch_all(&st.db)
-    .await?;
+    let defs = st.codes.setting_definitions().await;
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM system_settings")
+        .fetch_all(&st.db)
+        .await?;
+    let stored: std::collections::HashMap<String, String> = rows.into_iter().collect();
 
-    let mut audit_days = st.cfg.audit_retention_days;
-    let mut chat_days = st.cfg.chat_retention_days;
-    let mut max_drivers = st.cfg.max_live_drivers;
-    let mut session_timeout = st.cfg.session_timeout_mins;
-    let mut inactive_account_days = 0_i64;
-    let mut ride_history_days = 0_i64;
-    let mut seasonal_theme = "normal";
-
-    for (k, v) in rows {
-        if k == "seasonal_theme" {
-            if let Some(valid) = normalize_seasonal_theme(&v) {
-                seasonal_theme = valid;
+    let mut out = Map::new();
+    // Seed defaults from `setting_definitions`, then overlay stored `system_settings`.
+    for def in &defs {
+        let raw = stored
+            .get(&def.key)
+            .map(String::as_str)
+            .unwrap_or(&def.default_value);
+        let typed = match def.value_type.as_str() {
+            "int" => raw
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .map(|n| json!(n))
+                .unwrap_or_else(|| json!(def.default_value.parse::<i64>().unwrap_or(0))),
+            "bool" => json!(matches!(raw.trim(), "1" | "true" | "TRUE")),
+            "json" => serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!(raw)),
+            "code" => {
+                let trimmed = raw.trim().to_ascii_lowercase();
+                json!(trimmed)
             }
-            continue;
-        }
-        if let Ok(n) = v.parse::<i64>() {
-            match k.as_str() {
-                "audit_retention_days" => audit_days = n,
-                "chat_retention_days" => chat_days = n,
-                "max_live_drivers" => max_drivers = n,
-                "session_timeout_mins" => session_timeout = n,
-                "inactive_account_retention_days" => inactive_account_days = n,
-                "ride_history_retention_days" => ride_history_days = n,
-                _ => {}
-            }
-        }
+            _ => json!(raw),
+        };
+        out.insert(def.key.clone(), typed);
     }
 
-    Ok(Json(json!({
-        "audit_retention_days": audit_days,
-        "chat_retention_days": chat_days,
-        "max_live_drivers": max_drivers,
-        "session_timeout_mins": session_timeout,
-        "auto_lock_mins": session_timeout,
-        "inactive_account_retention_days": inactive_account_days,
-        "ride_history_retention_days": ride_history_days,
-        "seasonal_theme": seasonal_theme,
-    })))
+    // Preserve Config fallback defaults and legacy `auto_lock_mins` alias.
+    if !stored.contains_key("audit_retention_days") {
+        out.insert(
+            "audit_retention_days".into(),
+            json!(st.cfg.audit_retention_days),
+        );
+    }
+    if !stored.contains_key("chat_retention_days") {
+        out.insert(
+            "chat_retention_days".into(),
+            json!(st.cfg.chat_retention_days),
+        );
+    }
+    if !stored.contains_key("max_live_drivers") {
+        out.insert("max_live_drivers".into(), json!(st.cfg.max_live_drivers));
+    }
+    if !stored.contains_key("session_timeout_mins") {
+        out.insert(
+            "session_timeout_mins".into(),
+            json!(st.cfg.session_timeout_mins),
+        );
+    }
+    let session_timeout = out
+        .get("session_timeout_mins")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(st.cfg.session_timeout_mins);
+    out.insert("auto_lock_mins".into(), json!(session_timeout));
+
+    let seasonal = out
+        .get("seasonal_theme")
+        .and_then(|v| v.as_str())
+        .unwrap_or("normal")
+        .to_ascii_lowercase();
+    if !(st.codes.is_active_code("seasonal_theme", &seasonal).await
+        || normalize_seasonal_theme(&seasonal).is_some())
+    {
+        out.insert("seasonal_theme".into(), json!("normal"));
+    }
+
+    Ok(Json(Value::Object(out)))
 }
 
 pub(super) async fn update_seasonal_theme(
@@ -124,9 +157,14 @@ pub(super) async fn update_seasonal_theme(
     Json(req): Json<UpdateThemeIn>,
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminSettings, Act::Update)?;
-    let Some(theme) = normalize_seasonal_theme(&req.seasonal_theme) else {
+    let trimmed = req.seasonal_theme.trim().to_ascii_lowercase();
+    if trimmed.is_empty()
+        || (!st.codes.is_active_code("seasonal_theme", &trimmed).await
+            && normalize_seasonal_theme(&trimmed).is_none())
+    {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
-    };
+    }
+    let theme = trimmed;
 
     let now_str = now();
     sqlx::query(
@@ -135,12 +173,13 @@ pub(super) async fn update_seasonal_theme(
          ON CONFLICT (key) DO UPDATE
          SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
     )
-    .bind(theme)
+    .bind(&theme)
     .bind(&now_str)
     .bind(u.id)
     .execute(&st.db)
     .await?;
 
+    st.codes.set_seasonal_theme(theme.clone()).await;
     let detail = format!("seasonal_theme: {theme}");
     audit(
         &st.db,
@@ -151,7 +190,7 @@ pub(super) async fn update_seasonal_theme(
         &detail,
     )
     .await;
-    st.events.publish_theme(theme);
+    st.events.publish_theme(&theme);
 
     Ok(Json(json!({
         "ok": true,
@@ -162,51 +201,109 @@ pub(super) async fn update_seasonal_theme(
 pub(super) async fn update_system_settings(
     State(st): State<AppState>,
     u: CurrentUser,
-    Json(req): Json<UpdateSystemSettingsIn>,
+    Json(mut body): Json<Map<String, Value>>,
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminSettings, Act::Update)?;
 
-    let session_timeout = req
-        .session_timeout_mins
-        .or(req.auto_lock_mins)
-        .unwrap_or(15);
+    // Support legacy alias `auto_lock_mins` alongside `session_timeout_mins`.
+    if let Some(auto_lock) = body.remove("auto_lock_mins") {
+        body.entry("session_timeout_mins".to_string())
+            .or_insert(auto_lock);
+    }
+    if body.is_empty() {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
 
-    let inactive_account_days = req.inactive_account_retention_days.unwrap_or(0);
-    let ride_history_days = req.ride_history_retention_days.unwrap_or(0);
+    let defs = st.codes.setting_definitions().await;
+    let def_map: std::collections::HashMap<&str, &crate::codes::SettingDefinitionDto> =
+        defs.iter().map(|d| (d.key.as_str(), d)).collect();
 
-    if !(30..=3650).contains(&req.audit_retention_days) {
-        return Err(bad(u.lang, ErrorKey::InvalidAction));
-    }
-    if !(7..=3650).contains(&req.chat_retention_days) {
-        return Err(bad(u.lang, ErrorKey::InvalidAction));
-    }
-    if !(1..=100).contains(&req.max_live_drivers) {
-        return Err(bad(u.lang, ErrorKey::InvalidAction));
-    }
-    if !(0..=1440).contains(&session_timeout) {
-        return Err(bad(u.lang, ErrorKey::InvalidAction));
-    }
-    if inactive_account_days != 0 && !(90..=3650).contains(&inactive_account_days) {
-        return Err(bad(u.lang, ErrorKey::InvalidAction));
-    }
-    if ride_history_days != 0 && !(90..=3650).contains(&ride_history_days) {
-        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    let mut updates: Vec<(String, String)> = Vec::new();
+    for (key, val) in body {
+        let Some(def) = def_map.get(key.as_str()) else {
+            return Err(bad(u.lang, ErrorKey::InvalidAction));
+        };
+        let serialized = match def.value_type.as_str() {
+            "int" => {
+                let n = if let Some(n) = val.as_i64() {
+                    n
+                } else if let Some(s) = val.as_str() {
+                    s.trim()
+                        .parse::<i64>()
+                        .map_err(|_| bad(u.lang, ErrorKey::InvalidAction))?
+                } else {
+                    return Err(bad(u.lang, ErrorKey::InvalidAction));
+                };
+                let allows_zero = matches!(
+                    key.as_str(),
+                    "inactive_account_retention_days" | "ride_history_retention_days"
+                );
+                if !(allows_zero && n == 0) {
+                    if let Some(min_v) = def.min_val {
+                        if n < min_v {
+                            return Err(bad(u.lang, ErrorKey::InvalidAction));
+                        }
+                    }
+                    if let Some(max_v) = def.max_val {
+                        if n > max_v {
+                            return Err(bad(u.lang, ErrorKey::InvalidAction));
+                        }
+                    }
+                }
+                n.to_string()
+            }
+            "bool" => {
+                let b = if let Some(b) = val.as_bool() {
+                    b
+                } else if let Some(s) = val.as_str() {
+                    match s.trim().to_ascii_lowercase().as_str() {
+                        "true" | "1" => true,
+                        "false" | "0" => false,
+                        _ => return Err(bad(u.lang, ErrorKey::InvalidAction)),
+                    }
+                } else {
+                    return Err(bad(u.lang, ErrorKey::InvalidAction));
+                };
+                if b { "true" } else { "false" }.to_string()
+            }
+            "code" => {
+                let code = val
+                    .as_str()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| bad(u.lang, ErrorKey::InvalidAction))?;
+                if let Some(grp) = def.code_group.as_deref() {
+                    let ok = st.codes.is_active_code(grp, &code).await
+                        || (grp == "seasonal_theme" && normalize_seasonal_theme(&code).is_some());
+                    if !ok {
+                        return Err(bad(u.lang, ErrorKey::InvalidAction));
+                    }
+                }
+                code
+            }
+            "json" => {
+                if val.is_null() {
+                    return Err(bad(u.lang, ErrorKey::InvalidAction));
+                }
+                serde_json::to_string(&val).map_err(|_| bad(u.lang, ErrorKey::InvalidAction))?
+            }
+            _ => {
+                let s = val
+                    .as_str()
+                    .map(|v| v.trim().to_string())
+                    .ok_or_else(|| bad(u.lang, ErrorKey::InvalidAction))?;
+                if s.chars().count() > 500 {
+                    return Err(bad(u.lang, ErrorKey::InvalidAction));
+                }
+                s
+            }
+        };
+        updates.push((key, serialized));
     }
 
     let now_str = now();
     let mut tx = st.db.begin().await?;
-
-    for (k, v) in [
-        ("audit_retention_days", req.audit_retention_days.to_string()),
-        ("chat_retention_days", req.chat_retention_days.to_string()),
-        ("max_live_drivers", req.max_live_drivers.to_string()),
-        ("session_timeout_mins", session_timeout.to_string()),
-        (
-            "inactive_account_retention_days",
-            inactive_account_days.to_string(),
-        ),
-        ("ride_history_retention_days", ride_history_days.to_string()),
-    ] {
+    for (k, v) in &updates {
         sqlx::query(
             "INSERT INTO system_settings (key, value, updated_at, updated_by)
              VALUES ($1, $2, $3, $4)
@@ -214,18 +311,32 @@ pub(super) async fn update_system_settings(
              SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
         )
         .bind(k)
-        .bind(&v)
+        .bind(v)
         .bind(&now_str)
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
     }
     tx.commit().await?;
+    st.session_cache.clear();
+    if let Some((_, theme)) = updates.iter().find(|(k, _)| k == "seasonal_theme") {
+        st.codes.set_seasonal_theme(theme.clone()).await;
+        st.events.publish_theme(theme);
+    }
 
-    let detail = format!(
-        "audit_retention_days: {}d, chat_retention_days: {}d, max_live_drivers: {}, session_timeout_mins: {}m, inactive_account_retention_days: {}d, ride_history_retention_days: {}d",
-        req.audit_retention_days, req.chat_retention_days, req.max_live_drivers, session_timeout, inactive_account_days, ride_history_days
-    );
+    let detail = updates
+        .iter()
+        .map(|(k, v)| {
+            if k.ends_with("_days") {
+                format!("{k}: {v}d")
+            } else if k.ends_with("_mins") {
+                format!("{k}: {v}m")
+            } else {
+                format!("{k}: {v}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     audit(
         &st.db,
         Some(u.id),
@@ -862,6 +973,7 @@ pub(super) async fn update_alert_settings(
     }
 
     tx.commit().await?;
+    st.session_cache.clear();
     audit(
         &st.db,
         Some(u.id),
@@ -946,6 +1058,173 @@ pub(super) async fn test_alert_webhook(
             "error": e.without_url().to_string(),
         }))),
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct PushChannelTestIn {
+    channel: String,
+}
+
+/// Admin push channel diagnostics: verifies FCM OAuth, APNs JWT, or Telegram `getMe`.
+pub(super) async fn test_push_channel(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Json(req): Json<PushChannelTestIn>,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::AdminSettings, Act::Update)?;
+    let channel = req.channel.trim().to_ascii_lowercase();
+    let secrets = crate::notifications::outbox::load_alert_secrets(&st.db).await;
+    let started = std::time::Instant::now();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default();
+    match channel.as_str() {
+        "fcm" => {
+            let Some(fcm) = secrets.fcm.as_ref() else {
+                return Ok(Json(json!({
+                    "ok": false,
+                    "channel": "fcm",
+                    "error": "FCM service account JSON not configured",
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                })));
+            };
+            match fcm.access_token(&client).await {
+                Ok(_) => Ok(Json(json!({
+                    "ok": true,
+                    "channel": "fcm",
+                    "project_id": fcm.project_id(),
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                }))),
+                Err(e) => Ok(Json(json!({
+                    "ok": false,
+                    "channel": "fcm",
+                    "error": e.to_string(),
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                }))),
+            }
+        }
+        "apns" => {
+            let Some(apns) = secrets.apns.as_ref() else {
+                return Ok(Json(json!({
+                    "ok": false,
+                    "channel": "apns",
+                    "error": "APNs key/team/bundle not configured",
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                })));
+            };
+            match apns.provider_jwt().await {
+                Ok(_) => Ok(Json(json!({
+                    "ok": true,
+                    "channel": "apns",
+                    "bundle_id": apns.bundle_id(),
+                    "sandbox": apns.use_sandbox(),
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                }))),
+                Err(e) => Ok(Json(json!({
+                    "ok": false,
+                    "channel": "apns",
+                    "error": e.to_string(),
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                }))),
+            }
+        }
+        "telegram" => {
+            if secrets.telegram_bot_token.is_empty() {
+                return Ok(Json(json!({
+                    "ok": false,
+                    "channel": "telegram",
+                    "error": "Telegram bot token not configured",
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                })));
+            }
+            let tg_url = format!(
+                "https://api.telegram.org/bot{}/getMe",
+                secrets.telegram_bot_token
+            );
+            match client.get(&tg_url).send().await {
+                Ok(res) => {
+                    let code = res.status().as_u16();
+                    let body: Value = res.json().await.unwrap_or(Value::Null);
+                    let ok = code == 200 && body["ok"].as_bool() == Some(true);
+                    Ok(Json(json!({
+                        "ok": ok,
+                        "channel": "telegram",
+                        "status_code": code,
+                        "username": body["result"]["username"],
+                        "latency_ms": started.elapsed().as_millis() as i64,
+                    })))
+                }
+                Err(e) => Ok(Json(json!({
+                    "ok": false,
+                    "channel": "telegram",
+                    "error": e.without_url().to_string(),
+                    "latency_ms": started.elapsed().as_millis() as i64,
+                }))),
+            }
+        }
+        _ => Err(bad(u.lang, ErrorKey::InvalidAction)),
+    }
+}
+
+pub(super) async fn list_outbox_failures(
+    State(st): State<AppState>,
+    u: CurrentUser,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::AdminSettings, Act::View)?;
+    let rows: Vec<(i64, i64, String, String, String, i64, String, String, String)> = sqlx::query_as(
+        "SELECT id, user_id, channel, category, status, attempts, last_error, created_at, next_attempt_at
+         FROM notification_deliveries
+         WHERE status IN ('failed', 'retry')
+         ORDER BY id DESC
+         LIMIT 100",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!({
+        "items": rows.into_iter().map(|(id, uid, ch, cat, st, att, err, ca, na)| json!({
+            "id": id,
+            "user_id": uid,
+            "channel": ch,
+            "category": cat,
+            "status": st,
+            "attempts": att,
+            "last_error": err,
+            "created_at": ca,
+            "next_attempt_at": na,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+pub(super) async fn retry_outbox_failure(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::AdminSettings, Act::Update)?;
+    let res = sqlx::query(
+        "UPDATE notification_deliveries
+         SET status='pending', attempts=0, next_attempt_at=$1, last_error=''
+         WHERE id=$2 AND status IN ('failed', 'retry', 'gone')",
+    )
+    .bind(now())
+    .bind(id)
+    .execute(&st.db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(crate::error::not_found(u.lang));
+    }
+    audit(
+        &st.db,
+        Some(u.id),
+        "outbox.retry",
+        "notification_delivery",
+        Some(id),
+        "",
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[cfg(test)]

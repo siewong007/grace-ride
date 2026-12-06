@@ -231,7 +231,7 @@ export const ACTION_CATEGORIES = [
 ];
 
 /** The filters the server understands; anything else in the address is ignored. */
-export const FILTERS = ['q', 'entity', 'entity_id', 'action', 'actor_id', 'from', 'to'];
+export const FILTERS = ['q', 'entity', 'entity_id', 'action', 'actor_id', 'from', 'to', 'security'];
 
 export const formatIsoDate = (d: Date) => {
   const y = d.getFullYear();

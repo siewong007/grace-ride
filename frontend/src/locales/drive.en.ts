@@ -146,6 +146,7 @@ export default {
   standingAdd: 'Add standing availability',
   standingAdded: 'Standing driving schedule saved',
   standingDelete: 'Remove schedule',
+  offlineOrderFallback: 'Offline order estimate',
   weekdays: {
     sun: 'Sunday',
     mon: 'Monday',

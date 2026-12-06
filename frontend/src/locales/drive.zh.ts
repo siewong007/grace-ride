@@ -146,6 +146,7 @@ export default {
   standingAdd: '保存固定出车安排',
   standingAdded: '已保存固定出车时段',
   standingDelete: '删除安排',
+  offlineOrderFallback: '离线顺路估算',
   weekdays: {
     sun: '星期日',
     mon: '星期一',

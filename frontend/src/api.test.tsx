@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
-import { api, ApiError, uploadFile, useApi } from './api';
+import { api, ApiError, clearApiCache, clearClientSessionStorage, post, uploadFile, useApi } from './api';
 import { AuthProvider, useAuth } from './auth';
 
 function deferredResponse() {
@@ -201,5 +201,75 @@ describe('uploadFile session & error handling', () => {
       window.removeEventListener('gr:unauthorized', onUnauth);
       window.removeEventListener('gr:session-locked', onLocked);
     }
+  });
+});
+
+function SwrProbe({ path }: { path: string }) {
+  const { data, loading, refreshing } = useApi<{ value: string }>(path);
+  return (
+    <div>
+      <output data-testid="swr-loading">{String(loading)}</output>
+      <output data-testid="swr-refreshing">{String(refreshing)}</output>
+      <output data-testid="swr-value">{data?.value ?? ''}</output>
+    </div>
+  );
+}
+
+describe('api SWR GET cache & invalidation', () => {
+  it('serves warm cache immediately with loading=false and revalidates in background', async () => {
+    clearApiCache();
+    const first = deferredResponse();
+    const second = deferredResponse();
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = render(<SwrProbe path="/swr-items" />);
+    expect(screen.getByTestId('swr-loading')).toHaveTextContent('true');
+
+    await act(async () => first.resolve(response('v1')));
+    await waitFor(() => expect(screen.getByTestId('swr-value')).toHaveTextContent('v1'));
+    expect(screen.getByTestId('swr-loading')).toHaveTextContent('false');
+    view.unmount();
+
+    // Remounting renders warm v1 immediately with loading=false while revalidating silently
+    render(<SwrProbe path="/swr-items" />);
+    expect(screen.getByTestId('swr-loading')).toHaveTextContent('false');
+    expect(screen.getByTestId('swr-value')).toHaveTextContent('v1');
+    expect(screen.getByTestId('swr-refreshing')).toHaveTextContent('true');
+
+    await act(async () => second.resolve(response('v2')));
+    await waitFor(() => expect(screen.getByTestId('swr-value')).toHaveTextContent('v2'));
+    expect(screen.getByTestId('swr-refreshing')).toHaveTextContent('false');
+  });
+
+  it('invalidates cached GET entries on mutations and session clears', async () => {
+    clearApiCache();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response('cached-1'))
+      .mockResolvedValueOnce(response('mutated-ok'))
+      .mockResolvedValueOnce(response('cached-2'))
+      .mockResolvedValueOnce(response('cached-3'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(api<{ value: string }>('/swr-mut')).resolves.toEqual({ value: 'cached-1' });
+    await post('/swr-mut', { ok: true });
+
+    // Cache was cleared by post(), so useApi starts cold with loading=true
+    const v1 = render(<SwrProbe path="/swr-mut" />);
+    expect(screen.getByTestId('swr-loading')).toHaveTextContent('true');
+    await waitFor(() => expect(screen.getByTestId('swr-value')).toHaveTextContent('cached-2'));
+    v1.unmount();
+
+    // Session lock / unauthorized / clearClientSessionStorage also purge SWR cache
+    window.dispatchEvent(new Event('gr:session-locked'));
+    const v2 = render(<SwrProbe path="/swr-mut" />);
+    expect(screen.getByTestId('swr-loading')).toHaveTextContent('true');
+    await waitFor(() => expect(screen.getByTestId('swr-value')).toHaveTextContent('cached-3'));
+    v2.unmount();
+
+    clearClientSessionStorage();
+    window.dispatchEvent(new Event('gr:unauthorized'));
   });
 });

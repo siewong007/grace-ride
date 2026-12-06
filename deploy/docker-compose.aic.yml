@@ -34,6 +34,18 @@ services:
       - maintenance_work_mem=16MB
       - -c
       - max_parallel_workers=1
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_cache_size=96MB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - idle_in_transaction_session_timeout=30000
+      - -c
+      - jit=off
     environment:
       POSTGRES_USER: grace
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"

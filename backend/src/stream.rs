@@ -53,6 +53,8 @@ const MAX_STREAMS_PER_USER: usize = 5;
 pub struct EventHub {
     channels: Arc<StdRwLock<HashMap<i64, broadcast::Sender<StreamEvent>>>>,
     theme_tx: broadcast::Sender<String>,
+    codes_tx: broadcast::Sender<String>,
+    relay_db: Arc<OnceLock<sqlx::PgPool>>,
 }
 
 impl Default for EventHub {
@@ -60,6 +62,8 @@ impl Default for EventHub {
         Self {
             channels: Arc::new(StdRwLock::new(HashMap::new())),
             theme_tx: broadcast::channel(THEME_CHANNEL_CAPACITY).0,
+            codes_tx: broadcast::channel(THEME_CHANNEL_CAPACITY).0,
+            relay_db: Arc::new(OnceLock::new()),
         }
     }
 }
@@ -69,12 +73,68 @@ impl EventHub {
         Self::default()
     }
 
+    pub fn attach_relay_db(&self, db: sqlx::PgPool) {
+        let _ = self.relay_db.set(db);
+    }
+
+    fn emit_relay(
+        &self,
+        event_type: &'static str,
+        user_id: Option<i64>,
+        unread: Option<i64>,
+        text: Option<String>,
+    ) {
+        let Some(db) = self.relay_db.get().cloned() else {
+            return;
+        };
+        let origin = origin_id().to_string();
+        tokio::spawn(async move {
+            let _ = sqlx::query(
+                "SELECT pg_notify('gr_stream_events', json_build_object(
+                    'origin', $1::text,
+                    'schema', current_schema()::text,
+                    'event', $2::text,
+                    'user_id', $3::bigint,
+                    'unread', $4::bigint,
+                    'text', $5::text
+                )::text)",
+            )
+            .bind(origin)
+            .bind(event_type)
+            .bind(user_id)
+            .bind(unread)
+            .bind(text)
+            .execute(&db)
+            .await;
+        });
+    }
+
     pub fn subscribe_theme(&self) -> broadcast::Receiver<String> {
         self.theme_tx.subscribe()
     }
 
-    pub fn publish_theme(&self, theme: impl Into<String>) {
+    pub fn publish_theme_local(&self, theme: impl Into<String>) {
         let _ = self.theme_tx.send(theme.into());
+    }
+
+    pub fn publish_theme(&self, theme: impl Into<String>) {
+        let theme = theme.into();
+        self.emit_relay("theme", None, None, Some(theme.clone()));
+        self.publish_theme_local(theme);
+    }
+
+    pub fn subscribe_codes(&self) -> broadcast::Receiver<String> {
+        self.codes_tx.subscribe()
+    }
+
+    pub fn publish_codes_local(&self, etag: impl Into<String>) {
+        let _ = self.codes_tx.send(etag.into());
+    }
+
+    pub fn publish_codes(&self, etag: impl Into<String>) {
+        let etag = etag.into();
+        self.emit_relay("codes", None, None, Some(etag.clone()));
+        self.publish_codes_local(etag);
     }
 
     pub fn subscribe(&self, user_id: i64) -> broadcast::Receiver<StreamEvent> {
@@ -91,7 +151,7 @@ impl EventHub {
         tx.subscribe()
     }
 
-    pub fn send(&self, push: Push) -> Result<usize, Infallible> {
+    pub fn send_local(&self, push: Push) -> Result<usize, Infallible> {
         let sender = {
             let map = self.channels.read().unwrap_or_else(|e| e.into_inner());
             map.get(&push.user_id).cloned()
@@ -107,7 +167,17 @@ impl EventHub {
         }
     }
 
-    pub fn publish_unread(&self, user_id: i64, unread: i64) {
+    pub fn send(&self, push: Push) -> Result<usize, Infallible> {
+        self.emit_relay(
+            "push",
+            Some(push.user_id),
+            None,
+            Some(push.kind.to_string()),
+        );
+        self.send_local(push)
+    }
+
+    pub fn publish_unread_local(&self, user_id: i64, unread: i64) {
         let sender = {
             let map = self.channels.read().unwrap_or_else(|e| e.into_inner());
             map.get(&user_id).cloned()
@@ -118,6 +188,11 @@ impl EventHub {
                 unread: Some(unread),
             });
         }
+    }
+
+    pub fn publish_unread(&self, user_id: i64, unread: i64) {
+        self.emit_relay("unread", Some(user_id), Some(unread), None);
+        self.publish_unread_local(user_id, unread);
     }
 
     fn remove_if_empty(&self, user_id: i64) {
@@ -136,9 +211,22 @@ struct StreamEntry {
     revoke_tx: tokio::sync::watch::Sender<bool>,
 }
 
+static ORIGIN_ID: OnceLock<String> = OnceLock::new();
 static EVENTS: OnceLock<EventHub> = OnceLock::new();
 static ACTIVE_STREAMS: OnceLock<StdMutex<HashMap<i64, Vec<StreamEntry>>>> = OnceLock::new();
 static NEXT_STREAM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub fn origin_id() -> &'static str {
+    ORIGIN_ID.get_or_init(|| uuid::Uuid::new_v4().to_string())
+}
+
+pub fn active_connections() -> usize {
+    stream_map()
+        .lock()
+        .ok()
+        .map(|map| map.values().map(Vec::len).sum())
+        .unwrap_or(0)
+}
 
 fn stream_map() -> &'static StdMutex<HashMap<i64, Vec<StreamEntry>>> {
     ACTIVE_STREAMS.get_or_init(|| StdMutex::new(HashMap::new()))
@@ -190,6 +278,13 @@ pub fn publish_unread(user_id: i64, unread: i64) {
 pub fn publish_theme(theme: impl Into<String>) {
     if let Some(hub) = EVENTS.get() {
         hub.publish_theme(theme);
+    }
+}
+
+/// Broadcast a reference-code / feature-flag cache ETag change to all open streams.
+pub fn publish_codes(etag: impl Into<String>) {
+    if let Some(hub) = EVENTS.get() {
+        hub.publish_codes(etag);
     }
 }
 
@@ -285,6 +380,7 @@ pub async fn handler(
     });
     let rx = st.events.subscribe(u.id);
     let theme_rx = st.events.subscribe_theme();
+    let codes_rx = st.events.subscribe_codes();
     let pushes = BroadcastStream::new(rx).filter_map(move |msg| {
         // A lagged receiver just misses a tick; the next poll catches up.
         let ev = msg.ok()?;
@@ -297,6 +393,10 @@ pub async fn handler(
     let theme_pushes = BroadcastStream::new(theme_rx).filter_map(|msg| {
         msg.ok()
             .map(|t| Tick::Push(Event::default().event("theme").data(t)))
+    });
+    let codes_pushes = BroadcastStream::new(codes_rx).filter_map(|msg| {
+        msg.ok()
+            .map(|etag| Tick::Push(Event::default().event("codes").data(etag)))
     });
     // Signing out, a session running out, or an admin disabling the member closes the
     // stream within a minute instead of leaving it open until the tab closes.
@@ -335,6 +435,7 @@ pub async fn handler(
         .filter_map(|stop| stop.then_some(Tick::Session(false)));
     let stream = pushes
         .merge(theme_pushes)
+        .merge(codes_pushes)
         .merge(checks)
         .merge(revoked)
         .merge(shutdown)

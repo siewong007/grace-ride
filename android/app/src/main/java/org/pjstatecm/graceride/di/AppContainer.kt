@@ -138,6 +138,31 @@ class AppContainer internal constructor(
     )
     val serverSeasonalTheme: StateFlow<String> = _serverSeasonalTheme.asStateFlow()
 
+    private val _codes = MutableStateFlow(org.pjstatecm.graceride.data.api.PublicCodesRespDto())
+    val codes: StateFlow<org.pjstatecm.graceride.data.api.PublicCodesRespDto> = _codes.asStateFlow()
+
+    private val _features = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val features: StateFlow<Map<String, Boolean>> = _features.asStateFlow()
+
+    fun activeCodeItems(groupKey: String): List<org.pjstatecm.graceride.data.api.PublicCodeItemDto> =
+        _codes.value.items[groupKey]?.filter { it.isActive } ?: emptyList()
+
+    fun isFeatureEnabled(flagKey: String, defaultValue: Boolean = true): Boolean =
+        _features.value[flagKey] ?: defaultValue
+
+    fun refreshCodesAndFeatures() {
+        appScope.launch {
+            runSuspendCatching {
+                val nextCodes = publicFlow.let { api.codes() }
+                _codes.value = nextCodes
+            }
+            runSuspendCatching {
+                val nextFeatures = api.features()
+                _features.value = nextFeatures.flags
+            }
+        }
+    }
+
     fun setServerSeasonalTheme(raw: String?) {
         val normalized = raw?.trim()?.lowercase()?.takeIf { it in SEASONAL_THEMES } ?: "normal"
         val changed = _serverSeasonalTheme.value != normalized
@@ -523,6 +548,16 @@ class AppContainer internal constructor(
                 }
             }
         }
+        if (appContext != null) {
+            appScope.launch {
+                auth.state.collect { st ->
+                    if (st is AuthState.SignedIn) {
+                        refreshCodesAndFeatures()
+                    }
+                }
+            }
+            refreshCodesAndFeatures()
+        }
         appScope.launch {
             combine(networkMonitor.isOnline, auth.state, biometric.appUnlocked) { online, _, _ ->
                 replayUserId()?.takeIf { online }
@@ -546,6 +581,7 @@ class AppContainer internal constructor(
         biometric = biometric,
         networkMonitor = networkMonitor,
         onThemeChanged = { setServerSeasonalTheme(it) },
+        onCodesChanged = { refreshCodesAndFeatures() },
     )
 
     private fun rebuildApi() {

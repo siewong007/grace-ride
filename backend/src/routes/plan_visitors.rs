@@ -421,12 +421,16 @@ async fn create_visitor(
     open_event(&st, &u, id).await?;
     let v = clean(&st, &u, req).await?;
     let mut tx = st.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_plan_draft', $1))")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let ev_status: String = sqlx::query_scalar("SELECT status FROM events WHERE id = $1 FOR SHARE")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| not_found(u.lang))?;
-    if ev_status == "cancelled" {
+    if matches!(ev_status.as_str(), "draft" | "finished" | "cancelled") {
         return Err(conflict(u.lang, ErrorKey::InvalidStatus));
     }
     if let Some(d) = v.driver_id {
@@ -492,12 +496,16 @@ async fn update_visitor(
     owned(&st, &u, id, vid).await?;
     let v = clean(&st, &u, req).await?;
     let mut tx = st.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_plan_draft', $1))")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let ev_status: String = sqlx::query_scalar("SELECT status FROM events WHERE id = $1 FOR SHARE")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| not_found(u.lang))?;
-    if ev_status == "cancelled" {
+    if matches!(ev_status.as_str(), "draft" | "finished" | "cancelled") {
         return Err(conflict(u.lang, ErrorKey::InvalidStatus));
     }
     let old_driver: Option<Option<i64>> = sqlx::query_scalar(
@@ -566,6 +574,18 @@ async fn delete_visitor(
         return Err(forbidden(u.lang, ErrorKey::Forbidden));
     }
     let mut tx = st.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_plan_draft', $1))")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let ev_status: String = sqlx::query_scalar("SELECT status FROM events WHERE id = $1 FOR SHARE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| not_found(u.lang))?;
+    if matches!(ev_status.as_str(), "draft" | "finished" | "cancelled") {
+        return Err(conflict(u.lang, ErrorKey::InvalidStatus));
+    }
     let row: Option<(i64,)> =
         sqlx::query_as("SELECT id FROM plan_visitors WHERE id = $1 AND event_id = $2 FOR UPDATE")
             .bind(vid)
@@ -801,6 +821,7 @@ async fn resubmit_special_reimbursement(
     if r_status != "returned" {
         return Err(bad(u.lang, ErrorKey::OnlyReturnedReimbCanBeResubmitted));
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(&reason)).await?;
     // Only a returned one, and only if nobody changed it in between.
     let changed = sqlx::query(
         "UPDATE reimbursements SET amount_cents = $1, special_reason = $2, description = $3,

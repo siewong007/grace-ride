@@ -1,0 +1,23 @@
+[package]
+name = "graceride-wasm-qr"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE"
+publish = false
+description = "WebAssembly QR code decoder for Grace Ride check-in scanner"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+graceride-core = { path = "../graceride-core", default-features = false, features = ["qr", "qr-gen"] }
+wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+  "-Oz",
+  "--enable-bulk-memory",
+  "--enable-nontrapping-float-to-int",
+  "--enable-sign-ext",
+  "--enable-mutable-globals",
+]

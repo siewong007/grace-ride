@@ -1,0 +1,10 @@
+# Grace Ride scheduled backups & restore drills (/etc/cron.d/grace-ride-backup)
+# Ensure BACKUP_AGE_RECIPIENT or SECRETS_ENCRYPTION_KEY is exported in /opt/grace-ride/secrets.env.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Nightly encrypted backup at 03:15 Asia/Kuala_Lumpur (keeps latest 14 backups).
+15 3 * * * root cd /opt/grace-ride && set -a && . /opt/grace-ride/secrets.env && set +a && /opt/grace-ride/scripts/backup.sh /opt/grace-ride/backups >> /var/log/grace-ride-backup.log 2>&1
+
+# Monthly automated restore-drill integrity check on the 1st of each month at 04:00.
+0 4 1 * * root cd /opt/grace-ride && set -a && . /opt/grace-ride/secrets.env && set +a && /opt/grace-ride/scripts/restore_drill.sh /opt/grace-ride/backups >> /var/log/grace-ride-restore-drill.log 2>&1

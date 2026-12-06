@@ -2,7 +2,7 @@ import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Bell, Calendar, Car, CarFront, ChevronRight, ClipboardList, Clock, Fingerprint, HandCoins, Home,
-  LayoutGrid, LifeBuoy, MapPinned, PanelLeftClose, PanelLeftOpen, RefreshCw, Route, Search, Receipt, ShieldAlert, User, Wallet, BarChart3, WifiOff,
+  LayoutGrid, LifeBuoy, MapPinned, PanelLeftClose, PanelLeftOpen, RefreshCw, Route, Search, Receipt, ShieldAlert, User, Wallet, BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../auth';
 import { BackNavigationProvider, getDefaultBack, SwipeBackGesture, useOptionalBackNavigation, useSmartBack } from './BackNavigation';
@@ -21,6 +21,7 @@ import { flushOfflineQueue, getOfflineQueue, useOfflineQueueTick } from '../offl
 import { isStandalone } from '../pwaInstall';
 import { markEntityPageSeen } from '../notificationSync';
 import { PullToRefresh, useAppRefresh } from './PullToRefresh';
+import { prefetchIdleRoutes, prefetchRoute } from '../routePrefetch';
 
 interface NavItem {
   to: string;
@@ -51,7 +52,7 @@ function getPageTitle(pathname: string, t: (key: string) => string): string {
   if (pathname === '/drive') return t('drive');
   if (pathname.startsWith('/settlements')) return t('settlements');
   if (pathname === '/notifications') return t('notifications');
-  if (pathname === '/me') return t('profile');
+  if (pathname === '/me/family' || pathname === '/studio' || pathname === '/me') return t('profile');
   if (pathname === '/admin/menu') return t('adminSheetTitle');
   if (pathname === '/admin/traffic') return t('trafficHub');
   if (pathname === '/admin/rides') return t('adminRides');
@@ -233,6 +234,33 @@ function LayoutInner() {
     };
   }, []);
 
+  const bottomTabs = getBottomNavTabs({
+    pending,
+    canEvents: can('events'),
+    hasStaffNav: !pending && staff.length > 0,
+    trafficOnly: isTrafficOnlyStaff,
+  });
+  const idlePrefetchKey =
+    me && me.terms_accepted && !pending
+      ? bottomTabs
+          .map((t) =>
+            t.id === 'home'
+              ? '/'
+              : t.id === 'events'
+                ? '/events'
+                : t.id === 'traffic'
+                  ? '/admin/traffic'
+                  : t.id === 'admin'
+                    ? '/admin/menu'
+                    : '/me',
+          )
+          .join('\0')
+      : '';
+  useEffect(() => {
+    if (!idlePrefetchKey) return;
+    return prefetchIdleRoutes(idlePrefetchKey.split('\0'));
+  }, [idlePrefetchKey]);
+
   const pendingOfflineCount = me ? getOfflineQueue(me.id).length : 0;
 
   if (!me) return null;
@@ -259,14 +287,6 @@ function LayoutInner() {
     { to: '/help', label: t('help'), icon: <LifeBuoy size={sz} />, show: can('help') && !helpDesk },
   ]);
   const profileTab: NavItem = { to: '/me', label: t('profile'), icon: <User size={sz} /> };
-  // Phone tab bar: home, events, optional staff/traffic tab, and profile.
-  // Swipe uses this same list so it cannot wander onto sidebar-only pages.
-  const bottomTabs = getBottomNavTabs({
-    pending,
-    canEvents: can('events'),
-    hasStaffNav: !pending && staff.length > 0,
-    trafficOnly: isTrafficOnlyStaff,
-  });
   const onAdminPage = loc.pathname.startsWith('/admin') || (helpDesk && loc.pathname.startsWith('/help'));
   const badge = (n?: number) => waitingBadge(n, t('waitingCount', { count: n ?? 0 }));
   const tabIconSize = 22;
@@ -360,6 +380,9 @@ function LayoutInner() {
       key={n.to}
       to={n.to}
       end={n.end}
+      onPointerEnter={() => prefetchRoute(n.to)}
+      onFocus={() => prefetchRoute(n.to)}
+      onTouchStart={() => prefetchRoute(n.to)}
       className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
     >
       <span className="sidebar-icon">{n.icon}</span>
@@ -513,7 +536,14 @@ function LayoutInner() {
                 )}
               </IconButton>
             )}
-            <Link to="/me" className="topbar-avatar hide-mobile" aria-label={t('profile')}>
+            <Link
+              to="/me"
+              className="topbar-avatar hide-mobile"
+              aria-label={t('profile')}
+              onPointerEnter={() => prefetchRoute('/me')}
+              onFocus={() => prefetchRoute('/me')}
+              onTouchStart={() => prefetchRoute('/me')}
+            >
               <Avatar name={me.name} fileId={me.photo_file_id} color={me.avatar_color} icon={me.avatar_icon} size="sm" />
             </Link>
           </div>
@@ -538,13 +568,6 @@ function LayoutInner() {
           <div className="shell-notice-container">
             <Notice tone="info" icon={<ShieldAlert size={20} />}>
               {t('adminNotice')}
-            </Notice>
-          </div>
-        )}
-        {isOffline && (
-          <div className="shell-notice-container" role="status" aria-live="polite">
-            <Notice tone="warning" icon={<WifiOff size={20} />}>
-              {tc('offlineNotice')}
             </Notice>
           </div>
         )}
@@ -592,13 +615,16 @@ function LayoutInner() {
             key={item.id}
             to={item.to}
             end={item.end}
+            onPointerEnter={() => prefetchRoute(item.to)}
+            onFocus={() => prefetchRoute(item.to)}
+            onTouchStart={() => prefetchRoute(item.to)}
             onClick={() => handleBottomTabClick(idx)}
             className={({ isActive }) =>
               `bottom-tab ${(item.isActiveOverride ?? isActive) ? 'active' : ''}`
             }
           >
             <span className="bottom-tab-icon">{item.icon}</span>
-            <span className="bottom-tab-label sr-only">{item.label}</span>
+            <span className="bottom-tab-label">{item.label}</span>
           </NavLink>
         ))}
       </nav>

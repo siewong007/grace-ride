@@ -87,8 +87,10 @@ export default function Roles() {
           ) : undefined
         }
       />
-      <ErrorBox error={error} />
-      {loading || !data || !current ? (
+      <ErrorBox error={error} onRetry={!data ? reload : undefined} />
+      {loading ? (
+        <CardSkeleton count={2} />
+      ) : error && !data ? null : !data || !current ? (
         <CardSkeleton count={2} />
       ) : (
         <div className="roles-layout">

@@ -56,6 +56,13 @@ public final class AppContainer {
     public let debugMode: Bool
 
     public var isLiveLocationSharing: Bool = false
+    public var codes: PublicCodesResp?
+    public var features: [String: Bool] = [:]
+    public var appLockBiometricsEnabled: Bool {
+        didSet {
+            uiDefaults?.set(appLockBiometricsEnabled ? "1" : "0", forKey: "gr_biometric_app_lock")
+        }
+    }
     public var onStopLiveLocation: (@MainActor (_ notifyServer: Bool) -> Void)?
     public var onSessionCleared: (@MainActor () -> Void)?
     public var onSessionLocked: (@MainActor () -> Void)?
@@ -124,6 +131,27 @@ public final class AppContainer {
         }
     }
 
+    public func refreshCodesAndFeatures() async {
+        async let fetchedCodes = api.codes()
+        async let fetchedFeatures = api.features()
+        if let c = try? await fetchedCodes {
+            self.codes = c
+        }
+        if let f = try? await fetchedFeatures {
+            self.features = f.features
+        }
+    }
+
+    public func activeCodeItems(_ groupKey: String) -> [PublicCodeItem] {
+        (codes?.items[groupKey] ?? [])
+            .filter(\.isActive)
+            .sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    public func isFeatureEnabled(_ flagKey: String, defaultValue: Bool = true) -> Bool {
+        features[flagKey] ?? defaultValue
+    }
+
     public private(set) var baseURLString: String
 
     public var baseURL: URL {
@@ -181,6 +209,7 @@ public final class AppContainer {
 
         let savedEffectsRaw = uiDefaults?.string(forKey: "gr_seasonal_effects") ?? store.getString("seasonal_effects")
         self.seasonalEffectsEnabled = savedEffectsRaw != "0"
+        self.appLockBiometricsEnabled = uiDefaults?.string(forKey: "gr_biometric_app_lock") == "1"
 
         let savedBase = (uiDefaults?.string(forKey: "gr_base_url_override") ?? store.getString("base_url_override"))
         let defaultUrl = isDebug ? Self.debugDefaultBaseURLString : Self.productionBaseURLString
@@ -298,6 +327,11 @@ public final class AppContainer {
             },
             onThemeChanged: { raw in
                 weakBox.container?.applyServerSeasonalTheme(raw)
+            },
+            onCodesChanged: {
+                Task { @MainActor in
+                    await weakBox.container?.refreshCodesAndFeatures()
+                }
             }
         )
 

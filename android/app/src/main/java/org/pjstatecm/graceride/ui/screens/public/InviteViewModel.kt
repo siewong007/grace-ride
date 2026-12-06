@@ -44,6 +44,10 @@ data class InviteUiState(
     val turnstileEnabled: Boolean = false,
     val turnstileSiteKey: String? = null,
     val turnstilePrompted: Boolean = false,
+    val passwordOpen: Boolean = false,
+    val passwordSaving: Boolean = false,
+    val passwordSaved: Boolean = false,
+    val passwordError: String? = null,
 )
 
 class InviteViewModel(
@@ -117,15 +121,18 @@ class InviteViewModel(
                 _state.value = s.copy(error = null, errorRes = R.string.invite_name_required)
                 return
             }
-            trimmedName.length > 80 -> {
+            trimmedName.length > 60 -> {
                 _state.value = s.copy(error = null, errorRes = R.string.invite_name_too_long)
                 return
             }
-            trimmedEmail.isEmpty() || !trimmedEmail.contains('@') -> {
+            trimmedEmail.isEmpty() ||
+                trimmedEmail.length > 254 ||
+                !trimmedEmail.contains('@') ||
+                !trimmedEmail.substringAfter('@', "").contains('.') -> {
                 _state.value = s.copy(error = null, errorRes = R.string.invite_email_invalid)
                 return
             }
-            !isFamily && trimmedPhone.filter { it.isDigit() }.length < 6 -> {
+            !isFamily && trimmedPhone.filter { it.isDigit() }.length < 8 -> {
                 _state.value = s.copy(error = null, errorRes = R.string.invite_phone_invalid)
                 return
             }
@@ -192,7 +199,7 @@ class InviteViewModel(
                         return@launch
                     }
                 }
-                val duplicate = e.code == "EMAIL_EXISTS" || e.status == 409
+                val duplicate = e.code == "EMAIL_ALREADY_REGISTERED" || e.code == "EMAIL_EXISTS" || e.status == 409
                 _state.value = _state.value.copy(
                     submitting = false,
                     emailTaken = duplicate,
@@ -247,6 +254,32 @@ class InviteViewModel(
 
     fun dismissSkipPasskey() {
         _state.value = _state.value.copy(confirmSkipOpen = false)
+    }
+
+    fun togglePasswordOpen(open: Boolean) {
+        _state.value = _state.value.copy(passwordOpen = open, passwordError = null)
+    }
+
+    fun saveInitialPassword(password: String) {
+        if (_state.value.passwordSaving) return
+        _state.value = _state.value.copy(passwordSaving = true, passwordError = null)
+        viewModelScope.launch {
+            try {
+                container.auth.setPassword(current = null, newPassword = password)
+                _state.value = _state.value.copy(
+                    passwordSaving = false,
+                    passwordSaved = true,
+                    passwordOpen = false,
+                    canSignInWithPassword = true,
+                )
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(passwordSaving = false, passwordError = e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(passwordSaving = false, passwordError = e.message)
+            }
+        }
     }
 
     fun confirmSkipPasskey() {

@@ -1,5 +1,5 @@
-//! Migrations: one squashed `0001_init.sql`, re-frozen 2026-11-29 when it absorbed
-//! the numbered files 0002–0020. Reference rows are `backend/seed.sql`.
+//! Migrations: one squashed `0001_init.sql`, re-frozen 2026-12-05 when it absorbed
+//! the numbered files 0002–0007. Reference rows are `backend/seed.sql`.
 //! Later changes are new numbered files again.
 //! - A history whose version 1 is this file is kept; later files run once.
 //! - A history from an older schema (its version 1 differs: the pre-November numbered
@@ -188,23 +188,40 @@ fn the_initial_schema_is_frozen() {
     .unwrap();
     assert_eq!(
         hex::encode(Sha256::digest(&sql)),
-        "df4ec5b18f2723c34641b45018269860bb3f67418328ed78aa15b5d60755443a",
+        "9a082ec2d8dd9073133dc1bc90c2008ba9e84bef83e6cf7e913c0bf062bbafb7",
         "0001_init.sql changed; add a new migration file instead"
     );
 }
 
-/// `backend/seed.sql` seeds settings, all 13 canonical areas (only when empty),
-/// built-in groups, and starter guides idempotently without recreating deleted areas.
+/// `backend/seed.sql` seeds settings, Code Setup groups/items, typed setting
+/// definitions, feature flags, workflow transitions, all 13 canonical areas
+/// (only when empty), built-in groups, and starter guides idempotently without
+/// recreating deleted areas.
 #[tokio::test]
 async fn reference_seed_is_idempotent_and_respects_deleted_areas() {
     let url = common::fresh_db().await;
     let db = connect_db(&url).await.expect("initial connect");
 
-    let (areas, groups, guides, settings): (i64, i64, i64, i64) = sqlx::query_as(
+    let (
+        areas,
+        groups,
+        guides,
+        settings,
+        code_groups,
+        code_items,
+        setting_defs,
+        flags,
+        transitions,
+    ): (i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM areas),
                 (SELECT COUNT(*) FROM groups),
                 (SELECT COUNT(*) FROM guide_workflows),
-                (SELECT COUNT(*) FROM system_settings)",
+                (SELECT COUNT(*) FROM system_settings),
+                (SELECT COUNT(*) FROM code_groups),
+                (SELECT COUNT(*) FROM code_items),
+                (SELECT COUNT(*) FROM setting_definitions),
+                (SELECT COUNT(*) FROM feature_flags),
+                (SELECT COUNT(*) FROM workflow_transitions)",
     )
     .fetch_one(&db)
     .await
@@ -213,6 +230,14 @@ async fn reference_seed_is_idempotent_and_respects_deleted_areas() {
     assert_eq!(groups, 4);
     assert_eq!(guides, 32);
     assert_eq!(settings, 6);
+    assert_eq!(code_groups, 19);
+    assert!(
+        code_items >= 70,
+        "expected >= 70 code_items, got {code_items}"
+    );
+    assert_eq!(setting_defs, 9);
+    assert_eq!(flags, 6);
+    assert!(transitions > 0, "expected seeded workflow_transitions");
 
     sqlx::query("DELETE FROM areas WHERE name = 'UT'")
         .execute(&db)
@@ -448,6 +473,7 @@ async fn json_columns_become_jsonb() {
         "ALTER TABLE invites ALTER COLUMN group_ids DROP DEFAULT",
         "ALTER TABLE invites ALTER COLUMN group_ids TYPE text USING group_ids::text",
         "ALTER TABLE invites ALTER COLUMN group_ids SET DEFAULT '[]'",
+        "DROP INDEX IF EXISTS idx_settlement_revisions_snapshot",
         "ALTER TABLE settlement_revisions ALTER COLUMN snapshot TYPE text USING snapshot::text",
         "UPDATE settlement_revisions SET snapshot = 'initial draft' WHERE id = 63001",
     ] {
@@ -619,6 +645,12 @@ async fn trigger_functions_pin_their_search_path() {
         "roles_attach_members",
         "rides_ensure_trip",
         "rides_rearm_reminder",
+        "wf_guard_transition",
+        "wf_record_status_history",
+        "area_fares_sync_history",
+        "refresh_trip_summary",
+        "rides_sync_trip_summary",
+        "notify_config_changed",
     ])
     .fetch_all(&db)
     .await
@@ -642,4 +674,82 @@ async fn trigger_functions_pin_their_search_path() {
     .await
     .expect("trigger and default resolve their tables with an empty search_path");
     tx.rollback().await.unwrap();
+}
+
+/// Upgrading from an older pre-Code-Setup database (before `code_groups`, `code_items`,
+/// `workflow_transitions`, `area_fare_history`, and `passkey_resets` existed) replays
+/// `0001_init.sql`, populates reference rows via `backend/seed.sql`, and leaves zero
+/// unvalidated composite foreign keys while preserving all existing rows.
+#[tokio::test]
+async fn upgrading_from_pre_code_setup_validates_composite_fks_via_seed_sql() {
+    let (_app, st) = common::setup().await;
+    common::seed_edge(&st).await;
+
+    let expected_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events")
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+    let expected_rides: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rides")
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+    let expected_vehicles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicles")
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+
+    for sql in [
+        "ALTER TABLE events DROP CONSTRAINT fk_events_kind_code",
+        "ALTER TABLE rides DROP CONSTRAINT fk_rides_assistance_code",
+        "ALTER TABLE vehicles DROP CONSTRAINT fk_vehicles_type_code",
+        "ALTER TABLE reimbursements DROP CONSTRAINT fk_reimbursements_trip_type_code",
+        "DROP TABLE setting_definitions",
+        "DROP TABLE feature_flags",
+        "DROP TABLE code_items",
+        "DROP TABLE code_groups",
+        "DROP TABLE workflow_transitions",
+        "DROP TABLE entity_status_history",
+        "DROP TABLE area_fare_history",
+        "DROP TABLE passkey_resets",
+    ] {
+        sqlx::query(sql).execute(&st.db).await.unwrap();
+    }
+    mark_history_as_pre_squash(&st.db).await;
+
+    let db = connect_db(&st.cfg.database_url).await.expect("upgrade");
+    assert_eq!(versions(&db).await, shipped_versions());
+
+    let unvalidated: Vec<String> = sqlx::query_scalar(
+        "SELECT conname::text FROM pg_constraint
+         WHERE connamespace = current_schema()::regnamespace AND NOT convalidated",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert!(
+        unvalidated.is_empty(),
+        "unvalidated constraints: {unvalidated:?}"
+    );
+
+    let (code_groups, transitions, events_after, rides_after, vehicles_after): (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM code_groups),
+                (SELECT COUNT(*) FROM workflow_transitions),
+                (SELECT COUNT(*) FROM events),
+                (SELECT COUNT(*) FROM rides),
+                (SELECT COUNT(*) FROM vehicles)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(code_groups, 19);
+    assert!(transitions > 0);
+    assert_eq!(events_after, expected_events);
+    assert_eq!(rides_after, expected_rides);
+    assert_eq!(vehicles_after, expected_vehicles);
 }

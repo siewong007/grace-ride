@@ -10,9 +10,9 @@ public enum EventActionNotice: Equatable, Sendable {
 @Observable
 public final class EventsViewModel {
     private let container: AppContainer
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
+    private let loadTask = ManagedTask()
 
     public private(set) var tab: Int = 0
     public private(set) var loading: Bool = true
@@ -33,25 +33,19 @@ public final class EventsViewModel {
     public init(container: AppContainer, startObservers: Bool = true) {
         self.container = container
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.refresh()
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        loadTask?.cancel()
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func setTab(_ newTab: Int) async {
@@ -121,14 +115,14 @@ public final class EventsViewModel {
     }
 
     private func load(first: Bool) async {
-        loadTask?.cancel()
+        loadTask.cancel()
         loading = first
         refreshing = !first
         let task = Task { [weak self] in
             guard let self else { return }
             await self.reloadData(first: first)
         }
-        loadTask = task
+        loadTask.replace(task)
         await task.value
     }
 

@@ -14,6 +14,7 @@ pub enum CommonError {
     NoPermission,
     MfaRequired,
     RateLimited,
+    FeatureDisabled,
 }
 
 pub fn render(lang: Lang, key: CommonError) -> String {
@@ -43,6 +44,11 @@ pub fn render(lang: Lang, key: CommonError) -> String {
             lang,
             "请求过于频繁，请稍后再试",
             "Too many requests; please try again later",
+        ),
+        CommonError::FeatureDisabled => pair(
+            lang,
+            "此功能目前已停用",
+            "This feature is currently disabled",
         ),
     }
 }

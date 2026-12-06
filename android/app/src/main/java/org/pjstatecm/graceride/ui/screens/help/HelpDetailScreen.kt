@@ -93,6 +93,7 @@ fun HelpDetailScreen(
     nav: NavHostController,
     id: Long,
 ) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: HelpDetailViewModel = viewModel(
         key = "help-detail-$id",
         factory = HelpDetailViewModel.factory(container, id),

@@ -200,8 +200,24 @@ public final class AuthRepository {
             cacheMe(m)
             state = stateFor(m)
         } catch let e as ApiException {
-            if e.status == 401 || e.status == 403 {
+            let preserveSession = e.status == 403 && (e.code == "TERMS_REQUIRED" || e.code == "ACCOUNT_PENDING")
+            if e.status == 401 || (e.status == 403 && !preserveSession) {
                 clearLocalSessionIfNeeded()
+                if throwOnError { throw e }
+            } else if preserveSession {
+                if let cached = loadCachedMe() {
+                    if e.code == "TERMS_REQUIRED" {
+                        var updated = cached
+                        updated.termsAccepted = false
+                        cacheMe(updated)
+                        state = .signedIn(updated)
+                    } else {
+                        var updated = cached
+                        updated.status = "pending"
+                        cacheMe(updated)
+                        state = .pending(updated)
+                    }
+                }
                 if throwOnError { throw e }
             } else {
                 // Offline cold-start with valid session cookies: restore last verified profile.

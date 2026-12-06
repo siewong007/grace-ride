@@ -5,8 +5,8 @@ import Observation
 @Observable
 public final class DriveHubViewModel {
     private let container: AppContainer
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
 
     public var tab: Int = 0
     public var mineAreasOnly: Bool = true
@@ -24,24 +24,19 @@ public final class DriveHubViewModel {
     public init(container: AppContainer, startObservers: Bool = true) {
         self.container = container
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.load(first: false)
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func toggleMineAreas() async {

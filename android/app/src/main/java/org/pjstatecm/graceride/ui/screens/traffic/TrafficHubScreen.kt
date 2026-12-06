@@ -180,6 +180,7 @@ fun TrafficHubScreen(
     initialRidesAttention: Boolean = false,
     initialPlanFilter: String? = null,
 ) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: TrafficHubViewModel = viewModel(
         key = "traffic-$initialTab-$initialRidesView-$initialAreaTab-${initialRidesStatus.orEmpty()}-$initialRidesAttention-${initialPlanFilter.orEmpty()}",
         factory = TrafficHubViewModel.factory(

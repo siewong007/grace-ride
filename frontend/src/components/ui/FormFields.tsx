@@ -60,11 +60,13 @@ export function FileInput({
   label,
   value,
   onChange,
+  onFileSelected,
   accept = 'image/*,application/pdf',
 }: {
   label: string;
   value: number | null;
   onChange: (id: number | null) => void;
+  onFileSelected?: (file: File) => void;
   accept?: string;
 }) {
   const { t } = useTranslation();
@@ -80,13 +82,31 @@ export function FileInput({
           accept={accept}
           className="sr-only"
           onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (!f) return;
+            const picked = e.target.files?.[0];
+            if (!picked) return;
             setBusy(true);
             setErr(null);
             try {
-              const r = await uploadFile(f);
-              setName(f.name);
+              let toUpload = picked;
+              if (picked.type.startsWith('image/')) {
+                try {
+                  const { stripImageMetadataLocal } = await import('../../wasm/member');
+                  const buf = new Uint8Array(await picked.arrayBuffer());
+                  const clean = await stripImageMetadataLocal(buf);
+                  if (clean.byteLength !== buf.byteLength) {
+                    toUpload = new File(
+                      [new Uint8Array(clean)],
+                      picked.name,
+                      { type: picked.type, lastModified: picked.lastModified },
+                    );
+                  }
+                } catch {
+                  // Best-effort client EXIF scrub; server still validates and strips strictly.
+                }
+              }
+              onFileSelected?.(toUpload);
+              const r = await uploadFile(toUpload);
+              setName(toUpload.name);
               onChange(r.id);
             } catch (x) {
               setErr((x as Error).message);

@@ -176,6 +176,7 @@ fn sample_route() -> TripRoute {
     };
     TripRoute {
         trip_id: 1,
+        leg: "outbound".into(),
         live: true,
         origin: Some(Origin {
             lat: 3.0,
@@ -204,6 +205,7 @@ fn sample_route() -> TripRoute {
         approximate: false,
         computed_at: "now".into(),
         geometry: vec![[3.0, 101.6], [3.01, 101.6], [3.02, 101.6], [3.05, 101.6]],
+        venue_pickup: None,
     }
 }
 

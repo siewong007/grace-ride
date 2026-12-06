@@ -84,7 +84,9 @@ pub(super) struct PlanRide {
     pub(super) area_name: String,
     pub(super) pickup_at: String,
     pub(super) pickup_address: String,
+    pub(super) destination: String,
     pub(super) assistance: String,
+    pub(super) supper_choice: String,
     pub(super) notes: String,
     pub(super) status: String,
     pub(super) driver_id: Option<i64>,
@@ -153,7 +155,8 @@ pub(super) async fn plan_rides_on<'e, E: sqlx::PgExecutor<'e>>(
         "SELECT r.id, r.passenger_id,
                 CASE WHEN r.is_proxy = 1 AND r.rider_name != '' THEN r.rider_name || ' (' || p.name || ' 代订)' ELSE p.name END AS p_name,
                 r.seats, r.pickup_area_id AS area_id,
-                a.name AS area_name, r.pickup_at, r.pickup_address, r.assistance, r.notes,
+                a.name AS area_name, r.pickup_at, r.pickup_address, r.destination, r.assistance,
+                COALESCE(r.supper_choice, 'unspecified') AS supper_choice, r.notes,
                 r.status, r.driver_id, r.trip_id, r.leg, r.paired_ride_id, {} AS match_group_id,
                 r.reimbursement_excluded
          FROM rides r JOIN users p ON p.id = r.passenger_id JOIN areas a ON a.id = r.pickup_area_id
@@ -522,6 +525,65 @@ async fn list_traffic_plans(State(st): State<AppState>, u: CurrentUser) -> AppRe
     Ok(Json(json!(list)))
 }
 
+fn ride_point_addr(r: &PlanRide) -> &str {
+    if r.leg == "return" && !r.destination.trim().is_empty() {
+        r.destination.as_str()
+    } else {
+        r.pickup_address.as_str()
+    }
+}
+
+async fn load_board_points(
+    st: &AppState,
+    rides: &[PlanRide],
+) -> HashMap<String, crate::routing::LatLng> {
+    let addresses: Vec<String> = rides
+        .iter()
+        .map(|r| ride_point_addr(r).to_string())
+        .filter(|a| !a.trim().is_empty())
+        .collect();
+    let points = crate::routing::cached_points(st, &addresses).await;
+    let missing: Vec<String> = addresses
+        .iter()
+        .filter(|a| !points.contains_key(*a))
+        .cloned()
+        .collect();
+    crate::routing::warm_geocodes(st, missing);
+    points
+}
+
+async fn load_recurring_areas(
+    st: &AppState,
+    group_scope: &[i64],
+    starts_at: &str,
+) -> HashMap<i64, Vec<i64>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.recurring_schedules", group_scope)
+        .await
+    {
+        return HashMap::new();
+    }
+    let Some(ev_dt) = crate::util::parse_dt(starts_at) else {
+        return HashMap::new();
+    };
+    use chrono::Datelike;
+    let wd = ev_dt.weekday().num_days_from_sunday() as i64;
+    let srows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT user_id, area_id FROM recurring_ride_schedules
+         WHERE kind = 'driver' AND active = 1 AND weekday = $1",
+    )
+    .bind(wd)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+    let mut map: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (uid, aid) in srows {
+        map.entry(uid).or_default().push(aid);
+    }
+    map
+}
+
 async fn get_plan(
     State(st): State<AppState>,
     u: CurrentUser,
@@ -557,6 +619,8 @@ async fn get_plan(
         .or_else(|| draft_rows.first())
         .map(|d| drafts::draft_to_json(d, u.id, &now_str));
 
+    let points = load_board_points(&st, &rides).await;
+    let recurring_areas_by_driver = load_recurring_areas(&st, &u.group_scope, &ev.starts_at).await;
     let visitors = crate::routes::plan_visitors::list(&st, &u, id).await?;
     Ok(Json(json!({
         "event": { "id": id, "title": ev.title, "starts_at": ev.starts_at, "location": ev.location, "status": ev.status },
@@ -571,6 +635,9 @@ async fn get_plan(
             "area": { "id": r.area_id, "name": r.area_name },
             "pickup_at": r.pickup_at,
             "pickup_address": r.pickup_address,
+            "destination": r.destination,
+            "point": points.get(ride_point_addr(r)).map(|pt| json!({ "lat": pt.lat, "lng": pt.lng })),
+            "supper_choice": r.supper_choice,
             "assistance": r.assistance,
             "notes": r.notes,
             "status": r.status,
@@ -599,6 +666,7 @@ async fn get_plan(
                 "other_return_rides": ret_bookings,
                 "area_ids": driver_areas.get(&d.id).cloned().unwrap_or_default(),
                 "drive_group_ids": scopes.get(&d.id).cloned().unwrap_or_default(),
+                "recurring_area_ids": recurring_areas_by_driver.get(&d.id).cloned().unwrap_or_default(),
                 "vehicle": {
                     "model": d.v_model,
                     "plate": d.v_plate,
@@ -626,45 +694,45 @@ async fn arrange_plan(
     Path(id): Path<i64>,
     Json(req): Json<ArrangeReq>,
 ) -> AppResult<Json<Value>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.auto_arrange", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     require(&u, Page::AdminPlan, Act::Update)?;
     let b = load_board(&st, &u, id).await?;
 
-    let addresses: Vec<String> = b
-        .rides
-        .iter()
-        .map(|r| r.pickup_address.clone())
-        .filter(|a| !a.trim().is_empty())
-        .collect();
-    let points = crate::routing::cached_points(&st, &addresses).await;
-    let missing: Vec<String> = addresses
-        .iter()
-        .filter(|a| !points.contains_key(*a))
-        .cloned()
-        .collect();
+    let points = load_board_points(&st, &b.rides).await;
     let approximate = b
         .rides
         .iter()
-        .filter(|r| !points.contains_key(&r.pickup_address))
+        .filter(|r| !points.contains_key(ride_point_addr(r)))
         .count();
-    crate::routing::warm_geocodes(&st, missing);
 
-    // Visitors recorded in a car take its seats too (they are not rides, so no booking).
-    let visitor_rows: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT driver_id, leg, COALESCE(SUM(seats), 0)::BIGINT FROM plan_visitors
+    // Visitors recorded in a car take both seats and (when not carpooling) a booking slot.
+    let visitor_rows: Vec<(i64, String, i64, i64)> = sqlx::query_as(
+        "SELECT driver_id, leg, COALESCE(SUM(seats), 0)::BIGINT, COUNT(*)::BIGINT
+         FROM plan_visitors
          WHERE event_id = $1 AND driver_id IS NOT NULL GROUP BY driver_id, leg",
     )
     .bind(id)
     .fetch_all(&st.db)
     .await?;
-    let visitor_seats = |driver: i64, want_return: bool| -> i64 {
+    let visitor_load = |driver: i64, want_return: bool| -> (i64, i64) {
         visitor_rows
             .iter()
-            .filter(|(d, leg, _)| *d == driver && (leg == "return") == want_return)
-            .map(|(_, _, n)| n)
-            .sum()
+            .filter(|(d, leg, _, _)| *d == driver && (leg == "return") == want_return)
+            .fold((0, 0), |(s, c), (_, _, seats, cnt)| (s + seats, c + cnt))
     };
 
-    let arrange_leg = |want_return: bool, other_map: &HashMap<i64, (i64, i64)>| {
+    let recurring_areas_by_driver =
+        load_recurring_areas(&st, &u.group_scope, &b.ev.starts_at).await;
+
+    let arrange_leg = |want_return: bool,
+                       other_map: &HashMap<i64, (i64, i64)>,
+                       outbound_drivers: &HashMap<i64, i64>| {
         let leg_rides: Vec<&PlanRide> = b
             .rides
             .iter()
@@ -677,11 +745,16 @@ async fn arrange_plan(
                 passenger_id: r.passenger_id,
                 seats: r.seats,
                 area_id: r.area_id,
-                point: points.get(&r.pickup_address).copied(),
+                point: points.get(ride_point_addr(r)).copied(),
                 needs_assistance: !r.assistance.is_empty(),
                 assistance: r.assistance.clone(),
                 last: b.last.get(&r.passenger_id).map(|(d, _, t, _)| (*d, *t)),
                 group: r.match_group_id,
+                paired_driver_id: r
+                    .paired_ride_id
+                    .and_then(|pid| outbound_drivers.get(&pid).copied()),
+                supper_choice: r.supper_choice.clone(),
+                pickup_at: r.pickup_at.clone(),
             })
             .collect();
         let cars: Vec<Car> = b
@@ -689,18 +762,21 @@ async fn arrange_plan(
             .iter()
             .map(|d| {
                 let (o_seats, o_rides) = other_map.get(&d.id).copied().unwrap_or((0, 0));
+                let (v_seats, v_cnt) = visitor_load(d.id, want_return);
                 Car {
                     driver_id: d.id,
-                    seats_left: seat_capacity(d.spare_seats, d.v_seats)
-                        - o_seats
-                        - visitor_seats(d.id, want_return),
+                    seats_left: seat_capacity(d.spare_seats, d.v_seats) - o_seats - v_seats,
                     carpool: d.carpool_enabled == 1,
-                    other_rides: o_rides,
+                    other_rides: o_rides + v_cnt,
                     area_ids: b.driver_areas.get(&d.id).cloned().unwrap_or_default(),
                     drive_groups: b.scopes.get(&d.id).cloned().unwrap_or_default(),
                     wheelchair_ok: d.wheelchair_ok == 1,
                     low_step: d.low_step == 1,
                     child_seat: d.child_seat == 1,
+                    recurring_areas: recurring_areas_by_driver
+                        .get(&d.id)
+                        .cloned()
+                        .unwrap_or_default(),
                 }
             })
             .collect();
@@ -714,8 +790,23 @@ async fn arrange_plan(
         arrange(&riders, &cars, &fixed)
     };
 
-    let out_res = arrange_leg(false, &b.other.outbound);
-    let ret_res = arrange_leg(true, &b.other.ret);
+    let empty_paired = HashMap::new();
+    let out_res = arrange_leg(false, &b.other.outbound, &empty_paired);
+    let mut outbound_drivers: HashMap<i64, i64> = b
+        .rides
+        .iter()
+        .filter(|r| r.leg != "return")
+        .filter_map(|r| r.driver_id.map(|d| (r.id, d)))
+        .collect();
+    for e in &req.draft {
+        if let Some(d) = e.driver_id {
+            outbound_drivers.insert(e.ride_id, d);
+        }
+    }
+    for p in &out_res.placed {
+        outbound_drivers.insert(p.ride_id, p.driver_id);
+    }
+    let ret_res = arrange_leg(true, &b.other.ret, &outbound_drivers);
     let placed_all: Vec<_> = out_res.placed.into_iter().chain(ret_res.placed).collect();
     let unplaced_all: Vec<i64> = out_res
         .unplaced

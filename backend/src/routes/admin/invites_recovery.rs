@@ -328,6 +328,7 @@ pub(super) async fn approve_recovery(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    st.session_cache.invalidate_user(uid);
     crate::stream::revoke_user(uid);
     st.limiter
         .reset(&format!("pw_attempt:user:{}", email.to_lowercase()));

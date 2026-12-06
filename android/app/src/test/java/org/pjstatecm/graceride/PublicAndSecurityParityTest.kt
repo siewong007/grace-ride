@@ -60,6 +60,12 @@ class PublicAndSecurityParityTest {
         assertEquals(AppRoute.TermsPublic, NotifLinkRouter.resolvePublic("/terms"))
         assertEquals(AppRoute.Licenses, NotifLinkRouter.resolvePublic("/licences"))
         assertEquals(AppRoute.Licenses, NotifLinkRouter.resolvePublic("/licenses"))
+        assertEquals(AppRoute.ResetPasskey("rst123"), NotifLinkRouter.resolvePublic("/reset-passkey#rst123"))
+        assertEquals(AppRoute.ResetPasskey("rst456"), NotifLinkRouter.resolvePublic("/reset-passkey?token=rst456"))
+        assertEquals(
+            "/reset-passkey#tok789",
+            NotifLinkRouter.extractPathFromIntentUri("https://graceride.saliminn.my/reset-passkey#tok789"),
+        )
 
         assertNull(NotifLinkRouter.resolvePublic("/rides/12"))
         assertNull(NotifLinkRouter.resolvePublic("//evil.example/invite/abc"))

@@ -432,6 +432,12 @@ async fn pdpa_return_leg_caregiver_ics_masking_and_disable_revocation() {
         .status,
         StatusCode::OK
     );
+    sqlx::query("UPDATE rides SET pickup_at=$1 WHERE id=$2")
+        .bind(grace_ride::util::in_hours(2))
+        .bind(out_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
     assert_eq!(
         call(
             &app,
@@ -1225,6 +1231,12 @@ async fn care_eta_pdpa_return_leg_and_proxy_route_privacy() {
     assert_eq!(care.status, StatusCode::OK, "{}", care.json);
     let care_tok = care.json["token"].as_str().unwrap().to_string();
 
+    sqlx::query("UPDATE rides SET pickup_at=$1 WHERE id=$2")
+        .bind(grace_ride::util::in_hours(2))
+        .bind(r1_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
     assert_eq!(
         call(
             &app,
@@ -1311,13 +1323,17 @@ async fn care_eta_pdpa_return_leg_and_proxy_route_privacy() {
         "leaked r1 dest: {}",
         sophie_loc.json
     );
-    assert_eq!(sophie_loc.json["eta"]["destination"], "99 Jalan SecretBeta");
-    assert_eq!(sophie_loc.json["eta"]["located"], false);
     assert!(
-        sophie_loc.json["eta"].get("target").is_none(),
-        "{}",
+        !sophie_loc.json.to_string().contains("3.11")
+            && !sophie_loc.json.to_string().contains("101.61"),
+        "leaked r1 coords: {}",
         sophie_loc.json
     );
+    assert_eq!(sophie_loc.json["eta"]["phase"], "dropoff");
+    assert_eq!(sophie_loc.json["eta"]["destination"], "99 Jalan SecretBeta");
+    assert_eq!(sophie_loc.json["eta"]["located"], true);
+    assert_eq!(sophie_loc.json["eta"]["stops_before"], 1);
+    assert_eq!(sophie_loc.json["eta"]["target"], json!([3.12, 101.62]));
     assert!(
         sophie_loc.json["eta"].get("path").is_none(),
         "{}",
@@ -2231,6 +2247,12 @@ async fn ride_lifecycle_cursors_search_escaping_csv_year_and_guides() {
 
     // The driver starts the trip and waits at the gate; the pickup time passes
     // without the passenger showing up.
+    sqlx::query("UPDATE rides SET pickup_at=$1 WHERE id=$2")
+        .bind(grace_ride::util::in_hours(2))
+        .bind(out_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
     assert_eq!(
         call(
             &app,
@@ -2326,6 +2348,12 @@ async fn ride_lifecycle_cursors_search_escaping_csv_year_and_guides() {
         .status,
         StatusCode::OK
     );
+    sqlx::query("UPDATE rides SET pickup_at=$1 WHERE id=$2")
+        .bind(grace_ride::util::in_hours(2))
+        .bind(live_id)
+        .execute(&st.db)
+        .await
+        .unwrap();
     assert_eq!(
         call(
             &app,
@@ -2398,11 +2426,13 @@ async fn ride_lifecycle_cursors_search_escaping_csv_year_and_guides() {
         .await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.json);
         let rid = r.json["id"].as_i64().unwrap();
+        let mut tx = begin_bypass_workflow(&st.db).await;
         sqlx::query("UPDATE rides SET status='completed', pickup_at='2026-01-10T09:00', completed_at='2026-01-10T10:00' WHERE id=$1")
             .bind(rid)
-            .execute(&st.db)
+            .execute(&mut *tx)
             .await
             .unwrap();
+        tx.commit().await.unwrap();
         tied_ride_ids.push(rid);
     }
     let mut seen_rides = Vec::new();

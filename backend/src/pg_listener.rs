@@ -1,0 +1,174 @@
+//! PostgreSQL `LISTEN / NOTIFY` bridge for `gr_config_changed` and `gr_stream_events`.
+//!
+//! Keeps the in-memory `CodeRegistry`, `SessionCache`, and live SSE clients (`codes`, `theme`,
+//! `notify`, `chat`, `unread` events) synchronized across replicas or out-of-band SQL updates.
+
+use std::{sync::Arc, time::Duration};
+
+use serde::Deserialize;
+use sqlx::{postgres::PgListener, PgPool};
+use tokio::{sync::watch, task::JoinHandle};
+
+use crate::{
+    codes::CodeRegistry,
+    security::SessionCache,
+    stream::{origin_id, EventHub, Push},
+};
+
+#[derive(Deserialize)]
+struct ConfigNotifyPayload {
+    schema: String,
+    table: String,
+}
+
+#[derive(Deserialize)]
+struct StreamNotifyPayload {
+    origin: String,
+    schema: String,
+    event: String,
+    user_id: Option<i64>,
+    unread: Option<i64>,
+    text: Option<String>,
+}
+
+pub fn spawn_config_listener(
+    db: PgPool,
+    codes: Arc<CodeRegistry>,
+    events: EventHub,
+    shutdown: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    spawn_config_listener_with_cache(db, codes, events, None, shutdown)
+}
+
+pub fn spawn_config_listener_with_cache(
+    db: PgPool,
+    codes: Arc<CodeRegistry>,
+    events: EventHub,
+    session_cache: Option<Arc<SessionCache>>,
+    mut shutdown: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let my_schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+            .fetch_one(&db)
+            .await
+            .unwrap_or_else(|_| "public".to_string());
+
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            if *shutdown.borrow() {
+                break;
+            }
+            let mut listener = match PgListener::connect_with(&db).await {
+                Ok(l) => {
+                    backoff = Duration::from_secs(1);
+                    l
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "config pg_listener connect failed; retrying");
+                    tokio::select! {
+                        _ = tokio::time::sleep(backoff) => {},
+                        _ = shutdown.changed() => break,
+                    }
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                    continue;
+                }
+            };
+            if let Err(e) = listener.listen("gr_config_changed").await {
+                tracing::warn!(error = %e, "config pg_listener LISTEN gr_config_changed failed; retrying");
+                tokio::select! {
+                    _ = tokio::time::sleep(backoff) => {},
+                    _ = shutdown.changed() => break,
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(30));
+                continue;
+            }
+            if let Err(e) = listener.listen("gr_stream_events").await {
+                tracing::warn!(error = %e, "config pg_listener LISTEN gr_stream_events failed; retrying");
+                tokio::select! {
+                    _ = tokio::time::sleep(backoff) => {},
+                    _ = shutdown.changed() => break,
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(30));
+                continue;
+            }
+
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => {
+                        if *shutdown.borrow() {
+                            return;
+                        }
+                    }
+                    notif = listener.recv() => {
+                        match notif {
+                            Ok(msg) if msg.channel() == "gr_stream_events" => {
+                                let Ok(parsed) = serde_json::from_str::<StreamNotifyPayload>(msg.payload()) else {
+                                    continue;
+                                };
+                                if parsed.origin == origin_id() || parsed.schema != my_schema {
+                                    continue;
+                                }
+                                match parsed.event.as_str() {
+                                    "theme" => {
+                                        if let Some(t) = parsed.text {
+                                            codes.set_seasonal_theme(t.clone()).await;
+                                            events.publish_theme_local(t);
+                                        }
+                                    }
+                                    "codes" => {
+                                        if let Some(etag) = parsed.text {
+                                            events.publish_codes_local(etag);
+                                        }
+                                    }
+                                    "unread" => {
+                                        if let (Some(uid), Some(unread)) = (parsed.user_id, parsed.unread) {
+                                            events.publish_unread_local(uid, unread);
+                                        }
+                                    }
+                                    "push" => {
+                                        if let (Some(uid), Some(kind)) = (parsed.user_id, parsed.text) {
+                                            let static_kind: &'static str = match kind.as_str() {
+                                                "chat" => "chat",
+                                                "unread" => "unread",
+                                                _ => "notify",
+                                            };
+                                            let _ = events.send_local(Push { user_id: uid, kind: static_kind });
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            Ok(msg) => {
+                                let Ok(parsed) = serde_json::from_str::<ConfigNotifyPayload>(msg.payload()) else {
+                                    continue;
+                                };
+                                if parsed.schema != my_schema {
+                                    continue;
+                                }
+                                match codes.reload(&db).await {
+                                    Ok((_, etag)) => {
+                                        events.publish_codes_local(etag);
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(error = %e, "failed reloading CodeRegistry after pg_notify");
+                                    }
+                                }
+                                if parsed.table == "system_settings" {
+                                    if let Some(ref sc) = session_cache {
+                                        sc.clear();
+                                    }
+                                    let theme = codes.seasonal_theme().await;
+                                    events.publish_theme_local(theme);
+                                }
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "config pg_listener recv error; reconnecting");
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}

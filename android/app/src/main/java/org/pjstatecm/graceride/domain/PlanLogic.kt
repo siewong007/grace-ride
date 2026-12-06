@@ -2,6 +2,7 @@ package org.pjstatecm.graceride.domain
 
 import org.pjstatecm.graceride.data.api.DraftVisitorEntryDto
 import org.pjstatecm.graceride.data.api.PlanChangeDto
+import org.pjstatecm.graceride.data.api.PlanDataDto
 import org.pjstatecm.graceride.data.api.PlanDraftEntryDto
 import org.pjstatecm.graceride.data.api.PlanDriverDto
 import org.pjstatecm.graceride.data.api.PlanRideDto
@@ -312,4 +313,129 @@ object PlanLogic {
             visitorDeletes = draftVisitors.count { it.op == "delete" },
         )
     }
+
+    /** Privacy-safe row for the return trip whiteboard (no home addresses or phone numbers). */
+    data class WhiteboardRow(
+        val key: String,
+        val rider: String,
+        val zone: String?,
+        val car: String?,
+        val seats: Long,
+    )
+
+    private data class WhiteboardRawRow(
+        val key: String,
+        val name: String,
+        val zone: String?,
+        val driverId: Long?,
+        val seats: Long,
+    )
+
+    /** Builds rider initials matching Web `boardInitials` so no full names or notes leak. */
+    fun boardInitials(name: String): String {
+        val primary = name.split('(', '（', limit = 2).firstOrNull().orEmpty().trim()
+        val parts = primary.split(Regex("\\s+")).filter { it.isNotEmpty() }.take(3)
+        val built = parts.mapNotNull { word ->
+            var i = 0
+            while (i < word.length) {
+                val cp = word.codePointAt(i)
+                if (Character.isLetterOrDigit(cp)) {
+                    return@mapNotNull String(Character.toChars(Character.toUpperCase(cp))) + "."
+                }
+                i += Character.charCount(cp)
+            }
+            null
+        }.joinToString("")
+        return built.ifEmpty { "–" }
+    }
+
+    /** Builds car labels (`Car 1 · J.D.`) matching Web `boardCarLabels`. */
+    fun boardCarLabels(plan: PlanDataDto, carLabel: (Int) -> String): Map<Long, String> =
+        plan.drivers.mapIndexed { index, driver ->
+            driver.id to "${carLabel(index + 1)} · ${boardInitials(driver.name)}"
+        }.toMap()
+
+    /** Projects privacy-safe return rows for riders and visitors onto the whiteboard. */
+    fun returnWhiteboardRows(
+        plan: PlanDataDto,
+        assign: Map<Long, Long?>,
+        effectiveVisitors: List<EffectiveVisitor> = emptyList(),
+        carLabel: (Int) -> String,
+    ): List<WhiteboardRow> {
+        val cars = boardCarLabels(plan, carLabel)
+        val carOrder = plan.drivers.mapIndexed { index, driver -> driver.id to index }.toMap()
+        val rideRows = plan.rides.filter { it.leg == "return" }.map { ride ->
+            WhiteboardRawRow(
+                key = "ride-${ride.id}",
+                name = ride.passenger.name,
+                zone = if (ride.pairedRideId != null) ride.area.name else null,
+                driverId = if (assign.containsKey(ride.id)) assign[ride.id] else ride.driverId,
+                seats = ride.seats,
+            )
+        }
+        val visitorRows = if (effectiveVisitors.isNotEmpty()) {
+            effectiveVisitors.filter { it.draftOp != "delete" && it.leg == "return" }.map { v ->
+                WhiteboardRawRow(
+                    key = v.key,
+                    name = v.name,
+                    zone = v.areaName,
+                    driverId = v.driverId,
+                    seats = v.seats,
+                )
+            }
+        } else {
+            plan.visitors.filter { it.leg == "return" }.map { v ->
+                WhiteboardRawRow(
+                    key = "visitor-${v.id}",
+                    name = v.name,
+                    zone = v.area?.name,
+                    driverId = v.driverId,
+                    seats = v.seats,
+                )
+            }
+        }
+        val combined = (rideRows + visitorRows).sortedWith(
+            compareBy<WhiteboardRawRow>(
+                { it.driverId?.let { id -> carOrder[id] } ?: Int.MAX_VALUE },
+                { it.zone.orEmpty() },
+            ),
+        )
+        val counts = mutableMapOf<String, Int>()
+        combined.forEach { row ->
+            val initials = boardInitials(row.name)
+            counts[initials] = (counts[initials] ?: 0) + 1
+        }
+        val used = mutableMapOf<String, Int>()
+        return combined.map { row ->
+            val initials = boardInitials(row.name)
+            val idx = (used[initials] ?: 0) + 1
+            used[initials] = idx
+            WhiteboardRow(
+                key = row.key,
+                rider = if ((counts[initials] ?: 0) > 1) "$initials $idx" else initials,
+                zone = row.zone?.trim()?.takeIf { it.isNotEmpty() },
+                car = row.driverId?.let { cars[it] },
+                seats = row.seats,
+            )
+        }
+    }
+
+    fun formatWhiteboardText(
+        title: String,
+        eventTitle: String,
+        rows: List<WhiteboardRow>,
+        noZoneLabel: String,
+        noCarLabel: String,
+    ): String = buildString {
+        appendLine(title)
+        if (eventTitle.isNotBlank()) appendLine(eventTitle)
+        appendLine()
+        rows.forEach { row ->
+            append("• ").append(row.rider)
+            append(" | ").append(row.zone ?: noZoneLabel)
+            append(" | ").append(row.car ?: noCarLabel)
+            append(" (").append(row.seats).append(')')
+            appendLine()
+        }
+    }.trimEnd()
 }

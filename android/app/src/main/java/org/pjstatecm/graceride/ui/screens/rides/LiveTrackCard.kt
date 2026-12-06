@@ -89,6 +89,8 @@ fun LiveTrackCard(
     onSharePassengerSpot: (Double, Double) -> Unit,
     onStopPassengerSpot: () -> Unit,
 ) {
+    val features by container.features.collectAsStateWithLifecycle()
+    if ((features["feature.live_gps"] ?: true).not()) return
     if (!LiveTripLocationService.canShareRideLocation(ride)) return
 
     val context = LocalContext.current

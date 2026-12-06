@@ -140,5 +140,5 @@ export async function exportReportPdf({
   }
 
   drawFooter();
-  w.save(`${fileBase}.pdf`);
+  await w.saveAsync(`${fileBase}.pdf`);
 }

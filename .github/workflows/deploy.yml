@@ -369,7 +369,11 @@ jobs:
             users_before="$initial_users"
           fi
           db_before=$(docker inspect -f '{{.Id}}' grace-ride-db)
+          migrations_before=$(docker exec grace-ride-db psql -U grace -d grace_ride -tAc 'SELECT COUNT(*) FROM _sqlx_migrations' 2>/dev/null || echo 0)
+          migrations_before=${migrations_before//[$'\t\r\n ']/}
+          migrations_before=${migrations_before:-0}
           echo "users_before=$users_before"
+          echo "migrations_before=$migrations_before"
           echo "old_image=$old_image"
 
           rollback() {
@@ -377,6 +381,15 @@ jobs:
             if [[ "$old_tag" == "none" || -z "$old_tag" ]]; then
               echo "No previous image to restore" >&2
               return 0
+            fi
+            local migrations_after
+            migrations_after=$(docker exec grace-ride-db psql -U grace -d grace_ride -tAc 'SELECT COUNT(*) FROM _sqlx_migrations' 2>/dev/null || echo 0)
+            migrations_after=${migrations_after//[$'\t\r\n ']/}
+            migrations_after=${migrations_after:-0}
+            if [[ "$migrations_after" =~ ^[0-9]+$ && "$migrations_before" =~ ^[0-9]+$ ]] && (( migrations_after > migrations_before )) && [[ "${ALLOW_SCHEMA_DRIFT_ROLLBACK:-0}" != "1" ]]; then
+              echo "ABORTING BLIND ROLLBACK: schema migrations increased ($migrations_before -> $migrations_after)." >&2
+              echo "Restore the encrypted pre-roll DB dump in /opt/grace-ride/pre-roll-backups/ via scripts/restore.sh before rolling back to grace-ride:$old_tag (or set ALLOW_SCHEMA_DRIFT_ROLLBACK=1)." >&2
+              return 1
             fi
             if [[ -f /opt/grace-ride/docker-compose.aic.yml.prev ]]; then
               mv -f /opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.aic.yml

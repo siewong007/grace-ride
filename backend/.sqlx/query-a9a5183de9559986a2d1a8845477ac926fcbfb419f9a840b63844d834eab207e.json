@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE code_items SET is_default = FALSE WHERE group_key = $1 AND is_default = TRUE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a9a5183de9559986a2d1a8845477ac926fcbfb419f9a840b63844d834eab207e"
+}

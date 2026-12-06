@@ -2,11 +2,16 @@ use serde::Serialize;
 use sqlx::PgPool;
 use std::collections::HashMap;
 
+use crate::routes::community::{is_valid_avatar_color, is_valid_avatar_icon, BADGE_KEYS};
+
 #[derive(Debug, Serialize)]
 pub struct SeedVerificationReport {
     pub unvalidated_constraints: i64,
     pub role_sync_drift: i64,
     pub orphan_trips: i64,
+    pub trip_summary_drift: i64,
+    pub invalid_avatars: i64,
+    pub invalid_badge_keys: i64,
     pub reimbursement_sod_violations: i64,
     pub payout_batch_dual_control_violations: i64,
     pub multiple_active_vehicles: i64,
@@ -46,6 +51,48 @@ pub async fn seed_verify(db: &PgPool) -> anyhow::Result<SeedVerificationReport> 
     )
     .fetch_one(db)
     .await?;
+
+    let trip_summary_drift: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM trips t
+         JOIN (
+             SELECT r.trip_id,
+                    COALESCE(MAX(r.leg), 'outbound') AS expected_leg,
+                    CASE
+                        WHEN BOOL_OR(r.status = 'in_progress') THEN 'in_progress'
+                        WHEN BOOL_OR(r.status IN ('confirmed', 'pending_driver_confirm', 'pending_approval', 'pending_passenger', 'pending_driver')) THEN 'planned'
+                        WHEN BOOL_OR(r.status = 'completed') THEN 'completed'
+                        ELSE 'cancelled'
+                    END AS expected_status
+             FROM rides r
+             WHERE r.trip_id IS NOT NULL
+             GROUP BY r.trip_id
+         ) exp ON exp.trip_id = t.id
+         WHERE t.leg IS DISTINCT FROM exp.expected_leg
+            OR t.status IS DISTINCT FROM exp.expected_status",
+    )
+    .fetch_one(db)
+    .await?;
+
+    let avatar_rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT COALESCE(avatar_color, ''), COALESCE(avatar_icon, '')
+         FROM users
+         WHERE (avatar_color IS NOT NULL AND avatar_color <> '')
+            OR (avatar_icon IS NOT NULL AND avatar_icon <> '')",
+    )
+    .fetch_all(db)
+    .await?;
+    let invalid_avatars = avatar_rows
+        .into_iter()
+        .filter(|(c, i)| !is_valid_avatar_color(c) || !is_valid_avatar_icon(i))
+        .count() as i64;
+
+    let badge_keys_slice: Vec<&str> = BADGE_KEYS.to_vec();
+    let invalid_badge_keys: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM user_badge_icons WHERE NOT (badge_key = ANY($1))")
+            .bind(&badge_keys_slice)
+            .fetch_one(db)
+            .await?;
 
     let reimbursement_sod_violations: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)
@@ -139,6 +186,18 @@ pub async fn seed_verify(db: &PgPool) -> anyhow::Result<SeedVerificationReport> 
         "visitor_passes",
         "caregiver_passes",
         "families",
+        "code_groups",
+        "code_items",
+        "setting_definitions",
+        "feature_flags",
+        "workflow_transitions",
+        "entity_status_history",
+        "area_fare_history",
+        "passkey_resets",
+        "area_photos",
+        "saved_places",
+        "proxy_riders",
+        "recurring_ride_schedules",
     ] {
         let n: i64 = sqlx::query_scalar(crate::dyn_sql!("SELECT COUNT(*)::BIGINT FROM {table}"))
             .fetch_one(db)
@@ -150,6 +209,9 @@ pub async fn seed_verify(db: &PgPool) -> anyhow::Result<SeedVerificationReport> 
         unvalidated_constraints,
         role_sync_drift,
         orphan_trips,
+        trip_summary_drift,
+        invalid_avatars,
+        invalid_badge_keys,
         reimbursement_sod_violations,
         payout_batch_dual_control_violations,
         multiple_active_vehicles,
@@ -159,6 +221,9 @@ pub async fn seed_verify(db: &PgPool) -> anyhow::Result<SeedVerificationReport> 
     if report.unvalidated_constraints > 0
         || report.role_sync_drift > 0
         || report.orphan_trips > 0
+        || report.trip_summary_drift > 0
+        || report.invalid_avatars > 0
+        || report.invalid_badge_keys > 0
         || report.reimbursement_sod_violations > 0
         || report.payout_batch_dual_control_violations > 0
         || report.multiple_active_vehicles > 0

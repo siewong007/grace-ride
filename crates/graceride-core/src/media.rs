@@ -1,0 +1,298 @@
+//! Strict binary magic-byte sniffing and lossless EXIF/XMP/ancillary chunk stripping
+//! for JPEG, PNG, and WebP images.
+
+/// Identify allowed upload media types purely from magic bytes.
+pub fn sniff_media_mime(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(("image/jpeg", "jpg"))
+    } else if b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some(("image/png", "png"))
+    } else if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some(("image/webp", "webp"))
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some(("image/gif", "gif"))
+    } else if b.len() >= 12
+        && &b[4..8] == b"ftyp"
+        && matches!(&b[8..12], b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc")
+    {
+        Some(("image/heic", "heic"))
+    } else if b.starts_with(b"%PDF-") {
+        Some(("application/pdf", "pdf"))
+    } else {
+        None
+    }
+}
+
+/// Strip APP1 (Exif/XMP), APP2 (MPF/extended ICC), APP13 (IPTC), COM comments, and
+/// trailing post-EOI bytes from a JPEG stream.
+/// Returns `Ok(None)` when already clean, `Ok(Some(clean))` when stripped, or `Err(())` when invalid.
+#[allow(clippy::result_unit_err)]
+pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return Err(());
+    }
+    let mut out = Vec::with_capacity(data.len());
+    out.extend_from_slice(&data[..2]);
+    let mut pos = 2;
+    let mut removed = false;
+    loop {
+        if pos + 1 >= data.len() || data[pos] != 0xFF {
+            return Err(());
+        }
+        let marker = data[pos + 1];
+        if marker == 0xFF {
+            pos += 1;
+            continue;
+        }
+        if marker == 0xD9 {
+            out.extend_from_slice(&[0xFF, 0xD9]);
+            if pos + 2 < data.len() {
+                removed = true;
+            }
+            break;
+        }
+        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            out.extend_from_slice(&data[pos..pos + 2]);
+            pos += 2;
+            continue;
+        }
+        if pos + 4 > data.len() {
+            return Err(());
+        }
+        let len = u16::from_be_bytes([data[pos + 2], data[pos + 3]]) as usize;
+        if len < 2 || pos + 2 + len > data.len() {
+            return Err(());
+        }
+        let end = pos + 2 + len;
+        if marker == 0xDA {
+            out.extend_from_slice(&data[pos..end]);
+            let scan_start = end;
+            let mut i = scan_start;
+            let next_marker_pos = loop {
+                if i >= data.len() {
+                    return Err(());
+                }
+                if data[i] != 0xFF {
+                    i += 1;
+                    continue;
+                }
+                while i + 1 < data.len() && data[i + 1] == 0xFF {
+                    i += 1;
+                }
+                if i + 1 >= data.len() {
+                    return Err(());
+                }
+                let next = data[i + 1];
+                if next == 0x00 || (0xD0..=0xD7).contains(&next) {
+                    i += 2;
+                    continue;
+                }
+                break i;
+            };
+            out.extend_from_slice(&data[scan_start..next_marker_pos]);
+            pos = next_marker_pos;
+            continue;
+        }
+        if matches!(marker, 0xE1 | 0xE2 | 0xED | 0xFE) {
+            removed = true;
+        } else {
+            out.extend_from_slice(&data[pos..end]);
+        }
+        pos = end;
+    }
+    Ok(removed.then_some(out))
+}
+
+/// Convenience wrapper returning `Some(clean)` when JPEG metadata was removed.
+pub fn strip_jpeg_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    strip_jpeg_metadata_strict(data).ok().flatten()
+}
+
+/// Strip PNG ancillary text/metadata chunks (`eXIf`, `tEXt`, `zTXt`, `iTXt`).
+/// Returns `Err(())` when PNG chunk framing is malformed, or `Ok(None)` when clean.
+#[allow(clippy::result_unit_err)]
+pub fn strip_png_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if !data.starts_with(SIG) || data.len() < 20 {
+        return Err(());
+    }
+    let mut out = Vec::with_capacity(data.len());
+    out.extend_from_slice(SIG);
+    let mut pos = 8usize;
+    let mut removed = false;
+    let mut saw_iend = false;
+    while pos + 12 <= data.len() {
+        let len =
+            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        let total = 12usize.checked_add(len).ok_or(())?;
+        if pos + total > data.len() {
+            return Err(());
+        }
+        let ctype = &data[pos + 4..pos + 8];
+        if matches!(ctype, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt") {
+            removed = true;
+        } else {
+            out.extend_from_slice(&data[pos..pos + total]);
+        }
+        pos += total;
+        if ctype == b"IEND" {
+            saw_iend = true;
+            break;
+        }
+    }
+    if !saw_iend || pos != data.len() {
+        return Err(());
+    }
+    Ok(removed.then_some(out))
+}
+
+/// Convenience wrapper returning `Some(clean)` when PNG metadata was removed.
+pub fn strip_png_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    strip_png_metadata_strict(data).ok().flatten()
+}
+
+/// Strip WebP `EXIF` and `XMP ` RIFF chunks and clear matching `VP8X` feature bits.
+#[allow(clippy::result_unit_err)]
+pub fn strip_webp_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
+    if data.len() < 20 || &data[..4] != b"RIFF" || &data[8..12] != b"WEBP" {
+        return Err(());
+    }
+    let mut body = Vec::with_capacity(data.len());
+    let mut pos = 12usize;
+    let mut removed = false;
+    while pos + 8 <= data.len() {
+        let fourcc = &data[pos..pos + 4];
+        let size = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
+            as usize;
+        let padded = size.checked_add(size & 1).ok_or(())?;
+        let end = pos
+            .checked_add(8)
+            .and_then(|v| v.checked_add(padded))
+            .ok_or(())?;
+        if end > data.len() {
+            return Err(());
+        }
+        if matches!(fourcc, b"EXIF" | b"XMP ") {
+            removed = true;
+        } else {
+            body.extend_from_slice(&data[pos..end]);
+        }
+        pos = end;
+    }
+    if pos != data.len() {
+        return Err(());
+    }
+    if !removed {
+        return Ok(None);
+    }
+    if body.len() >= 12 && &body[0..4] == b"VP8X" {
+        body[8] &= !(0x08 | 0x04);
+    }
+    let riff_size = u32::try_from(4usize.saturating_add(body.len())).map_err(|_| ())?;
+    let mut out = Vec::with_capacity(12 + body.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&body);
+    Ok(Some(out))
+}
+
+/// Convenience wrapper returning `Some(clean)` when WebP metadata was removed.
+pub fn strip_webp_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    strip_webp_metadata_strict(data).ok().flatten()
+}
+
+/// Auto-detects JPEG/PNG/WebP and strips EXIF/XMP/ancillary text metadata in one pass.
+/// Returns `Ok(None)` when the file is already clean or a non-JPEG/PNG/WebP container.
+#[allow(clippy::result_unit_err)]
+pub fn strip_image_metadata(data: &[u8]) -> Result<Option<(Vec<u8>, &'static str)>, ()> {
+    match sniff_media_mime(data) {
+        Some(("image/jpeg", _)) => {
+            Ok(strip_jpeg_metadata_strict(data)?.map(|clean| (clean, "image/jpeg")))
+        }
+        Some(("image/png", _)) => {
+            Ok(strip_png_metadata_strict(data)?.map(|clean| (clean, "image/png")))
+        }
+        Some(("image/webp", _)) => {
+            Ok(strip_webp_metadata_strict(data)?.map(|clean| (clean, "image/webp")))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_supported_media_signatures() {
+        assert_eq!(
+            sniff_media_mime(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(("image/jpeg", "jpg"))
+        );
+        assert_eq!(
+            sniff_media_mime(b"\x89PNG\r\n\x1a\nxxxx"),
+            Some(("image/png", "png"))
+        );
+        assert_eq!(
+            sniff_media_mime(b"RIFF1234WEBP"),
+            Some(("image/webp", "webp"))
+        );
+        assert_eq!(
+            sniff_media_mime(b"%PDF-1.7\n"),
+            Some(("application/pdf", "pdf"))
+        );
+        assert_eq!(sniff_media_mime(b"not-an-image"), None);
+    }
+
+    #[test]
+    fn strips_jpeg_png_and_webp_metadata() {
+        let app0 = [0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
+        let exif = [0xFF, 0xE1, 0x00, 0x06, b'E', b'x', b'i', b'f'];
+        let scan = [0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9];
+        let mut jpg = vec![0xFF, 0xD8];
+        jpg.extend_from_slice(&app0);
+        jpg.extend_from_slice(&exif);
+        jpg.extend_from_slice(&scan);
+        let (clean, mime) = strip_image_metadata(&jpg)
+            .expect("valid jpeg")
+            .expect("exif stripped");
+        assert_eq!(mime, "image/jpeg");
+        assert!(!clean.windows(4).any(|w| w == b"Exif"));
+
+        // Minimal PNG with tEXt + IEND
+        let mut png = Vec::from(b"\x89PNG\r\n\x1a\n".as_slice());
+        // IHDR (len 13 dummy)
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&[0u8; 13 + 4]);
+        // tEXt (len 4: "k=v!")
+        png.extend_from_slice(&4u32.to_be_bytes());
+        png.extend_from_slice(b"tEXt");
+        png.extend_from_slice(b"k=v!");
+        png.extend_from_slice(&[0u8; 4]);
+        // IEND
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0u8; 4]);
+        let (clean_png, pmime) = strip_image_metadata(&png)
+            .expect("valid png")
+            .expect("tEXt stripped");
+        assert_eq!(pmime, "image/png");
+        assert!(!clean_png.windows(4).any(|w| w == b"tEXt"));
+
+        // Minimal WebP with VP8X (exif flag 0x08) + EXIF chunk
+        let mut webp = Vec::from(b"RIFF____WEBP".as_slice());
+        webp.extend_from_slice(b"VP8X");
+        webp.extend_from_slice(&10u32.to_le_bytes());
+        webp.extend_from_slice(&[0x08, 0, 0, 0, 1, 0, 0, 1, 0, 0]);
+        webp.extend_from_slice(b"EXIF");
+        webp.extend_from_slice(&4u32.to_le_bytes());
+        webp.extend_from_slice(b"GPS!");
+        let (clean_webp, wmime) = strip_image_metadata(&webp)
+            .expect("valid webp")
+            .expect("EXIF stripped");
+        assert_eq!(wmime, "image/webp");
+        assert!(!clean_webp.windows(4).any(|w| w == b"EXIF"));
+    }
+}

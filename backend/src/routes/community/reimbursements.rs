@@ -52,6 +52,7 @@ struct ReimbRow {
     requested_by: Option<i64>,
     requester_name: Option<String>,
     batch_id: Option<i64>,
+    paid_proof_file_id: Option<i64>,
 }
 
 const REIMB_SELECT: &str = "SELECT r.id, r.user_id, u.name AS user_name, r.ride_id, rd.pickup_at AS ride_at, r.kind,
@@ -59,7 +60,7 @@ const REIMB_SELECT: &str = "SELECT r.id, r.user_id, u.name AS user_name, r.ride_
     COALESCE(r.event_id, rd.event_id) AS event_id, ev.title AS event_title, ev.starts_at AS event_starts_at,
     r.amount_cents, r.description,
     r.receipt_file_id, r.payee_name, r.payee_phone, r.status, r.review_note, r.reviewed_by AS reviewer_id, rv.name AS reviewer, r.payee_verified, r.paid_ref, r.paid_at, r.created_at, r.updated_at,
-    r.plan_visitor_id, pv.name AS visitor_name, r.special_reason, r.requested_by, rq.name AS requester_name, r.batch_id
+    r.plan_visitor_id, pv.name AS visitor_name, r.special_reason, r.requested_by, rq.name AS requester_name, r.batch_id, r.paid_proof_file_id
     FROM reimbursements r
     JOIN users u ON u.id=r.user_id
     LEFT JOIN rides rd ON rd.id=r.ride_id
@@ -90,6 +91,7 @@ fn reimb_json(r: &ReimbRow, u: &CurrentUser) -> Value {
             && r.amount_cents > crate::routes::plan_visitors::SPECIAL_HIGH_CENTS,
         "requested_by": r.requested_by.map(|id| json!({"id": id, "name": r.requester_name})),
         "batch_id": r.batch_id,
+        "paid_proof_file_id": if own || finance { r.paid_proof_file_id } else { None },
     })
 }
 
@@ -332,7 +334,20 @@ async fn validate_reimb(
             return Err(bad(u.lang, ErrorKey::InvalidAction));
         }
     }
-    if req.amount_cents <= 0 || req.amount_cents > 50_000 {
+    let max_raw: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(
+            (SELECT value FROM system_settings WHERE key = 'max_reimbursement_cents'),
+            (SELECT default_value FROM setting_definitions WHERE key = 'max_reimbursement_cents'),
+            '50000'
+        )",
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let max_cents = max_raw
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .map(|n| n.clamp(1_000, 500_000))
+        .unwrap_or(50_000);
+    if req.amount_cents <= 0 || req.amount_cents > max_cents {
         return Err(bad(u.lang, ErrorKey::AmountRangeInvalid));
     }
     if req.payee_name.trim().is_empty() || req.payee_phone.trim().is_empty() {
@@ -778,6 +793,7 @@ pub(super) async fn review_reimbursement(
             }
         }
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(&note)).await?;
     let changed = sqlx::query(
         "UPDATE reimbursements SET status=$1, review_note=$2, reviewed_by=$3, updated_at=$4
          WHERE id=$5 AND status='pending' AND user_id <> $3 AND requested_by IS DISTINCT FROM $3",
@@ -874,10 +890,102 @@ pub(super) async fn review_reimbursement(
     Ok(Json(json!({"ok": true})))
 }
 
+/// Claimant withdraws their own `pending` or `returned` reimbursement claim before batching/review.
+pub(super) async fn withdraw_reimbursement(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Value>> {
+    require(&u, Page::Reimbursements, Act::Update)?;
+    let mut tx = st.db.begin().await?;
+    let locked: Option<(i64, Option<i64>, String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT user_id, requested_by, kind, status, batch_id FROM reimbursements WHERE id=$1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (r_user_id, r_requested_by, r_kind, r_status, r_batch_id) =
+        locked.ok_or_else(|| not_found(u.lang))?;
+    if r_user_id != u.id || r_requested_by.is_some() || r_kind == "visitor_special" {
+        return Err(forbidden(u.lang, ErrorKey::Forbidden));
+    }
+    if !matches!(r_status.as_str(), "pending" | "returned") || r_batch_id.is_some() {
+        return Err(bad(u.lang, ErrorKey::ReimbAlreadyReviewed));
+    }
+    sqlx::query("DELETE FROM reimbursements WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    audit(
+        &st.db,
+        Some(u.id),
+        "reimbursement.withdraw",
+        "reimbursement",
+        Some(id),
+        "",
+    )
+    .await;
+    Ok(Json(json!({"ok": true})))
+}
+
 #[derive(Deserialize)]
 pub(super) struct PayIn {
     pub(super) payee_verified: bool,
     pub(super) paid_ref: String,
+    #[serde(default)]
+    pub(super) paid_proof_file_id: Option<i64>,
+}
+
+pub(super) async fn validate_paid_proof_on(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    u: &CurrentUser,
+    file_id: Option<i64>,
+) -> AppResult<Option<i64>> {
+    let Some(fid) = file_id else {
+        return Ok(None);
+    };
+    let owner: Option<i64> =
+        sqlx::query_scalar("SELECT owner_id FROM files WHERE id=$1 FOR KEY SHARE")
+            .bind(fid)
+            .fetch_optional(&mut **tx)
+            .await?;
+    match owner {
+        Some(oid) if oid == u.id => Ok(Some(fid)),
+        Some(_) => Err(forbidden(u.lang, ErrorKey::InvalidReceipt)),
+        None => Err(bad(u.lang, ErrorKey::InvalidReceipt)),
+    }
+}
+
+pub(super) async fn has_duplicate_paid_ref_on(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    paid_ref: &str,
+    exclude_reimb_id: Option<i64>,
+    exclude_batch_id: Option<i64>,
+) -> AppResult<bool> {
+    let trimmed = paid_ref.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let dup: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM reimbursements
+             WHERE status = 'paid'
+               AND id IS DISTINCT FROM $2
+               AND LOWER(TRIM(paid_ref)) = LOWER($1)
+         ) OR EXISTS (
+             SELECT 1 FROM payout_batches
+             WHERE status = 'paid'
+               AND id IS DISTINCT FROM $3
+               AND LOWER(TRIM(paid_ref)) = LOWER($1)
+         )",
+    )
+    .bind(trimmed)
+    .bind(exclude_reimb_id)
+    .bind(exclude_batch_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(dup)
 }
 
 /// 财务核对收款人 → 转账并记录 (manual payout via church-approved bank / TNG channel).
@@ -913,6 +1021,8 @@ pub(super) async fn pay_reimbursement(
     // Lock the claim (and any linked event for mileage/visitor_special) inside a transaction
     // so payout cannot race event cancellation or a concurrent payout on the same claim.
     let mut tx = st.db.begin().await?;
+    let paid_proof_file_id = validate_paid_proof_on(&mut tx, &u, req.paid_proof_file_id).await?;
+    let dup = has_duplicate_paid_ref_on(&mut tx, req.paid_ref.trim(), Some(id), None).await?;
     if matches!(r.kind.as_str(), "mileage" | "visitor_special") {
         if let Some(eid) = r.event_id {
             let ev_status: Option<String> =
@@ -925,9 +1035,11 @@ pub(super) async fn pay_reimbursement(
             }
         }
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(req.paid_ref.trim())).await?;
     let paid = sqlx::query(
         "UPDATE reimbursements
-         SET status='paid', payee_verified=1, paid_ref=$1, paid_by=$2, paid_at=$3, updated_at=$4
+         SET status='paid', payee_verified=1, paid_ref=$1, paid_by=$2, paid_at=$3, updated_at=$4,
+             paid_proof_file_id=COALESCE($6, paid_proof_file_id)
          WHERE id=$5 AND status='approved' AND batch_id IS NULL
            AND user_id <> $2 AND reviewed_by IS DISTINCT FROM $2 AND requested_by IS DISTINCT FROM $2",
     )
@@ -936,6 +1048,7 @@ pub(super) async fn pay_reimbursement(
     .bind(now())
     .bind(now())
     .bind(id)
+    .bind(paid_proof_file_id)
     .execute(&mut *tx)
     .await?;
     if paid.rows_affected() == 0 {
@@ -970,5 +1083,5 @@ pub(super) async fn pay_reimbursement(
         req.paid_ref.trim(),
     )
     .await;
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "duplicate_paid_ref": dup})))
 }

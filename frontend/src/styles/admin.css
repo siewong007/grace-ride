@@ -645,7 +645,7 @@
 }
 .step-done .step-circle {
   background: var(--success);
-  color: #fff;
+  color: var(--primary-ink);
 }
 .step-pending .step-circle {
   background: color-mix(in srgb, var(--border) 40%, transparent);

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import GraceRideKit
 import SwiftUI
 import UIKit
@@ -50,6 +51,7 @@ public struct LoginScreen: View {
                                 get: { vm.email },
                                 set: { vm.setEmail($0) }
                             ))
+                            .accessibilityIdentifier("login_email_field")
                             .keyboardType(.emailAddress)
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
@@ -179,6 +181,31 @@ public struct LoginScreen: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(GrOutlineButtonStyle())
+                            .disabled(vm.signingIn)
+                        }
+
+                        if vm.appleEnabled && !vm.googleTotpRequired {
+                            SignInWithAppleButton(.signIn) { request in
+                                request.requestedScopes = [.fullName, .email]
+                            } onCompletion: { result in
+                                Task {
+                                    guard case .success(let auth) = result,
+                                          let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+                                          let tokenData = cred.identityToken,
+                                          let idToken = String(data: tokenData, encoding: .utf8) else {
+                                        return
+                                    }
+                                    let formatter = PersonNameComponentsFormatter()
+                                    let fullName = cred.fullName.flatMap {
+                                        let s = formatter.string(from: $0).trimmingCharacters(in: .whitespacesAndNewlines)
+                                        return s.isEmpty ? nil : s
+                                    }
+                                    await vm.signInWithApple(idToken: idToken, fullName: fullName)
+                                }
+                            }
+                            .signInWithAppleButtonStyle(.black)
+                            .frame(height: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .disabled(vm.signingIn)
                         }
                     }

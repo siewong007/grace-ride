@@ -1,5 +1,6 @@
 import BackgroundTasks
 import GraceRideKit
+import LocalAuthentication
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -13,6 +14,8 @@ public struct GraceRideApp: App {
     @State private var container: AppContainer
     @State private var locationManager: LiveTripLocationManager
     @State private var pendingLinkPath: String?
+    @State private var isBiometricLocked: Bool = false
+    @State private var biometricError: String?
 
     private static let bgRefreshId = "org.pjstatecm.graceride.sync"
 
@@ -61,7 +64,28 @@ public struct GraceRideApp: App {
                         pendingLinkPath = path
                     }
                 }
-                if scenePhase != .active {
+                if isBiometricLocked, case .signedIn = container.auth.state {
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+                        VStack(spacing: 14) {
+                            Image(systemName: "faceid")
+                                .font(.system(size: 48))
+                                .foregroundStyle(GrColors.primary)
+                            Text(L10n.tr("biometric_lock_title", lang: container.lang))
+                                .font(GrTypography.titleMedium)
+                            if let biometricError {
+                                Text(biometricError)
+                                    .font(GrTypography.caption)
+                                    .foregroundStyle(GrColors.danger)
+                            }
+                            Button(L10n.tr("biometric_unlock_btn", lang: container.lang)) {
+                                authenticateBiometrics()
+                            }
+                            .buttonStyle(GrPrimaryButtonStyle())
+                        }
+                        .padding(28)
+                    }
+                } else if scenePhase != .active {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
                         VStack(spacing: 12) {
@@ -108,10 +132,37 @@ public struct GraceRideApp: App {
                 }
             case .background:
                 container.auth.recordBackgroundTimestamp()
+                if container.appLockBiometricsEnabled, case .signedIn = container.auth.state {
+                    isBiometricLocked = true
+                    biometricError = nil
+                }
                 container.realtimeStream.setForeground(false)
                 Self.scheduleBackgroundSync()
             default:
                 break
+            }
+        }
+    }
+
+    private func authenticateBiometrics() {
+        let context = LAContext()
+        var err: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
+            || context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+            isBiometricLocked = false
+            return
+        }
+        let policy: LAPolicy = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+            ? .deviceOwnerAuthenticationWithBiometrics
+            : .deviceOwnerAuthentication
+        context.evaluatePolicy(policy, localizedReason: L10n.tr("biometric_lock_reason", lang: container.lang)) { success, evalErr in
+            Task { @MainActor in
+                if success {
+                    isBiometricLocked = false
+                    biometricError = nil
+                } else {
+                    biometricError = evalErr?.localizedDescription
+                }
             }
         }
     }
@@ -313,8 +364,10 @@ public final class GraceRideAppDelegate: NSObject, UIApplicationDelegate, UNUser
     ) async {
         let info = response.notification.request.content.userInfo
         let actionId = response.actionIdentifier
-        let rideId = (info["rideId"] as? NSNumber)?.int64Value ?? (info["rideId"] as? Int64)
         let link = info["link"] as? String
+        let rideId = (info["rideId"] as? NSNumber)?.int64Value
+            ?? (info["rideId"] as? Int64)
+            ?? link.flatMap { NotifLinkRouter.extractRideId($0) }
         let textResp = (response as? UNTextInputNotificationResponse)?.userText
 
         await MainActor.run {

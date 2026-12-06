@@ -7,6 +7,7 @@ use url::Url;
 use webauthn_rs::prelude::*;
 
 use crate::{
+    codes::CodeRegistry,
     google_oauth::{GoogleOAuthClient, GoogleOAuthConfig},
     routing::{RoutingConfig, RoutingState},
     security::RateLimiter,
@@ -289,10 +290,18 @@ pub struct AppState {
     pub turnstile: Arc<TurnstileVerifier>,
     /// Google OAuth client for member verification, sign-in, and password reset.
     pub google_oauth: Arc<GoogleOAuthClient>,
+    /// Cached master reference codes, typed settings definitions, and feature flags.
+    pub codes: Arc<CodeRegistry>,
+    /// Bounded 15s TTL cache of expensive user authorization/group scopes.
+    pub session_cache: Arc<crate::security::SessionCache>,
+    /// Pluggable object/file storage backend (`LocalFileStorage` by default).
+    pub storage: Arc<dyn crate::storage::FileStorage>,
     /// Live updates for open tabs (`/api/stream`).
     pub events: EventHub,
     /// Signals open SSE streams and background tasks to drain on `SIGTERM`/`SIGINT`.
     pub shutdown: watch::Sender<bool>,
+    /// Monotonic process start instant used for uptime reporting.
+    pub started_at: std::time::Instant,
 }
 
 pub fn normalize_android_cert_fingerprint(raw: &str) -> anyhow::Result<String> {

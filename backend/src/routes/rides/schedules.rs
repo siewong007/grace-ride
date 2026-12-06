@@ -14,7 +14,7 @@ use crate::auth::CurrentUser;
 use crate::error::{bad, forbidden, not_found, AppResult};
 use crate::perms::{Act, Page, Perm};
 use crate::state::AppState;
-use crate::util::{notify, now, ErrorKey};
+use crate::util::{notify, now, ErrorKey, Lang};
 
 // ---------------- Standing / Recurring Ride & Driver Schedules ----------------
 
@@ -94,11 +94,46 @@ pub(super) async fn list_recurring_schedules(
     Ok(Json(json!(rows)))
 }
 
+async fn ensure_schedules_enabled(st: &AppState, u: &CurrentUser) -> AppResult<()> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.recurring_schedules", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
+    Ok(())
+}
+
+fn validate_schedule_bounds(
+    lang: Lang,
+    label: &str,
+    pickup_address: &str,
+    destination: &str,
+) -> AppResult<()> {
+    if label.chars().count() > 80
+        || pickup_address.chars().count() > 200
+        || destination.chars().count() > 200
+    {
+        return Err(bad(lang, ErrorKey::InvalidAction));
+    }
+    Ok(())
+}
+
 pub(super) async fn create_recurring_schedule(
     State(st): State<AppState>,
     u: CurrentUser,
     Json(req): Json<RecurringScheduleIn>,
 ) -> AppResult<Json<Value>> {
+    ensure_schedules_enabled(&st, &u).await?;
+    let existing_cnt: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM recurring_ride_schedules WHERE user_id=$1")
+            .bind(u.id)
+            .fetch_one(&st.db)
+            .await?;
+    if existing_cnt >= 20 {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
     match req.kind.as_str() {
         // Rides exist only for events now; a standing weekly ride has no event to attach to.
         "passenger" => return Err(bad(u.lang, ErrorKey::EventRideNeedsSignup)),
@@ -124,8 +159,10 @@ pub(super) async fn create_recurring_schedule(
         .fetch_optional(&st.db)
         .await?;
     area_ok.ok_or_else(|| bad(u.lang, ErrorKey::PickupAreaRequired))?;
+    let label = req.label.unwrap_or_default().trim().to_string();
     let pickup_address = req.pickup_address.unwrap_or_default().trim().to_string();
     let destination = req.destination.unwrap_or_default().trim().to_string();
+    validate_schedule_bounds(u.lang, &label, &pickup_address, &destination)?;
     if req.kind == "passenger" && (pickup_address.is_empty() || destination.is_empty()) {
         return Err(bad(u.lang, ErrorKey::AddressAndDestinationRequired));
     }
@@ -135,17 +172,19 @@ pub(super) async fn create_recurring_schedule(
     } else {
         0i64
     };
-    let (assistance, notes) = super::normalize_assistance(
+    let (assistance, notes) = super::resolve_assistance(
+        &st,
         req.assistance.as_deref().unwrap_or_default(),
         req.notes.as_deref().unwrap_or_default(),
-    );
+    )
+    .await;
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO recurring_ride_schedules (user_id, kind, label, weekday, pickup_time, area_id, pickup_address, destination, seats, assistance, notes, lead_days, active, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id",
     )
     .bind(u.id)
     .bind(&req.kind)
-    .bind(req.label.unwrap_or_default().trim())
+    .bind(&label)
     .bind(req.weekday)
     .bind(&pickup_time)
     .bind(req.area_id)
@@ -169,6 +208,7 @@ pub(super) async fn update_recurring_schedule(
     Path(id): Path<i64>,
     Json(req): Json<RecurringScheduleIn>,
 ) -> AppResult<Json<Value>> {
+    ensure_schedules_enabled(&st, &u).await?;
     match req.kind.as_str() {
         // Rides exist only for events now; a standing weekly passenger schedule has no event.
         "passenger" => return Err(bad(u.lang, ErrorKey::EventRideNeedsSignup)),
@@ -194,8 +234,10 @@ pub(super) async fn update_recurring_schedule(
         .fetch_optional(&st.db)
         .await?;
     area_ok.ok_or_else(|| bad(u.lang, ErrorKey::PickupAreaRequired))?;
+    let label = req.label.unwrap_or_default().trim().to_string();
     let pickup_address = req.pickup_address.unwrap_or_default().trim().to_string();
     let destination = req.destination.unwrap_or_default().trim().to_string();
+    validate_schedule_bounds(u.lang, &label, &pickup_address, &destination)?;
     if req.kind == "passenger" && (pickup_address.is_empty() || destination.is_empty()) {
         return Err(bad(u.lang, ErrorKey::AddressAndDestinationRequired));
     }
@@ -205,10 +247,12 @@ pub(super) async fn update_recurring_schedule(
     } else {
         0i64
     };
-    let (assistance, notes) = super::normalize_assistance(
+    let (assistance, notes) = super::resolve_assistance(
+        &st,
         req.assistance.as_deref().unwrap_or_default(),
         req.notes.as_deref().unwrap_or_default(),
-    );
+    )
+    .await;
     let res = sqlx::query(
         "UPDATE recurring_ride_schedules
          SET last_generated_date = CASE WHEN weekday <> $3 OR pickup_time <> $4 THEN NULL ELSE last_generated_date END,
@@ -217,7 +261,7 @@ pub(super) async fn update_recurring_schedule(
          WHERE id=$14 AND user_id=$15",
     )
     .bind(&req.kind)
-    .bind(req.label.unwrap_or_default().trim())
+    .bind(&label)
     .bind(req.weekday)
     .bind(&pickup_time)
     .bind(req.area_id)
@@ -404,6 +448,7 @@ pub(super) async fn generate_recurring_schedule(
     u: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
+    ensure_schedules_enabled(&st, &u).await?;
     let row: Option<(ActiveScheduleRow, i64)> = sqlx::query_as::<_, ActiveScheduleRow>(
         "SELECT s.id, s.user_id, u.name AS user_name, s.kind, s.label, s.weekday, s.pickup_time, s.area_id, a.name AS area_name,
                 s.lead_days, s.active, s.last_generated_date

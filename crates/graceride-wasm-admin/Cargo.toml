@@ -1,0 +1,26 @@
+[package]
+name = "graceride-wasm-admin"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE"
+publish = false
+description = "WebAssembly transport planner, XLSX codec, and PDF container writer for Grace Ride admin tools"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+graceride-core = { path = "../graceride-core", default-features = false, features = ["plan", "xlsx", "fare-sheet", "pdf", "plan-diagram"] }
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+  "-Oz",
+  "--enable-bulk-memory",
+  "--enable-nontrapping-float-to-int",
+  "--enable-sign-ext",
+  "--enable-mutable-globals",
+]

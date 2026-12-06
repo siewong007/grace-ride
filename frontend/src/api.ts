@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import i18n from './i18n';
-import { clearClientSessionStorage } from './offlineSnapshot';
-export { clearClientSessionStorage };
+import { clearClientSessionStorage as clearClientSessionStorageBase } from './offlineSnapshot';
 
 const ERROR_GROUPS = ['common', 'admin', 'auth', 'events', 'rides', 'settlements', 'community', 'files', 'family'] as const
 
@@ -77,6 +76,55 @@ type InflightGet = {
   promise: Promise<unknown>;
 };
 
+const MAX_SWR_ENTRIES = 80;
+const SWR_TTL_MS = 60_000;
+const swrCache = new Map<string, { data: unknown; storedAt: number }>();
+
+function swrKey(path: string): string {
+  const acceptLanguage = i18n.language || 'zh';
+  return `${acceptLanguage}\0${path}`;
+}
+
+function isCacheablePath(path: string): boolean {
+  return !path.startsWith('/auth/');
+}
+
+function readSwrCache<T>(path: string | null): T | undefined {
+  if (!path || !isCacheablePath(path)) return undefined;
+  const key = swrKey(path);
+  const entry = swrCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() - entry.storedAt >= SWR_TTL_MS) {
+    swrCache.delete(key);
+    return undefined;
+  }
+  // Touch LRU order
+  swrCache.delete(key);
+  swrCache.set(key, entry);
+  return entry.data as T;
+}
+
+function writeSwrCache(path: string, data: unknown): void {
+  if (!isCacheablePath(path)) return;
+  const key = swrKey(path);
+  if (swrCache.has(key)) {
+    swrCache.delete(key);
+  } else if (swrCache.size >= MAX_SWR_ENTRIES) {
+    const oldest = swrCache.keys().next().value;
+    if (oldest !== undefined) swrCache.delete(oldest);
+  }
+  swrCache.set(key, { data, storedAt: Date.now() });
+}
+
+export function clearApiCache(): void {
+  swrCache.clear();
+}
+
+export function clearClientSessionStorage(): void {
+  clearApiCache();
+  clearClientSessionStorageBase();
+}
+
 const inflightGets = new Map<string, InflightGet>();
 
 function fetchGetShared<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -95,6 +143,10 @@ function fetchGetShared<T>(path: string, signal?: AbortSignal): Promise<T> {
       signal: controller.signal,
     })
       .then((res) => parseApiResponse<T>(path, res))
+      .then((data) => {
+        writeSwrCache(path, data);
+        return data;
+      })
       .finally(() => {
         if (inflightGets.get(key) === entry) {
           inflightGets.delete(key);
@@ -162,6 +214,9 @@ export async function api<T = unknown>(
   }
   const res = await fetch(`/api${path}`, init);
   const data = await parseApiResponse<T>(path, res);
+  if (method !== 'GET') {
+    clearApiCache();
+  }
   if (path.startsWith('/auth/logout')) {
     clearClientSessionStorage();
     try {
@@ -197,6 +252,7 @@ export async function uploadFile(file: File): Promise<{ id: number; mime: string
   if (!data || typeof data.id !== 'number') {
     throw new ApiError(res.status, apiMessage(null, 'uploadFailed'));
   }
+  clearApiCache();
   return data;
 }
 
@@ -255,6 +311,14 @@ function openStream() {
       window.dispatchEvent(new CustomEvent('gr:theme', { detail: data }));
     }
   });
+  es.addEventListener('codes', (e) => {
+    streamOpen = true;
+    const data = (e as MessageEvent<string>).data;
+    listeners.forEach((fn) => fn(`codes:${data}`));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gr:codes', { detail: data }));
+    }
+  });
   stream = es;
 }
 
@@ -276,12 +340,17 @@ export function subscribe(fn: (kind: string) => void) {
 if (typeof window !== 'undefined') {
   // EventSource retries a rejected handshake forever; a 401 or lock closes it cleanly.
   window.addEventListener('gr:unauthorized', () => {
+    clearApiCache();
     sessionLocked = false;
     closeStream();
   });
   window.addEventListener('gr:session-locked', () => {
+    clearApiCache();
     sessionLocked = true;
     closeStream();
+  });
+  window.addEventListener('gr:offline-queue-abort', () => {
+    clearApiCache();
   });
   window.addEventListener('gr:session-unlocked', () => {
     sessionLocked = false;
@@ -312,10 +381,11 @@ export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: st
   reload: () => Promise<void>;
   setData: Dispatch<SetStateAction<T | null>>;
 } {
-  const [data, setData] = useState<T | null>(null);
+  const initialWarm = readSwrCache<T>(path);
+  const [data, setData] = useState<T | null>(() => initialWarm ?? null);
   const [error, setError] = useState<string | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
-  const [loading, setLoading] = useState(Boolean(path));
+  const [loading, setLoading] = useState(() => Boolean(path) && initialWarm === undefined);
   const [refreshing, setRefreshing] = useState(false);
   const pathRef = useRef(path);
   const prevBaseRef = useRef<string | null>(path ? path.split('?')[0] : null);
@@ -387,8 +457,15 @@ export function useApi<T>(path: string | null, pollMs?: number, streamKinds?: st
     const sameEndpoint = prevBaseRef.current === base && hasDataRef.current;
     prevBaseRef.current = base;
     if (!sameEndpoint) {
-      setLoading(true);
-      setData(null);
+      const warm = readSwrCache<T>(path);
+      if (warm !== undefined) {
+        setData(warm);
+        setLoading(false);
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+        setData(null);
+      }
     }
     reload();
     const onUnlocked = () => {

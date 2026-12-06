@@ -445,12 +445,14 @@ async fn location_sharing_is_logged_when_it_starts_and_stops_only() {
     .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.json);
     let rid = created.json["id"].as_i64().unwrap();
+    let mut tx = begin_bypass_workflow(&st.db).await;
     sqlx::query("UPDATE rides SET status='in_progress', driver_id=$1 WHERE id=$2")
         .bind(did)
         .bind(rid)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
 
     // Three positions from the passenger: one entry, for the first.
     let spot = format!("/api/rides/{rid}/passenger-location");

@@ -1,6 +1,12 @@
 // Pure rules for the transport planning board (PlanTransport.tsx), mirroring the server's
 // checks in backend/src/routes/plan.rs so the board can warn before anything is sent.
 
+import {
+  runArrangeEventPlanScenariosWasm,
+  runArrangeEventPlanWasm,
+  runOptimizeStopOrderWasm,
+} from '../../wasm/admin';
+
 export interface PlanRide {
   id: number;
   passenger: { id: number; name: string };
@@ -8,6 +14,9 @@ export interface PlanRide {
   area: { id: number; name: string };
   pickup_at: string;
   pickup_address: string;
+  destination?: string;
+  point?: { lat: number; lng: number } | null;
+  supper_choice?: string;
   assistance: string;
   notes: string;
   status: string;
@@ -34,6 +43,7 @@ export interface PlanDriver {
   area_ids: number[];
   /** Groups this driver may drive for: their groups and every group below them. */
   drive_group_ids?: number[];
+  recurring_area_ids?: number[];
   vehicle: {
     model: string | null;
     plate: string | null;
@@ -300,6 +310,110 @@ export interface ArrangeResult {
 
 export const draftEntries = (plan: Plan, draft: Draft) =>
   plan.rides.map((r) => ({ ride_id: r.id, driver_id: draft[r.id] ?? null }));
+
+export type ArrangeStrategy = 'balanced' | 'min_cars' | 'min_detour';
+
+export interface ArrangeScenarioSummary {
+  strategy: ArrangeStrategy;
+  placed_count: number;
+  unplaced_count: number;
+  cars_used: number;
+  estimated_detour_km: number;
+  output: ArrangeResult;
+}
+
+function buildArrangePayload(
+  plan: Plan,
+  draft: Draft,
+  visitors: Pick<PlanVisitor, 'driver_id' | 'seats' | 'leg'>[],
+  strategy: ArrangeStrategy,
+) {
+  return {
+    rides: plan.rides.map((r) => ({
+      ride_id: r.id,
+      passenger_id: r.passenger.id,
+      passenger_name: r.passenger.name,
+      seats: r.seats,
+      area_id: r.area.id,
+      point: r.point ?? null,
+      assistance: r.assistance || '',
+      last: r.last ? [r.last.driver_id, r.last.times] : null,
+      match_group_id: r.match_group_id ?? null,
+      leg: r.leg ?? 'outbound',
+      paired_ride_id: r.paired_ride_id ?? null,
+      supper_choice: r.supper_choice ?? 'unspecified',
+      pickup_at: r.pickup_at || '',
+      driver_id: r.driver_id,
+    })),
+    drivers: plan.drivers.map((d) => ({
+      driver_id: d.id,
+      cap: d.cap,
+      carpool: d.carpool,
+      other_outbound_seats: d.other_outbound_seats ?? d.other_seats ?? 0,
+      other_outbound_rides: d.other_outbound_rides ?? d.other_rides ?? 0,
+      other_return_seats: d.other_return_seats ?? 0,
+      other_return_rides: d.other_return_rides ?? 0,
+      area_ids: d.area_ids,
+      drive_group_ids: d.drive_group_ids ?? [],
+      wheelchair_ok: Boolean(d.vehicle.wheelchair_ok),
+      low_step: Boolean(d.vehicle.low_step),
+      child_seat: Boolean(d.vehicle.child_seat),
+      recurring_area_ids: d.recurring_area_ids ?? [],
+    })),
+    visitors: visitors.map((v) => ({
+      driver_id: v.driver_id,
+      seats: v.seats,
+      leg: v.leg,
+    })),
+    draft: draftEntries(plan, draft),
+    strategy,
+  };
+}
+
+/**
+ * Runs the exact Rust two-leg auto-arrange solver locally inside the Admin WASM Worker
+ * so planning previews stay instant and work offline.
+ */
+export async function arrangePlanLocal(
+  plan: Plan,
+  draft: Draft,
+  visitors: Pick<PlanVisitor, 'driver_id' | 'seats' | 'leg'>[] = plan.visitors ?? [],
+  strategy: ArrangeStrategy = 'balanced',
+): Promise<ArrangeResult> {
+  const payload = buildArrangePayload(plan, draft, visitors, strategy);
+  const outJson = await runArrangeEventPlanWasm(JSON.stringify(payload));
+  return JSON.parse(outJson) as ArrangeResult;
+}
+
+/** Evaluates `balanced`, `min_cars`, and `min_detour` scenarios side by side in the Admin WASM Worker. */
+export async function compareArrangeScenariosLocal(
+  plan: Plan,
+  draft: Draft,
+  visitors: Pick<PlanVisitor, 'driver_id' | 'seats' | 'leg'>[] = plan.visitors ?? [],
+): Promise<ArrangeScenarioSummary[]> {
+  const payload = buildArrangePayload(plan, draft, visitors, 'balanced');
+  const outJson = await runArrangeEventPlanScenariosWasm(JSON.stringify(payload));
+  return JSON.parse(outJson) as ArrangeScenarioSummary[];
+}
+
+export interface StopOrderInput {
+  points?: Array<{ lat: number; lng: number }>;
+  matrix?: number[][];
+  start?: number | null;
+  stops: number[];
+  end?: number | null;
+  previous?: number[] | null;
+}
+
+export interface StopOrderResult {
+  order: number[];
+  total_seconds: number;
+}
+
+export async function optimizeStopOrderLocal(input: StopOrderInput): Promise<StopOrderResult> {
+  const outJson = await runOptimizeStopOrderWasm(JSON.stringify(input));
+  return JSON.parse(outJson) as StopOrderResult;
+}
 
 export interface EffectiveVisitor extends PlanVisitor {
   _draftOp?: 'add' | 'update' | 'delete';

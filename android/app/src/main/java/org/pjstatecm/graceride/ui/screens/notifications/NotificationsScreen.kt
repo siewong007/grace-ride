@@ -564,6 +564,7 @@ private fun notifTimestampText(createdAt: String, sameDayGroup: Boolean, locale:
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsScreen(container: AppContainer, nav: NavHostController) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: NotificationsViewModel = viewModel(factory = NotificationsViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val authState by container.auth.state.collectAsStateWithLifecycle()

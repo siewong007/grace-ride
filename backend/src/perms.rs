@@ -682,17 +682,17 @@ pub async fn sync(db: &PgPool) -> sqlx::Result<()> {
         }
     }
     sqlx::query(
+        "INSERT INTO permission_catalog (permission) SELECT * FROM UNNEST($1::text[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(fresh.iter().map(|p| p.key()).collect::<Vec<_>>())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "INSERT INTO role_permissions (role_key, permission)
          SELECT * FROM UNNEST($1::text[], $2::text[]) ON CONFLICT DO NOTHING",
     )
     .bind(&grant_roles)
     .bind(&grant_perms)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO permission_catalog (permission) SELECT * FROM UNNEST($1::text[]) ON CONFLICT DO NOTHING",
-    )
-    .bind(fresh.iter().map(|p| p.key()).collect::<Vec<_>>())
     .execute(&mut *tx)
     .await?;
     tx.commit().await

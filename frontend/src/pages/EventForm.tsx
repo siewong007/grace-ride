@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { post, put, useApi } from '../api';
 import { useAuth } from '../auth';
+import { useCodes } from '../codes';
 import { Button, ErrorBox, Field, Notice, Page, PageHeader, useAction } from '../components/ui';
 import { EVENT_KIND, useFormatT } from '../format';
 import { EVENT_ICONS, EventIcon } from '../eventIcon';
@@ -43,10 +44,19 @@ interface ExistingEvent {
 }
 
 export default function EventForm() {
-  const { t } = useTranslation('eventForm');
-  const { me } = useAuth();
-  const canMileage = canAuthoriseMileage(me?.roles);
+  const { t, i18n } = useTranslation('eventForm');
   const ft = useFormatT();
+  const { me } = useAuth();
+  const { activeItems } = useCodes();
+  const dynamicKinds = activeItems('event_kind');
+  const kindOptions =
+    dynamicKinds.length > 0
+      ? dynamicKinds.map((item) => ({
+          code: item.code,
+          label: i18n.language.startsWith('zh') ? item.label_zh : item.label_en,
+        }))
+      : Object.entries(EVENT_KIND).map(([k, v]) => ({ code: k, label: ft(v.label) }));
+  const canMileage = canAuthoriseMileage(me?.roles);
   const { id } = useParams();
   const [params] = useSearchParams();
   const duplicateId = !id ? params.get('duplicate') : null;
@@ -212,9 +222,9 @@ export default function EventForm() {
             </div>
             <Field label={t('type')}>
               <select className="input" value={f.kind} onChange={set('kind')}>
-                {Object.entries(EVENT_KIND).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {ft(v.label)}
+                {kindOptions.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
                   </option>
                 ))}
               </select>

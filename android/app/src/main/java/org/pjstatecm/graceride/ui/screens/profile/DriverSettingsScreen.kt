@@ -104,6 +104,7 @@ import org.pjstatecm.graceride.ui.theme.tabular
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DriverSettingsScreen(container: AppContainer, nav: NavHostController) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: DriverSettingsViewModel = viewModel(factory = DriverSettingsViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val authState by container.auth.state.collectAsStateWithLifecycle()
@@ -536,10 +537,22 @@ fun DriverSettingsScreen(container: AppContainer, nav: NavHostController) {
     }
 
     if (showVehicleSheet) {
+        val codesState by container.codes.collectAsStateWithLifecycle()
+        val uiLang by container.langFlow.collectAsStateWithLifecycle()
+        val dynamicTypes = codesState.items["vehicle_type"]?.filter { it.isActive }.orEmpty()
+        val typeOptions = if (dynamicTypes.isNotEmpty()) {
+            dynamicTypes.map { it.code to it.localizedLabel(uiLang) }
+        } else {
+            listOf(
+                "standard" to stringResource(R.string.driver_vehicle_type_standard),
+                "other" to stringResource(R.string.driver_vehicle_type_other),
+            )
+        }
         VehicleSheet(
             editing = editingVehicle,
             busy = state.busy,
             error = state.error,
+            typeOptions = typeOptions,
             onDismiss = {
                 showVehicleSheet = false
                 editingVehicle = null
@@ -566,6 +579,7 @@ private fun VehicleSheet(
     editing: DriverVehicle?,
     busy: Boolean,
     error: String?,
+    typeOptions: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     onSave: (DriverVehicleReq) -> Unit,
     onDelete: (Long) -> Unit,
@@ -660,8 +674,10 @@ private fun VehicleSheet(
                 }
             }
             ExposedDropdownMenuBox(expanded = typeExpanded, onExpandedChange = { typeExpanded = it }) {
+                val selectedLabel = typeOptions.firstOrNull { it.first == vehicleType }?.second
+                    ?: stringResource(if (vehicleType == "other") R.string.driver_vehicle_type_other else R.string.driver_vehicle_type_standard)
                 OutlinedTextField(
-                    value = stringResource(if (vehicleType == "other") R.string.driver_vehicle_type_other else R.string.driver_vehicle_type_standard),
+                    value = selectedLabel,
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.driver_vehicle_type)) },
@@ -669,14 +685,12 @@ private fun VehicleSheet(
                     modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
                 )
                 ExposedDropdownMenu(expanded = typeExpanded, onDismissRequest = { typeExpanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.driver_vehicle_type_standard)) },
-                        onClick = { vehicleType = "standard"; typeExpanded = false },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.driver_vehicle_type_other)) },
-                        onClick = { vehicleType = "other"; typeExpanded = false },
-                    )
+                    typeOptions.forEach { (code, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { vehicleType = code; typeExpanded = false },
+                        )
+                    }
                 }
             }
             VehicleCheckRow(wheelchairOk, stringResource(R.string.driver_wheelchair_ok)) { wheelchairOk = it }

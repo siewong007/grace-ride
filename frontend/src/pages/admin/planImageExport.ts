@@ -2,7 +2,8 @@
 // Drawn as an ER / database diagram so drivers can see cars, areas and the event at a glance.
 // Designed for crystal-clear readability (Retina 2x/3x scale) when shared on mobile chats.
 import { fmtDateTime, fmtTime } from '../../format';
-import { downloadDataUrl } from '../../lib/download';
+import { downloadDataUrl, triggerBlobDownload } from '../../lib/download';
+import { runBuildJpegPdfWasmAsync, runRouteErConnectorsSync } from '../../wasm/admin';
 import { Draft, Plan, PlanDriver, PlanRide } from './planLogic';
 import { makeShareablePlan } from './planSharePrivacy';
 
@@ -662,121 +663,179 @@ export function measurePlanLayout(
   const legendY = (standbyHeight > 0 ? standbyY + standbyHeight : areasBottom) + GAP;
   const footerY = legendY + (legendHeight > 0 ? legendHeight + 8 : 0);
 
-  // --- Connectors ---
-  const connectors: Connector[] = [];
+  // --- Connectors (delegated to pure-Rust WASM router when initialized, JS fallback otherwise) ---
   const drivesLabel = t('relDrivesTo');
   const picksLabel = t('relPicksUpIn');
-  // Drives-to uses the top gutter and outer side rails only.
-  // Picks-up-in uses the bottom gutter and the center gutter only.
-  // The two relationship types never travel along the same segment.
-  const centerRailX = CANVAS_WIDTH / 2;
-  const leftDriveRailX = gridX - 16;
-  const rightDriveRailX = gridX + gridWidth + 16;
-  const eventBusY = eventEntity.y + eventEntity.height + 28;
-  const eventBottom: Point = {
-    x: eventEntity.x + eventEntity.width / 2,
-    y: eventEntity.y + eventEntity.height,
-  };
-
-  const lastYByCol: number[] = [];
-  for (let c = 0; c < colCount; c++) {
-    const inCol = [
-      ...measuredCards.filter((card) => card.x === colXs[c]),
-      ...(unassignedBox && unassignedBox.x === colXs[c] ? [unassignedBox] : []),
-    ];
-    lastYByCol[c] = inCol.reduce((m, b) => Math.max(m, b.y), 0);
-  }
-
-  const firstRowY = measuredCards.length ? Math.min(...measuredCards.map((c) => c.y)) : 0;
-  for (const card of measuredCards) {
-    const col = card.x === colXs[0] ? 0 : 1;
-    const carMidX = card.x + card.width / 2;
-    const straight =
-      colCount === 1 &&
-      measuredCards.length === 1 &&
-      Math.abs(carMidX - eventBottom.x) < 4;
-    const isFirstRow = Math.abs(card.y - firstRowY) < 1;
-    let path: Point[];
-    if (straight) {
-      path = [eventBottom, { x: eventBottom.x, y: card.y }];
-    } else if (isFirstRow) {
-      // Fan out through the top gutter, down onto the car's top edge.
-      path = collapseColinear([
-        eventBottom,
-        { x: eventBottom.x, y: eventBusY },
-        { x: carMidX, y: eventBusY },
-        { x: carMidX, y: card.y },
-      ]);
-    } else {
-      // Lower cars climb an outer side rail so they never share the center trunk.
-      const railX = colCount === 1 || col === 0 ? leftDriveRailX : rightDriveRailX;
-      const outerX = colCount === 1 || col === 0 ? card.x : card.x + card.width;
-      const portY = card.y + TABLE_HEADER_H / 2;
-      path = collapseColinear([
-        eventBottom,
-        { x: eventBottom.x, y: eventBusY },
-        { x: railX, y: eventBusY },
-        { x: railX, y: portY },
-        { x: outerX, y: portY },
-      ]);
-    }
-    connectors.push({
-      kind: 'drivesTo',
-      label: drivesLabel,
-      points: path,
-      fromCard: 'one',
-      toCard: 'many',
-    });
-  }
 
   const areaByKey = new Map<string, MeasuredAreaEntity>();
   for (const a of areaEntities) {
     areaByKey.set(`${a.id}::${a.name}`, a);
   }
 
-  const areaBusTop = gridBottom + 20;
-  let laneIndex = 0;
-  for (const src of areaSources) {
-    const targets = new Map<string, MeasuredAreaEntity>();
-    for (const r of src.rides) {
-      const a = areaKey(r);
-      if (!a) continue;
-      const key = `${a.id}::${a.name}`;
-      const ent = areaByKey.get(key);
-      if (ent) targets.set(key, ent);
+  let connectors: Connector[] | null = null;
+  try {
+    const geomJson = JSON.stringify({
+      canvasWidth: CANVAS_WIDTH,
+      gridX,
+      gridWidth,
+      gridBottom,
+      colCount,
+      colXs,
+      tableHeaderH: TABLE_HEADER_H,
+      eventEntity: {
+        x: eventEntity.x,
+        y: eventEntity.y,
+        width: eventEntity.width,
+        height: eventEntity.height,
+      },
+      drivesLabel,
+      picksLabel,
+      driverCards: measuredCards.map((c) => ({
+        x: c.x,
+        y: c.y,
+        width: c.width,
+        height: c.height,
+        areaKeys: [],
+        isUnassigned: false,
+      })),
+      areaSources: areaSources
+        .filter((s) => s.rides.length > 0)
+        .map((s) => {
+          const keys: string[] = [];
+          for (const r of s.rides) {
+            const a = areaKey(r);
+            if (a) keys.push(`${a.id}::${a.name}`);
+          }
+          return {
+            x: s.x,
+            y: s.y,
+            width: s.width,
+            height: s.height,
+            areaKeys: keys,
+            isUnassigned: unassignedBox != null && s.x === unassignedBox.x && s.y === unassignedBox.y,
+          };
+        }),
+      areaEntities: areaEntities.map((a) => ({
+        key: `${a.id}::${a.name}`,
+        x: a.x,
+        y: a.y,
+        width: a.width,
+        height: a.height,
+      })),
+    });
+    const raw = runRouteErConnectorsSync(geomJson);
+    if (raw) {
+      connectors = JSON.parse(raw) as Connector[];
     }
-    if (targets.size === 0) continue;
-    const laneY = areaBusTop + 10 + laneIndex * 14;
-    laneIndex += 1;
-    const isBottom = Math.abs(src.y - lastYByCol[src.col]) < 1;
-    // 1-col: pick rail sits to the right of the stack (drives-to uses the left).
-    // 2-col: pick rail is the center gutter, never the outer drive rails.
-    const pickRailX = colCount === 1 ? gridX + gridWidth + 16 : centerRailX;
-    const areaPortY = src.y + src.height - 16 + (colCount === 1 ? 0 : src.col === 0 ? -6 : 6);
-    const innerX = colCount === 1 || src.col === 0 ? src.x + src.width : src.x;
-    const start: Point = isBottom
-      ? { x: src.x + src.width / 2, y: src.y + src.height }
-      : { x: innerX, y: areaPortY };
-    const viaRail: Point[] = isBottom
-      ? [start, { x: start.x, y: laneY }]
-      : [start, { x: pickRailX, y: areaPortY }, { x: pickRailX, y: laneY }];
+  } catch {
+    connectors = null;
+  }
 
-    const dashed = unassignedBox != null && src.x === unassignedBox.x && src.y === unassignedBox.y;
-    for (const ent of targets.values()) {
-      const dest: Point = { x: ent.x + ent.width / 2, y: ent.y };
-      const points = collapseColinear([
-        ...viaRail,
-        { x: dest.x, y: laneY },
-        dest,
-      ]);
+  if (!connectors) {
+    connectors = [];
+    // Drives-to uses the top gutter and outer side rails only.
+    // Picks-up-in uses the bottom gutter and the center gutter only.
+    // The two relationship types never travel along the same segment.
+    const centerRailX = CANVAS_WIDTH / 2;
+    const leftDriveRailX = gridX - 16;
+    const rightDriveRailX = gridX + gridWidth + 16;
+    const eventBusY = eventEntity.y + eventEntity.height + 28;
+    const eventBottom: Point = {
+      x: eventEntity.x + eventEntity.width / 2,
+      y: eventEntity.y + eventEntity.height,
+    };
+
+    const lastYByCol: number[] = [];
+    for (let c = 0; c < colCount; c++) {
+      const inCol = [
+        ...measuredCards.filter((card) => card.x === colXs[c]),
+        ...(unassignedBox && unassignedBox.x === colXs[c] ? [unassignedBox] : []),
+      ];
+      lastYByCol[c] = inCol.reduce((m, b) => Math.max(m, b.y), 0);
+    }
+
+    const firstRowY = measuredCards.length ? Math.min(...measuredCards.map((c) => c.y)) : 0;
+    for (const card of measuredCards) {
+      const col = card.x === colXs[0] ? 0 : 1;
+      const carMidX = card.x + card.width / 2;
+      const straight =
+        colCount === 1 &&
+        measuredCards.length === 1 &&
+        Math.abs(carMidX - eventBottom.x) < 4;
+      const isFirstRow = Math.abs(card.y - firstRowY) < 1;
+      let path: Point[];
+      if (straight) {
+        path = [eventBottom, { x: eventBottom.x, y: card.y }];
+      } else if (isFirstRow) {
+        path = collapseColinear([
+          eventBottom,
+          { x: eventBottom.x, y: eventBusY },
+          { x: carMidX, y: eventBusY },
+          { x: carMidX, y: card.y },
+        ]);
+      } else {
+        const railX = colCount === 1 || col === 0 ? leftDriveRailX : rightDriveRailX;
+        const outerX = colCount === 1 || col === 0 ? card.x : card.x + card.width;
+        const portY = card.y + TABLE_HEADER_H / 2;
+        path = collapseColinear([
+          eventBottom,
+          { x: eventBottom.x, y: eventBusY },
+          { x: railX, y: eventBusY },
+          { x: railX, y: portY },
+          { x: outerX, y: portY },
+        ]);
+      }
       connectors.push({
-        kind: 'picksUpIn',
-        label: picksLabel,
-        points,
-        fromCard: 'many',
+        kind: 'drivesTo',
+        label: drivesLabel,
+        points: path,
+        fromCard: 'one',
         toCard: 'many',
-        dashed,
       });
+    }
+
+    const areaBusTop = gridBottom + 20;
+    let laneIndex = 0;
+    for (const src of areaSources) {
+      const targets = new Map<string, MeasuredAreaEntity>();
+      for (const r of src.rides) {
+        const a = areaKey(r);
+        if (!a) continue;
+        const key = `${a.id}::${a.name}`;
+        const ent = areaByKey.get(key);
+        if (ent) targets.set(key, ent);
+      }
+      if (targets.size === 0) continue;
+      const laneY = areaBusTop + 10 + laneIndex * 14;
+      laneIndex += 1;
+      const isBottom = Math.abs(src.y - lastYByCol[src.col]) < 1;
+      const pickRailX = colCount === 1 ? gridX + gridWidth + 16 : centerRailX;
+      const areaPortY = src.y + src.height - 16 + (colCount === 1 ? 0 : src.col === 0 ? -6 : 6);
+      const innerX = colCount === 1 || src.col === 0 ? src.x + src.width : src.x;
+      const start: Point = isBottom
+        ? { x: src.x + src.width / 2, y: src.y + src.height }
+        : { x: innerX, y: areaPortY };
+      const viaRail: Point[] = isBottom
+        ? [start, { x: start.x, y: laneY }]
+        : [start, { x: pickRailX, y: areaPortY }, { x: pickRailX, y: laneY }];
+
+      const dashed = unassignedBox != null && src.x === unassignedBox.x && src.y === unassignedBox.y;
+      for (const ent of targets.values()) {
+        const dest: Point = { x: ent.x + ent.width / 2, y: ent.y };
+        const points = collapseColinear([
+          ...viaRail,
+          { x: dest.x, y: laneY },
+          dest,
+        ]);
+        connectors.push({
+          kind: 'picksUpIn',
+          label: picksLabel,
+          points,
+          fromCard: 'many',
+          toCard: 'many',
+          dashed,
+        });
+      }
     }
   }
 
@@ -1267,6 +1326,62 @@ export function exportPlanAsPng(options: PlanImageExportOptions, filename?: stri
   const actualFilename = filename || `${sanitized}-transport-assignments.png`;
   downloadDataUrl(dataUrl, actualFilename);
   return dataUrl;
+}
+
+function decodeJpegDataUrl(dataUrl: string): Uint8Array {
+  const idx = dataUrl.indexOf(',');
+  const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Exports the rendered ER transport diagram as a paginated A4 PDF using the off-thread Admin WASM
+ * JPEG-to-PDF container builder (`DCTDecode`), falling back to direct A4 slice sizing.
+ */
+export async function exportPlanAsPdf(
+  options: PlanImageExportOptions,
+  filename?: string,
+): Promise<Uint8Array> {
+  const canvas = renderPlanToCanvas(options);
+  const pageWidth = canvas.width;
+  const pageHeight = Math.max(1, Math.floor((pageWidth * 297) / 210));
+  const pageCount = Math.max(1, Math.ceil(canvas.height / pageHeight));
+
+  const jpegs: Uint8Array[] = [];
+  const widths: number[] = [];
+  const heights: number[] = [];
+
+  for (let i = 0; i < pageCount; i++) {
+    const sy = i * pageHeight;
+    const sh = Math.min(pageHeight, canvas.height - sy);
+    const slice = document.createElement('canvas');
+    slice.width = pageWidth;
+    slice.height = pageHeight;
+    const sctx = slice.getContext('2d');
+    if (sctx) {
+      sctx.fillStyle = COLOR.canvas;
+      sctx.fillRect(0, 0, slice.width, slice.height);
+      sctx.drawImage(canvas, 0, sy, pageWidth, sh, 0, 0, pageWidth, sh);
+    }
+    jpegs.push(decodeJpegDataUrl(slice.toDataURL('image/jpeg', 0.92)));
+    widths.push(slice.width);
+    heights.push(slice.height);
+  }
+
+  const pdfBytes = await runBuildJpegPdfWasmAsync(
+    jpegs,
+    Uint32Array.from(widths),
+    Uint32Array.from(heights),
+  );
+  const copy = new Uint8Array(pdfBytes.byteLength);
+  copy.set(pdfBytes);
+  const sanitized = sanitizeFilename(options.plan.event.title || 'event');
+  const actualFilename = filename || `${sanitized}-transport-assignments.pdf`;
+  triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), actualFilename);
+  return copy;
 }
 
 export function sanitizeFilename(name: string): string {

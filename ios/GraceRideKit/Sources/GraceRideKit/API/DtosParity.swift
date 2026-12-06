@@ -173,11 +173,12 @@ public struct CareLocationEtaDto: Codable, Equatable, Sendable {
     public var durationS: Double?
     public var distanceM: Double?
     public var eta: String?
+    public var path: [[Double]]?
 
     enum CodingKeys: String, CodingKey {
         case durationS = "duration_s"
         case distanceM = "distance_m"
-        case eta
+        case eta, path
     }
 }
 

@@ -1397,6 +1397,8 @@ public struct RideEtaDto: Codable, Equatable, Hashable, Sendable {
     public var eta: String?
     public var destination: String?
     public var location: String?
+    public var target: [Double]?
+    public var path: [[Double]]?
 
     public init(
         phase: String = "pickup",
@@ -1408,7 +1410,9 @@ public struct RideEtaDto: Codable, Equatable, Hashable, Sendable {
         durationS: Double? = nil,
         eta: String? = nil,
         destination: String? = nil,
-        location: String? = nil
+        location: String? = nil,
+        target: [Double]? = nil,
+        path: [[Double]]? = nil
     ) {
         self.phase = phase
         self.located = located
@@ -1420,6 +1424,8 @@ public struct RideEtaDto: Codable, Equatable, Hashable, Sendable {
         self.eta = eta
         self.destination = destination
         self.location = location
+        self.target = target
+        self.path = path
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1429,7 +1435,7 @@ public struct RideEtaDto: Codable, Equatable, Hashable, Sendable {
         case computedAt = "computed_at"
         case distanceM = "distance_m"
         case durationS = "duration_s"
-        case eta, destination, location
+        case eta, destination, location, target, path
     }
 
     public init(from decoder: Decoder) throws {
@@ -1444,6 +1450,8 @@ public struct RideEtaDto: Codable, Equatable, Hashable, Sendable {
         eta = try c.decodeIfPresent(String.self, forKey: .eta)
         destination = try c.decodeIfPresent(String.self, forKey: .destination)
         location = try c.decodeIfPresent(String.self, forKey: .location)
+        target = try c.decodeIfPresent([Double].self, forKey: .target)
+        path = try c.decodeIfPresent([[Double]].self, forKey: .path)
     }
 }
 

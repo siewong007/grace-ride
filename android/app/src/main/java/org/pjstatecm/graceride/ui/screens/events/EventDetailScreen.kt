@@ -148,6 +148,7 @@ fun EventDetailScreen(
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val authState by container.auth.state.collectAsStateWithLifecycle()
+    val features by container.features.collectAsStateWithLifecycle()
     val me = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -690,7 +691,7 @@ fun EventDetailScreen(
                                         Text(stringResource(R.string.ride_request))
                                     }
                                 }
-                                if (hasTransport) {
+                                if (hasTransport && (features["feature.proxy_riders"] ?: true)) {
                                     OutlinedButton(
                                         onClick = { nav.navigate(AppRoute.RideNew(event.id, proxy = true)) },
                                         enabled = !state.busy,
@@ -936,7 +937,7 @@ fun EventDetailScreen(
                             }
 
                             // Visitor Passes Section
-                            if (open && (isGoing || event.canManage) && canCreateRide) {
+                            if (open && (isGoing || event.canManage) && canCreateRide && (features["feature.visitor_passes"] ?: true)) {
                                 item(key = "visitor-invites") {
                                 VisitorInvitesSection(
                                     eventTitle = event.title,
@@ -1127,6 +1128,7 @@ fun EventDetailScreen(
                                                 style = MaterialTheme.typography.titleSmall,
                                             )
                                             if (event.mileageClaimable &&
+                                                (features["feature.post_event_reimb"] ?: true) &&
                                                 (event.canManage ||
                                                     me?.can("admin_events", "update") == true ||
                                                     me?.can("admin_plan", "update") == true ||

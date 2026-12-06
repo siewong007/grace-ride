@@ -8,6 +8,7 @@ pub mod arrange;
 pub mod attestation;
 pub mod audience;
 pub mod auth;
+pub mod codes;
 pub mod crypto;
 pub mod error;
 pub mod google_oauth;
@@ -16,15 +17,18 @@ pub mod jobs;
 pub mod notifications;
 pub mod password_policy;
 pub mod perms;
+pub mod pg_listener;
 pub mod routes;
 pub mod routing;
 pub mod security;
 pub mod seed;
 pub mod state;
+pub mod storage;
 pub mod stream;
 pub mod turnstile;
 pub mod util;
 pub mod web_push;
+pub mod workflow;
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -287,6 +291,10 @@ pub async fn init(cfg: Config) -> anyhow::Result<AppState> {
         cfg.google_oauth.clone(),
         &cfg.public_url,
     ));
+    let codes = Arc::new(codes::CodeRegistry::load(&db).await?);
+    let session_cache = Arc::new(security::SessionCache::new());
+    let storage: Arc<dyn storage::FileStorage> =
+        Arc::new(storage::LocalFileStorage::new(cfg.upload_dir.clone()));
     let (shutdown, _) = tokio::sync::watch::channel(false);
     Ok(AppState {
         db,
@@ -296,18 +304,25 @@ pub async fn init(cfg: Config) -> anyhow::Result<AppState> {
         routing: Arc::new(routing::RoutingState::default()),
         turnstile,
         google_oauth,
+        codes,
+        session_cache,
+        storage,
         events: stream::channel(),
         shutdown,
+        started_at: std::time::Instant::now(),
     })
 }
 
 async fn health(State(st): State<AppState>) -> (StatusCode, Json<Value>) {
+    let t0 = std::time::Instant::now();
     let db_ok = tokio::time::timeout(
         Duration::from_secs(2),
         sqlx::query("SELECT 1").execute(&st.db),
     )
     .await
     .is_ok_and(|r| r.is_ok());
+    let db_latency_ms = t0.elapsed().as_millis() as u64;
+    let uptime_secs = st.started_at.elapsed().as_secs();
     let status = if db_ok {
         StatusCode::OK
     } else {
@@ -315,9 +330,13 @@ async fn health(State(st): State<AppState>) -> (StatusCode, Json<Value>) {
     };
     (
         status,
-        Json(
-            json!({ "status": if db_ok { "ok" } else { "degraded" }, "db": db_ok, "version": env!("CARGO_PKG_VERSION") }),
-        ),
+        Json(json!({
+            "status": if db_ok { "ok" } else { "degraded" },
+            "db": db_ok,
+            "db_latency_ms": db_latency_ms,
+            "uptime_secs": uptime_secs,
+            "version": env!("CARGO_PKG_VERSION"),
+        })),
     )
 }
 
@@ -446,6 +465,8 @@ pub fn router(state: AppState) -> Router {
     let api = routes::api()
         .route("/stream", get(stream::handler))
         .route("/theme", get(routes::admin::get_public_theme))
+        .route("/codes", get(routes::admin::codes::get_public_codes))
+        .route("/features", get(routes::admin::codes::get_public_features))
         .route("/health", get(health))
         .fallback(api_not_found)
         .layer(from_fn_with_state(
@@ -466,8 +487,18 @@ pub fn router(state: AppState) -> Router {
     // asset paths return 404 (never 200 text/html).
     if let Some(dir) = &state.cfg.static_dir {
         app = app
-            .nest_service("/assets", ServeDir::new(dir.join("assets")))
-            .nest_service("/icons", ServeDir::new(dir.join("icons")))
+            .nest_service(
+                "/assets",
+                ServeDir::new(dir.join("assets"))
+                    .precompressed_br()
+                    .precompressed_gzip(),
+            )
+            .nest_service(
+                "/icons",
+                ServeDir::new(dir.join("icons"))
+                    .precompressed_br()
+                    .precompressed_gzip(),
+            )
             .route_service("/sw.js", ServeFile::new(dir.join("sw.js")))
             .route_service("/robots.txt", ServeFile::new(dir.join("robots.txt")))
             .route_service("/version.json", ServeFile::new(dir.join("version.json")))
@@ -499,7 +530,12 @@ pub fn router(state: AppState) -> Router {
                 "/third-party-licenses.txt",
                 ServeFile::new(dir.join("third-party-licenses.txt")),
             )
-            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
+            .fallback_service(
+                ServeDir::new(dir)
+                    .precompressed_br()
+                    .precompressed_gzip()
+                    .fallback(ServeFile::new(dir.join("index.html"))),
+            );
     }
 
     // Layers run bottom-up on the way in: request_id → trace → headers → compression → body limit → origin → rate limit.

@@ -197,7 +197,8 @@ pub(super) async fn verify(
     .fetch_optional(&mut *tx)
     .await?;
     let (member, amt) = share_row.ok_or(not_found(u.lang))?;
-    if payee != u.id || !u.can(Page::Settlements, Act::Update) {
+    if !(payee == u.id && u.can(Page::Settlements, Act::Update)) && !super::can_finance_override(&u)
+    {
         return Err(forbidden(u.lang, ErrorKey::OnlyPayeeCanVerify));
     }
     // A closed bill is final: confirming, asking for more info, or resetting a share

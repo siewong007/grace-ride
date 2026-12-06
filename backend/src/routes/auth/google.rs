@@ -422,7 +422,7 @@ pub(super) async fn google_callback(
     }
 
     if is_native {
-        if !matches!(row.purpose.as_str(), "login" | "link") {
+        if !matches!(row.purpose.as_str(), "login" | "link" | "password_reset") {
             return Ok(redirect_err(
                 jar,
                 NATIVE_GOOGLE_REDIRECT,
@@ -436,6 +436,7 @@ pub(super) async fn google_callback(
             google_sub: identity.sub,
             google_email: identity.email,
             nonce_hash: row.nonce_hash,
+            email_hint: row.email_hint,
         })
         .unwrap_or_default();
         let mut tx = st.db.begin().await?;
@@ -483,6 +484,8 @@ struct GoogleNativeChallenge {
     google_sub: String,
     google_email: String,
     nonce_hash: String,
+    #[serde(default)]
+    email_hint: String,
 }
 
 #[derive(Deserialize)]
@@ -829,6 +832,90 @@ pub(super) async fn google_native_exchange(
                 GoogleLoginOutcome::Error(key) => Err(bad(lang, key)),
             }
         }
+        "password_reset" => {
+            if !payload.email_hint.is_empty()
+                && !payload
+                    .email_hint
+                    .eq_ignore_ascii_case(&payload.google_email)
+            {
+                return Err(bad(lang, ErrorKey::GoogleEmailMismatch));
+            }
+            let linked: Option<(i64, String, String)> = sqlx::query_as(
+                "SELECT oa.user_id, u.email, u.status
+                 FROM oauth_accounts oa
+                 JOIN users u ON u.id = oa.user_id
+                 WHERE oa.provider = 'google' AND oa.provider_user_id = $1",
+            )
+            .bind(&payload.google_sub)
+            .fetch_optional(&st.db)
+            .await?;
+
+            if let Some((uid, user_email, status)) = linked {
+                if !matches!(status.as_str(), "active" | "pending") {
+                    return Err(forbidden(lang, ErrorKey::AuthDisabled));
+                }
+                if !user_email.eq_ignore_ascii_case(&payload.google_email) {
+                    return Err(bad(lang, ErrorKey::GoogleEmailMismatch));
+                }
+                let reset_token = random_token(48);
+                let mut tx = st.db.begin().await?;
+                sqlx::query("DELETE FROM password_reset_tokens WHERE user_id = $1")
+                    .bind(uid)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at)
+                     VALUES ($1, $2, $3, $4)",
+                )
+                .bind(hash_token(&reset_token))
+                .bind(uid)
+                .bind(in_minutes(15))
+                .bind(now())
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                audit(
+                    &st.db,
+                    Some(uid),
+                    "password.reset_verified",
+                    "user",
+                    Some(uid),
+                    "native",
+                )
+                .await;
+                let jar = jar.add(build_ephemeral_cookie(
+                    st.cfg.secure_cookies(),
+                    PW_RESET_COOKIE,
+                    PW_RESET_COOKIE_SECURE,
+                    reset_token,
+                    900,
+                ));
+                return Ok((jar, Json(json!({ "ok": true, "mode": "password_reset" }))));
+            }
+            let member: Option<(i64, String)> =
+                sqlx::query_as("SELECT id, status FROM users WHERE email = $1")
+                    .bind(&payload.google_email)
+                    .fetch_optional(&st.db)
+                    .await?;
+            match member {
+                Some((_, status)) if status == "disabled" => {
+                    Err(forbidden(lang, ErrorKey::AuthDisabled))
+                }
+                Some((uid, _)) => {
+                    audit(
+                        &st.db,
+                        None,
+                        "password.reset_denied",
+                        "user",
+                        Some(uid),
+                        "google account not verified",
+                    )
+                    .await;
+                    Err(bad(lang, ErrorKey::GoogleNotVerified))
+                }
+                None => Err(bad(lang, ErrorKey::GoogleNotMember)),
+            }
+        }
         _ => Err(bad(lang, ErrorKey::GoogleAuthFailed)),
     }
 }
@@ -1065,6 +1152,13 @@ pub(super) async fn google_unlink(
 ) -> AppResult<Json<Value>> {
     super::passkeys::require_recent_sign_in(&st, &u).await?;
     let mut tx = st.db.begin().await?;
+    super::ensure_other_sign_in_method(
+        &mut tx,
+        u.id,
+        u.lang,
+        super::RemovingFactor::OAuthProvider("google"),
+    )
+    .await?;
     sqlx::query("DELETE FROM oauth_accounts WHERE user_id = $1 AND provider = 'google'")
         .bind(u.id)
         .execute(&mut *tx)

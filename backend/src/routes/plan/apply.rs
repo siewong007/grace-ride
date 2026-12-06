@@ -82,6 +82,7 @@ async fn apply_plan_impl(
         i64,
         String,
         String,
+        String,
         Option<i64>,
         Option<i64>,
         Option<i64>,
@@ -91,7 +92,7 @@ async fn apply_plan_impl(
     );
     let target_draft: Option<TargetDraft> = if let Some(did) = req.draft_id {
         let row: Option<TargetDraft> = sqlx::query_as(
-            "SELECT d.id, d.status, d.visitors, d.submitted_by, d.created_by, d.updated_by,
+            "SELECT d.id, d.status, d.assignments::text, d.visitors::text, d.submitted_by, d.created_by, d.updated_by,
                     d.locked_by, lbu.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users lbu ON lbu.id = d.locked_by
@@ -111,7 +112,7 @@ async fn apply_plan_impl(
         Some(r)
     } else {
         sqlx::query_as(
-            "SELECT d.id, d.status, d.visitors, d.submitted_by, d.created_by, d.updated_by,
+            "SELECT d.id, d.status, d.assignments::text, d.visitors::text, d.submitted_by, d.created_by, d.updated_by,
                     d.locked_by, lbu.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users lbu ON lbu.id = d.locked_by
@@ -127,9 +128,9 @@ async fn apply_plan_impl(
     if let Some(ref td) = target_draft {
         super::drafts::assert_not_locked_by_other(
             u,
-            td.6,
-            td.7.as_deref(),
+            td.7,
             td.8.as_deref(),
+            td.9.as_deref(),
             &now(),
         )?;
     }
@@ -150,9 +151,15 @@ async fn apply_plan_impl(
         return Err(forbidden(u.lang, ErrorKey::OnlyTrafficLeadCanApprove));
     }
 
+    let draft_assignments_parsed: Vec<DraftEntry> = target_draft
+        .as_ref()
+        .map(|(_, _, assignments_raw, _, _, _, _, _, _, _)| {
+            serde_json::from_str(assignments_raw).unwrap_or_default()
+        })
+        .unwrap_or_default();
     let draft_visitors_parsed: Vec<DraftVisitorEntry> = target_draft
         .as_ref()
-        .map(|(_, _, visitors_raw, _, _, _, _, _, _)| {
+        .map(|(_, _, _, visitors_raw, _, _, _, _, _, _)| {
             serde_json::from_str(visitors_raw).unwrap_or_default()
         })
         .unwrap_or_default();
@@ -160,13 +167,20 @@ async fn apply_plan_impl(
     // Lock all potentially touched drivers in sorted order BEFORE reading rides/drivers/load
     // so concurrent driver_claim / staff_reassign transactions cannot race capacity checks.
     let mut prelock: HashSet<i64> = req.changes.iter().filter_map(|c| c.driver_id).collect();
+    for da in &draft_assignments_parsed {
+        if let Some(d) = da.driver_id {
+            prelock.insert(d);
+        }
+    }
     for dv in &draft_visitors_parsed {
         if let Some(d) = dv.driver_id {
             prelock.insert(d);
         }
     }
     let existing_assigned: Vec<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT driver_id FROM rides WHERE event_id = $1 AND driver_id IS NOT NULL",
+        "SELECT DISTINCT driver_id FROM rides WHERE event_id = $1 AND driver_id IS NOT NULL
+         UNION
+         SELECT DISTINCT driver_id FROM plan_visitors WHERE event_id = $1 AND driver_id IS NOT NULL",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -184,17 +198,51 @@ async fn apply_plan_impl(
     let rides = plan_rides_on(&mut *tx, id).await?;
     let by_id: HashMap<i64, &PlanRide> = rides.iter().map(|r| (r.id, r)).collect();
 
-    // Only real changes, each ride once.
-    let mut changes: BTreeMap<i64, &Change> = BTreeMap::new();
-    for c in &req.changes {
-        let r = by_id
-            .get(&c.ride_id)
-            .ok_or_else(|| conflict(u.lang, ErrorKey::RideStatusChanged))?;
-        if r.driver_id != c.from_driver_id {
-            return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
+    // Only real changes, each ride once. When approving a submitted draft that holds saved
+    // assignments, validate any caller-supplied changes against the draft and synthesize the
+    // authoritative diff from the stored draft snapshot so `changes: []` still applies it.
+    let mut owned_changes: Vec<Change> = Vec::new();
+    let mut changes: BTreeMap<i64, Change> = BTreeMap::new();
+    if is_approve_route && target_draft.is_some() && !draft_assignments_parsed.is_empty() {
+        let draft_map: HashMap<i64, Option<i64>> = draft_assignments_parsed
+            .iter()
+            .map(|e| (e.ride_id, e.driver_id))
+            .collect();
+        for c in &req.changes {
+            if let Some(&draft_driver) = draft_map.get(&c.ride_id) {
+                if c.driver_id != draft_driver {
+                    return Err(conflict(u.lang, ErrorKey::DraftNotEditable));
+                }
+            } else {
+                return Err(conflict(u.lang, ErrorKey::DraftNotEditable));
+            }
         }
-        if c.driver_id != r.driver_id {
+        for da in &draft_assignments_parsed {
+            let r = by_id
+                .get(&da.ride_id)
+                .ok_or_else(|| conflict(u.lang, ErrorKey::RideStatusChanged))?;
+            if da.driver_id != r.driver_id {
+                owned_changes.push(Change {
+                    ride_id: da.ride_id,
+                    from_driver_id: r.driver_id,
+                    driver_id: da.driver_id,
+                });
+            }
+        }
+        for c in owned_changes {
             changes.insert(c.ride_id, c);
+        }
+    } else {
+        for c in req.changes {
+            let r = by_id
+                .get(&c.ride_id)
+                .ok_or_else(|| conflict(u.lang, ErrorKey::RideStatusChanged))?;
+            if r.driver_id != c.from_driver_id {
+                return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
+            }
+            if c.driver_id != r.driver_id {
+                changes.insert(c.ride_id, c);
+            }
         }
     }
 
@@ -295,6 +343,15 @@ async fn apply_plan_impl(
                     .iter()
                     .filter(|r| (r.leg == "return") == is_ret && final_driver(r) == Some(*d))
                     .collect();
+                for mr in &mine {
+                    if !crate::routes::rides::assistance_compatible(
+                        &mr.assistance,
+                        dr.wheelchair_ok,
+                        dr.child_seat,
+                    ) {
+                        return Err(bad(u.lang, ErrorKey::InvalidAction));
+                    }
+                }
                 let in_prog_seats: i64 = in_prog_rows
                     .iter()
                     .filter(|(did, leg, _)| *did == *d && (leg == "return") == is_ret)
@@ -334,6 +391,7 @@ async fn apply_plan_impl(
     }
 
     // Apply all or nothing; each update re-checks the state the board saw.
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     let stamp = now();
     for c in changes.values() {
         let res = match c.driver_id {
@@ -362,12 +420,25 @@ async fn apply_plan_impl(
             return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
         }
     }
+    let assign_count = changes.values().filter(|c| c.driver_id.is_some()).count() as i64;
+    if assign_count > 0 {
+        sqlx::query(
+            "UPDATE users
+             SET traffic_marshal_assignments = traffic_marshal_assignments + $1
+             WHERE id = $2",
+        )
+        .bind(assign_count)
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     // Commit draft visitors and sync the approved draft snapshot if approving a draft.
     let mut visitor_audits: Vec<(&'static str, String)> = Vec::new();
     let approved_draft_info: Option<(i64, Option<i64>, Option<i64>)> = if let Some((
         did,
         _status,
+        _assignments_raw,
         visitors_raw,
         submitted_by,
         created_by,
@@ -546,7 +617,7 @@ async fn apply_plan_impl(
         sqlx::query(
             "UPDATE event_plan_drafts
                  SET status = 'approved',
-                     assignments = $1,
+                     assignments = $1::jsonb,
                      reviewed_by = $2,
                      reviewed_at = $3,
                      updated_by = $2,

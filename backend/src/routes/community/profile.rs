@@ -6,12 +6,14 @@ use axum::{
     response::IntoResponse,
     Json,
 };
+use axum_extra::extract::{cookie::Cookie, CookieJar};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::CurrentUser;
-use crate::error::{bad, forbidden, not_found, AppResult};
+use crate::auth::{CurrentUser, SESSION_COOKIE, SESSION_COOKIE_SECURE};
+use crate::error::{bad, conflict, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
+use crate::perms::{self, Act, Page};
 use crate::state::AppState;
 use crate::util::{audit, check_name, check_phone, now};
 
@@ -95,21 +97,53 @@ pub const GROKBOT_COLORS: &[&str] = &[
     "cream",
 ];
 
+/// Returns whether `raw` is a valid `<bg_color>` or `<bg_color>:<bg_shape>` (empty resets).
+pub(crate) fn is_valid_avatar_color(raw: &str) -> bool {
+    if raw.is_empty() {
+        return true;
+    }
+    let parts: Vec<&str> = raw.split(':').collect();
+    match parts.as_slice() {
+        [c] => AVATAR_COLORS.contains(c),
+        [c, sh] => (c.is_empty() || AVATAR_COLORS.contains(c)) && AVATAR_BG_SHAPES.contains(sh),
+        _ => false,
+    }
+}
+
+/// Returns whether `raw` is a valid avatar icon, Bloub mascot, or Grok Bot Studio token.
+pub(crate) fn is_valid_avatar_icon(raw: &str) -> bool {
+    if raw.is_empty() {
+        return true;
+    }
+    let parts: Vec<&str> = raw.split(':').collect();
+    match parts.as_slice() {
+        ["grokbot"] => true,
+        ["grokbot", sh, face, col] => {
+            GROKBOT_SHAPES.contains(sh)
+                && GROKBOT_FACES.contains(face)
+                && GROKBOT_COLORS.contains(col)
+        }
+        [ic] => AVATAR_ICONS.contains(ic),
+        [ic, sh] => AVATAR_ICONS.contains(ic) && !sh.is_empty() && AVATAR_SHAPES.contains(sh),
+        [ic, sh, fg] => {
+            AVATAR_ICONS.contains(ic)
+                && (sh.is_empty() || AVATAR_SHAPES.contains(sh))
+                && !fg.is_empty()
+                && AVATAR_COLORS.contains(fg)
+        }
+        _ => false,
+    }
+}
+
 /// Validates `<bg_color>` or `<bg_color>:<bg_shape>` ("" resets to default neutral circle).
 fn check_avatar_color(lang: crate::i18n::Lang, v: &Option<String>) -> AppResult<()> {
     let Some(raw) = v.as_deref() else {
         return Ok(());
     };
-    if raw.is_empty() {
-        return Ok(());
-    }
-    let parts: Vec<&str> = raw.split(':').collect();
-    match parts.as_slice() {
-        [c] if AVATAR_COLORS.contains(c) => Ok(()),
-        [c, sh] if (c.is_empty() || AVATAR_COLORS.contains(c)) && AVATAR_BG_SHAPES.contains(sh) => {
-            Ok(())
-        }
-        _ => Err(bad(lang, ErrorKey::InvalidAction)),
+    if is_valid_avatar_color(raw) {
+        Ok(())
+    } else {
+        Err(bad(lang, ErrorKey::InvalidAction))
     }
 }
 
@@ -119,32 +153,10 @@ fn check_avatar_icon(lang: crate::i18n::Lang, v: &Option<String>) -> AppResult<(
     let Some(raw) = v.as_deref() else {
         return Ok(());
     };
-    if raw.is_empty() {
-        return Ok(());
-    }
-    let parts: Vec<&str> = raw.split(':').collect();
-    match parts.as_slice() {
-        ["grokbot"] => Ok(()),
-        ["grokbot", sh, face, col]
-            if GROKBOT_SHAPES.contains(sh)
-                && GROKBOT_FACES.contains(face)
-                && GROKBOT_COLORS.contains(col) =>
-        {
-            Ok(())
-        }
-        [ic] if AVATAR_ICONS.contains(ic) => Ok(()),
-        [ic, sh] if AVATAR_ICONS.contains(ic) && !sh.is_empty() && AVATAR_SHAPES.contains(sh) => {
-            Ok(())
-        }
-        [ic, sh, fg]
-            if AVATAR_ICONS.contains(ic)
-                && (sh.is_empty() || AVATAR_SHAPES.contains(sh))
-                && !fg.is_empty()
-                && AVATAR_COLORS.contains(fg) =>
-        {
-            Ok(())
-        }
-        _ => Err(bad(lang, ErrorKey::InvalidAction)),
+    if is_valid_avatar_icon(raw) {
+        Ok(())
+    } else {
+        Err(bad(lang, ErrorKey::InvalidAction))
     }
 }
 
@@ -828,7 +840,7 @@ pub(super) async fn export_my_data(
         _,
         (String, String, String, i64, i64, i64, String),
     >(
-        "SELECT muted_categories, quiet_hours_start, quiet_hours_end, hide_lock_details,
+        "SELECT muted_categories::text, quiet_hours_start, quiet_hours_end, hide_lock_details,
                 driver_remind_mins, telegram_blocked, updated_at
          FROM user_notification_prefs WHERE user_id = $1",
     )
@@ -907,4 +919,184 @@ pub(super) async fn export_my_data(
         HeaderValue::from_static("attachment; filename=\"graceride-my-data.json\""),
     );
     Ok((headers, Json(payload)))
+}
+
+#[derive(Deserialize)]
+pub struct ErasureRequest {
+    pub reason: Option<String>,
+    pub deactivate_now: Option<bool>,
+}
+
+/// PDPA self-service erasure / account deactivation request (`POST /api/me/erasure-request`).
+/// Records an audit trail entry, notifies member admins, and optionally deactivates the account immediately.
+pub async fn request_erasure(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    u: CurrentUser,
+    Json(req): Json<ErasureRequest>,
+) -> AppResult<(CookieJar, Json<Value>)> {
+    let reason: String = req
+        .reason
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(500)
+        .collect();
+    let deactivate = req.deactivate_now.unwrap_or(false);
+
+    let out_jar = if deactivate {
+        let mut tx = st.db.begin().await?;
+        let caller_row: Option<(String, String)> =
+            sqlx::query_as("SELECT roles, status FROM users WHERE id = $1 FOR UPDATE")
+                .bind(u.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some((caller_roles_raw, _caller_status)) = caller_row else {
+            return Err(not_found(u.lang));
+        };
+        let caller_roles = perms::parse_roles(&caller_roles_raw);
+        let caller_perms = perms::for_roles(&mut *tx, &caller_roles).await?;
+        let caller_is_admin = caller_perms.has(Page::AdminMembers, Act::Update)
+            || caller_perms.has(Page::AdminRoles, Act::Update)
+            || caller_roles.iter().any(|r| r == perms::SUPERADMIN_ROLE);
+
+        if caller_is_admin {
+            let other_active: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT id, roles FROM users WHERE id <> $1 AND status = 'active' FOR UPDATE",
+            )
+            .bind(u.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut has_other_admin = false;
+            for (_, raw_roles) in other_active {
+                let parsed = perms::parse_roles(&raw_roles);
+                if parsed.iter().any(|r| r == perms::SUPERADMIN_ROLE) {
+                    has_other_admin = true;
+                    break;
+                }
+                let p = perms::for_roles(&mut *tx, &parsed).await?;
+                if p.has(Page::AdminMembers, Act::Update) || p.has(Page::AdminRoles, Act::Update) {
+                    has_other_admin = true;
+                    break;
+                }
+            }
+            if !has_other_admin {
+                return Err(conflict(u.lang, ErrorKey::LastActiveAdmin));
+            }
+        }
+
+        sqlx::query(
+            "UPDATE users
+             SET status = 'disabled', calendar_token_hash = NULL, telegram_chat_id = ''
+             WHERE id = $1",
+        )
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+        for q in [
+            "DELETE FROM sessions WHERE user_id = $1",
+            "DELETE FROM auth_challenges WHERE user_id = $1",
+            "DELETE FROM password_reset_tokens WHERE user_id = $1",
+            "DELETE FROM oauth_states WHERE user_id = $1",
+            "DELETE FROM telegram_link_tokens WHERE user_id = $1",
+            "DELETE FROM push_subscriptions WHERE user_id = $1",
+            "DELETE FROM mobile_push_tokens WHERE user_id = $1",
+        ] {
+            sqlx::query(q).bind(u.id).execute(&mut *tx).await?;
+        }
+
+        crate::workflow::set_tx_actor_context(
+            &mut tx,
+            Some(u.id),
+            Some("会员提交账号删除请求并停用 / Member requested deactivation"),
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE rides
+             SET status = 'pending_driver', driver_id = NULL, trip_id = NULL,
+                 needs_attention = CASE WHEN status IN ('confirmed','pending_driver_confirm') THEN 1 ELSE 0 END,
+                 attention_reason = '原司机已提交账号停用请求，需重新安排',
+                 updated_at = $2
+             WHERE driver_id = $1
+               AND status IN ('pending_passenger','pending_approval','pending_driver_confirm','confirmed')",
+        )
+        .bind(u.id)
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        crate::stream::revoke_user(u.id);
+
+        jar.remove(Cookie::build(SESSION_COOKIE).path("/").build())
+            .remove(
+                Cookie::build(SESSION_COOKIE_SECURE)
+                    .path("/")
+                    .secure(true)
+                    .build(),
+            )
+    } else {
+        jar
+    };
+
+    let detail = if reason.is_empty() {
+        format!("deactivate_now={deactivate}")
+    } else {
+        format!("deactivate_now={deactivate}; reason={reason}")
+    };
+    audit(
+        &st.db,
+        Some(u.id),
+        "pdpa.erasure_request",
+        "user",
+        Some(u.id),
+        &detail,
+    )
+    .await;
+
+    let (zh_title, en_title) = if deactivate {
+        (
+            "会员请求删除数据并已停用账号",
+            "Member requested erasure and deactivated account",
+        )
+    } else {
+        (
+            "会员提交个人数据删除请求",
+            "Member submitted PDPA erasure request",
+        )
+    };
+    let zh_body = format!(
+        "{}（#{}）提交了删除/注销请求{}",
+        u.name,
+        u.id,
+        if reason.is_empty() {
+            String::new()
+        } else {
+            format!("：{reason}")
+        }
+    );
+    let en_body = format!(
+        "{} (#{}) requested account/data erasure{}",
+        u.name,
+        u.id,
+        if reason.is_empty() {
+            String::new()
+        } else {
+            format!(": {reason}")
+        }
+    );
+    crate::util::notify_perm(
+        &st.db,
+        Page::AdminMembers,
+        Act::Update,
+        (zh_title, en_title),
+        (&zh_body, &en_body),
+        "/admin/members",
+    )
+    .await;
+
+    Ok((
+        out_jar,
+        Json(json!({ "ok": true, "deactivated": deactivate })),
+    ))
 }

@@ -251,8 +251,9 @@ pub(super) async fn start(
     Json(req): Json<Start>,
 ) -> AppResult<Json<Value>> {
     let token_hash = hash_token(&req.token);
-    let mut tx = transaction(&st).await?;
-    let (reset, recipient) = valid_reset(&mut tx, &token_hash, language(&headers)).await?;
+    let lang = language(&headers);
+    let mut tx = st.db.begin().await?;
+    let (reset, recipient) = valid_reset(&mut tx, &token_hash, lang).await?;
     let uuid = uuid::Uuid::parse_str(&recipient.webauthn_uuid).map_err(anyhow::Error::from)?;
     let (options, registration) = st
         .webauthn
@@ -306,6 +307,10 @@ pub(super) async fn finish(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM biometric_credentials WHERE user_id=$1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("INSERT INTO passkeys (user_id, cred_id, passkey, label) VALUES ($1,$2,$3,$4)")
         .bind(user_id)
         .bind(serde_json::to_string(key.cred_id()).map_err(anyhow::Error::from)?)
@@ -325,6 +330,7 @@ pub(super) async fn finish(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    st.session_cache.invalidate_user(user_id);
     audit_many(
         &mut *tx,
         Some(user_id),

@@ -31,7 +31,7 @@ pub(in crate::routes::admin) async fn events_report(
 
     let kind = q.kind.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Some(k) = kind {
-        if !crate::routes::events::KINDS.contains(&k) {
+        if !st.codes.is_active_code("event_kind", k).await {
             return Err(bad(u.lang, ErrorKey::InvalidAction));
         }
     }

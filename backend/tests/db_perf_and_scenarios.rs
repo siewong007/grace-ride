@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use axum::http::{header, Method, StatusCode};
 use grace_ride::seed::{
-    seed_edge, seed_reset, seed_scale, seed_scenarios, seed_scenarios_with_uploads, seed_verify,
-    EDGE_BATCH, SCENARIO_BATCH,
+    seed_edge, seed_full, seed_reset, seed_scale, seed_scenarios, seed_scenarios_with_uploads,
+    seed_verify, EDGE_BATCH, SCENARIO_BATCH,
 };
 use serde_json::{json, Value};
 
@@ -571,6 +571,218 @@ async fn seed_scenarios_idempotency_api_smoke_reset_verify() {
     seed_scenarios_with_uploads(&st.db, Some(&st.cfg.upload_dir))
         .await
         .unwrap();
+    seed_verify(&st.db).await.unwrap();
+}
+
+#[tokio::test]
+async fn seed_full_reaches_every_feature_surface() {
+    let (app, st) = common::setup().await;
+    // Run seed_full twice to verify end-to-end idempotency across core + edge + scenarios.
+    seed_full(&st.db, Some(&st.cfg.upload_dir), 0)
+        .await
+        .unwrap();
+    let report = seed_full(&st.db, Some(&st.cfg.upload_dir), 0)
+        .await
+        .unwrap();
+    st.codes.reload(&st.db).await.unwrap();
+    assert_eq!(report.unvalidated_constraints, 0);
+    assert_eq!(report.role_sync_drift, 0);
+    assert_eq!(report.orphan_trips, 0);
+    assert_eq!(report.trip_summary_drift, 0);
+    assert_eq!(report.invalid_avatars, 0);
+    assert_eq!(report.invalid_badge_keys, 0);
+    assert_eq!(report.reimbursement_sod_violations, 0);
+    assert_eq!(report.payout_batch_dual_control_violations, 0);
+    assert_eq!(report.multiple_active_vehicles, 0);
+    assert!(
+        report.sequence_lags.is_empty(),
+        "{:?}",
+        report.sequence_lags
+    );
+
+    let super_cookie = common::login_mfa(&st, "scen.superadmin@example.org", true).await;
+    let tm_cookie = common::login_mfa(&st, "scen.trafficmember@example.org", true).await;
+    let cell_cookie = common::login_mfa(&st, "scen.cellleader@example.org", true).await;
+    let elder_cookie = common::login(&st, "scen.elder@example.org").await;
+    let driver_cookie = common::login(&st, "scen.carpool@example.org").await;
+    let lead_cookie = common::login_mfa(&st, "scen.trafficlead@example.org", true).await;
+    let terms_v3_cookie = common::login(&st, "scen.termsv3@example.org").await;
+
+    // 1. Code Setup & Feature Flags
+    let codes = common::call(&app, Method::GET, "/api/codes", None, None).await;
+    assert_eq!(codes.status, StatusCode::OK);
+    let event_kinds = codes.json["items"]["event_kind"].as_array().unwrap();
+    assert!(event_kinds.iter().any(|c| c["code"] == "fellowship"));
+    let feats = common::call(&app, Method::GET, "/api/features", None, None).await;
+    assert_eq!(feats.status, StatusCode::OK);
+
+    // 2. Workflow transitions, multi-step entity_status_history, temporal area_fare_history, first-class trips
+    let wf = common::call(
+        &app,
+        Method::GET,
+        "/api/admin/workflow/transitions",
+        Some(&super_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(wf.status, StatusCode::OK);
+    assert!(!wf.json["transitions"].as_array().unwrap().is_empty());
+
+    let hist = common::call(
+        &app,
+        Method::GET,
+        "/api/admin/workflow/history/ride/91021",
+        Some(&super_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(hist.status, StatusCode::OK, "{}", hist.json);
+    assert_eq!(hist.json["history"].as_array().unwrap().len(), 6);
+
+    let fhist = common::call(
+        &app,
+        Method::GET,
+        "/api/admin/settings/fares/history?area_a_id=1&area_b_id=2",
+        Some(&super_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(fhist.status, StatusCode::OK, "{}", fhist.json);
+    assert_eq!(fhist.json["history"].as_array().unwrap().len(), 3);
+
+    let trip = common::call(
+        &app,
+        Method::GET,
+        "/api/trips/91001",
+        Some(&elder_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(trip.status, StatusCode::OK, "{}", trip.json);
+    assert_eq!(trip.json["leg"], "outbound");
+    assert_eq!(trip.json["status"], "planned");
+    assert!(trip.json["estimated_km"].as_f64().is_some());
+
+    // 3. Terms v3 -> 403 TERMS_REQUIRED gate; 14th role traffic_member & cell_leader unmatched-24h
+    let terms_blocked = common::call(
+        &app,
+        Method::GET,
+        "/api/rides",
+        Some(&terms_v3_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(terms_blocked.status, StatusCode::FORBIDDEN);
+    assert_eq!(terms_blocked.json["code"], "TERMS_REQUIRED");
+
+    let me_tm = common::call(&app, Method::GET, "/api/auth/me", Some(&tm_cookie), None).await;
+    assert_eq!(me_tm.status, StatusCode::OK);
+
+    let unm_super = common::call(
+        &app,
+        Method::GET,
+        "/api/admin/traffic/unmatched-24h",
+        Some(&super_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(unm_super.status, StatusCode::OK, "{}", unm_super.json);
+    assert!(unm_super.json["total"].as_i64().unwrap() >= 1);
+
+    let unm_cell = common::call(
+        &app,
+        Method::GET,
+        "/api/admin/traffic/unmatched-24h",
+        Some(&cell_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(unm_cell.status, StatusCode::OK, "{}", unm_cell.json);
+    assert!(unm_cell.json["total"].as_i64().unwrap() >= 1);
+
+    // 4. Live ICS calendar, visitor pass, caregiver today link, materialized edge file
+    let (cal_st, _cal_hdr, cal_body) = common::call_raw(
+        &app,
+        Method::GET,
+        "/api/calendar/scen-cal-token-91009-0001.ics",
+        None,
+    )
+    .await;
+    assert_eq!(cal_st, StatusCode::OK, "{cal_body}");
+    assert!(cal_body.contains("BEGIN:VCALENDAR"));
+
+    let visit = common::call(
+        &app,
+        Method::GET,
+        "/api/visit/scen-visit-pass-open-91001-000000000000000000000",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(visit.status, StatusCode::OK, "{}", visit.json);
+
+    let care = common::call(
+        &app,
+        Method::GET,
+        "/api/care/scen-caregiver-today-91003",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(care.status, StatusCode::OK, "{}", care.json);
+
+    let (ef_st, _ef_hdr, ef_body) =
+        common::call_raw(&app, Method::GET, "/api/files/20001", Some(&super_cookie)).await;
+    assert_eq!(ef_st, StatusCode::OK);
+    assert!(ef_body.contains("PNG"));
+
+    // 5. Personal reports & badges (earned across member, driver, traffic_lead) & all 4 staff reports
+    for cookie in [&elder_cookie, &driver_cookie, &lead_cookie] {
+        let rep = common::call(
+            &app,
+            Method::GET,
+            "/api/reports/monthly",
+            Some(cookie),
+            None,
+        )
+        .await;
+        assert_eq!(rep.status, StatusCode::OK, "{}", rep.json);
+        let badges = common::call(&app, Method::GET, "/api/badges", Some(cookie), None).await;
+        assert_eq!(badges.status, StatusCode::OK, "{}", badges.json);
+        let earned_count = badges
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|b| b["earned"] == true)
+            .count();
+        assert!(
+            earned_count >= 1,
+            "expected earned badge in {}",
+            badges.json
+        );
+    }
+
+    for path in [
+        "/api/admin/reports/overview",
+        "/api/admin/reports/events",
+        "/api/admin/reports/demand",
+        "/api/admin/reports/finance",
+    ] {
+        let r = common::call(&app, Method::GET, path, Some(&super_cookie), None).await;
+        assert_eq!(r.status, StatusCode::OK, "GET {path}: {}", r.json);
+    }
+
+    // 6. Reset non-core batches -> cleans scenario/edge users & unused custom codes cleanly
+    seed_reset(&st.db, false).await.unwrap();
+    let custom_left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM code_items
+         WHERE (group_key, code) IN (('event_kind','fellowship'),('event_kind','legacy_retreat'),('vehicle_type','mpv'),('ride_assistance','walker'))",
+    )
+    .fetch_one(&st.db)
+    .await
+    .unwrap();
+    assert_eq!(custom_left, 0);
     seed_verify(&st.db).await.unwrap();
 }
 

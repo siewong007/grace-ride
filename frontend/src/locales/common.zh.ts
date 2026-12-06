@@ -104,4 +104,6 @@ export default {
     retry: '重新验证',
     required: '请先完成安全验证。',
   },
+  statusHistory: '状态变更记录',
+  noStatusHistory: '暂无状态记录',
 };

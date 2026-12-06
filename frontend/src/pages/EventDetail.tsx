@@ -19,6 +19,7 @@ import {
 import { downloadIcs } from '../calendar';
 import { post, useApi } from '../api';
 import { useAuth } from '../auth';
+import { useFeatures } from '../codes';
 import type { Ride } from '../components/RideCard';
 import {
   Button,
@@ -63,6 +64,10 @@ export default function EventDetail() {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const { can, me } = useAuth();
+  const { isEnabled } = useFeatures();
+  const allowProxy = isEnabled('feature.proxy_riders');
+  const allowVisitorPasses = isEnabled('feature.visitor_passes');
+  const allowPostEventReimb = isEnabled('feature.post_event_reimb');
   // Planning the whole event's transport needs its own permission (the server checks too).
   const isStaff = can('admin_plan');
   const { data: e, error, reload, setData } = useApi<EventFull>(id ? `/events/${id}` : null);
@@ -475,7 +480,7 @@ export default function EventDetail() {
 
             {hasTransport ? (
               <div className="btn-row">
-                {can('rides', 'create') && (
+                {allowProxy && can('rides', 'create') && (
                   <Button variant="ghost" size="sm" to={`/rides/new?event=${e.id}&proxy=1`} icon={<Users size={16} />}>
                     {t('bookForFamily')}
                   </Button>
@@ -643,7 +648,7 @@ export default function EventDetail() {
       </section>
 
       {/* 3. Bringing a visitor */}
-      {open && (going || e.can_manage) && can('rides', 'create') && <VisitorInvites event={e} />}
+      {allowVisitorPasses && open && (going || e.can_manage) && can('rides', 'create') && <VisitorInvites event={e} />}
     </div>
   );
 
@@ -795,7 +800,7 @@ export default function EventDetail() {
           {/* Event Actions & Settlements */}
           <div className="divider" />
           <h4>{t('afterEvent')}</h4>
-          {((e.created_by?.id === me?.id && can('events', 'update')) || can('admin_events') || can('admin_plan') || can('admin_rides')) && (
+          {allowPostEventReimb && ((e.created_by?.id === me?.id && can('events', 'update')) || can('admin_events') || can('admin_plan') || can('admin_rides')) && (
             <Button
               variant="secondary"
               block

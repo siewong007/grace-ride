@@ -1,10 +1,12 @@
-import { FormEvent, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { Download, FileSpreadsheet, History, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { del, put, useApi } from '../../api';
 import { useAuth } from '../../auth';
+import { fmtDateTime } from '../../format';
 import { Button, Card, CardSkeleton, EmptyState, ErrorBox, Pill, useAction, useConfirm } from '../../components/ui';
-import { buildFaresCsv, buildFaresXlsx, triggerBlobDownload } from '../../fareSheet';
+import { buildFaresCsv, buildFaresXlsxAsync, triggerBlobDownload } from '../../fareSheet';
+import { ensureAdminWasm } from '../../wasm/admin';
 import FareImportModal from './FareImportModal';
 
 export interface FareArea {
@@ -70,14 +72,30 @@ export default function AreaFares() {
   const [viewMode, setViewMode] = useState<'list' | 'matrix'>('list');
   const [matrixPair, setMatrixPair] = useState<{ from: FareArea; to: FareArea } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  useEffect(() => {
+    void ensureAdminWasm().catch(() => undefined);
+  }, []);
+  const fareHistory = useApi<{
+    history: {
+      id: number;
+      area_a_name: string;
+      area_b_name: string;
+      amount_cents: number;
+      effective_from: string;
+      effective_to: string | null;
+      changed_by_name?: string | null;
+    }[];
+  }>(historyOpen ? '/admin/settings/fares/history' : null);
   const from = open.find((a) => a.id === picked) ?? open[0];
 
   const unsetFor = (a: FareArea) => open.filter((b) => !byPair.has(pairKey(a.id, b.id))).length;
   const { set, total } = fareCoverage(open, fares.data?.fares ?? []);
   const coveragePercent = total > 0 ? Math.round((set / total) * 100) : 0;
 
-  const handleExportXlsx = () => {
-    const bytes = buildFaresXlsx(areasApi.data ?? [], fares.data?.fares ?? [], {
+  const handleExportXlsx = async () => {
+    const bytes = await buildFaresXlsxAsync(areasApi.data ?? [], fares.data?.fares ?? [], {
       sheetName: t('fares.sheetNameExport'),
       originLabel: t('fares.matrixOrigin'),
     });
@@ -307,6 +325,45 @@ export default function AreaFares() {
           onDownloadCsv={handleExportCsv}
         />
       )}
+      <div className="stack-xs" style={{ marginTop: '0.75rem', borderTop: '1px solid var(--border-soft)', paddingTop: '0.75rem' }}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          icon={<History size={15} />}
+          onClick={() => setHistoryOpen((v) => !v)}
+        >
+          {historyOpen
+            ? t('fares.hideHistory', { defaultValue: 'Hide fare history' })
+            : t('fares.viewHistory', { defaultValue: 'Fare change history' })}
+        </Button>
+        {historyOpen && (
+          <div className="stack-xs">
+            {fareHistory.loading && <CardSkeleton count={1} />}
+            {fareHistory.error && <ErrorBox error={fareHistory.error} onRetry={fareHistory.reload} />}
+            {(fareHistory.data?.history ?? []).length === 0 && !fareHistory.loading && (
+              <p className="muted tiny no-margin">
+                {t('fares.noHistory', { defaultValue: 'No historical fare changes recorded.' })}
+              </p>
+            )}
+            {(fareHistory.data?.history ?? []).map((h) => (
+              <div key={h.id} className="row between wrap gap-xs small">
+                <div>
+                  <strong>
+                    {h.area_a_name} ↔ {h.area_b_name}
+                  </strong>{' '}
+                  · RM {toRm(h.amount_cents)}
+                  {h.changed_by_name && <span className="muted"> · {h.changed_by_name}</span>}
+                </div>
+                <span className="muted tiny">
+                  {fmtDateTime(h.effective_from)}
+                  {h.effective_to ? ` → ${fmtDateTime(h.effective_to)}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </Card>
   );
 }

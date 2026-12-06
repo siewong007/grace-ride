@@ -49,7 +49,7 @@ export default function Report() {
   const [exportErr, setExportErr] = useState<string | null>(null);
   const [y, m] = month.split('-').map(Number);
   const params = new URLSearchParams({ month, range, type });
-  const { data: r, error } = useApi<MonthReport>(
+  const { data: r, error, reload } = useApi<MonthReport>(
     `/reports/monthly?${params.toString()}`,
   );
   // Driving figures mean nothing to a member who has never driven: show them to drivers only.
@@ -309,10 +309,10 @@ export default function Report() {
           )}
         </Card>
 
-        <ErrorBox error={error || exportErr} />
+        <ErrorBox error={error || exportErr} onRetry={!r && error ? reload : undefined} />
 
         {!r ? (
-          <Spinner />
+          error ? null : <Spinner />
         ) : (
           <>
             {/* Stat tiles using standard Stat component */}

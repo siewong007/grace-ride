@@ -48,6 +48,10 @@ data class LoginUiState(
     val googleEnabled: Boolean = false,
     val googleTotpChallengeId: String? = null,
     val googleTotpRequired: Boolean = false,
+    val googleResetPasswordOpen: Boolean = false,
+    val googleResetEmail: String? = null,
+    val googleResetError: String? = null,
+    val googleResetDoneMessage: Int? = null,
     val recoveryOpen: Boolean = false,
     val recoveryEmail: String = "",
     val recoveryReason: String = "",
@@ -570,8 +574,25 @@ class LoginViewModel(
     }
 
     fun startGoogleSignIn(context: Context) {
+        startGoogleOAuthFlow(context, forPasswordReset = false, turnstileToken = null)
+    }
+
+    fun startGooglePasswordReset(context: Context, turnstileToken: String? = null) {
+        startGoogleOAuthFlow(context, forPasswordReset = true, turnstileToken = turnstileToken)
+    }
+
+    private fun startGoogleOAuthFlow(context: Context, forPasswordReset: Boolean, turnstileToken: String?) {
         if (_state.value.signingIn) return
         val hintEmail = _state.value.email.trim().takeIf { it.contains('@') }
+        if (forPasswordReset && _state.value.turnstileEnabled && turnstileToken.isNullOrBlank()) {
+            _state.value = _state.value.copy(
+                error = null,
+                errorRes = null,
+                turnstilePrompted = true,
+                turnstileAction = "password_reset",
+            )
+            return
+        }
         _state.value = _state.value.copy(
             signingIn = true,
             error = null,
@@ -579,20 +600,33 @@ class LoginViewModel(
             noPasskeyHint = false,
             googleTotpRequired = false,
             googleTotpChallengeId = null,
+            googleResetDoneMessage = null,
+            turnstilePrompted = false,
         )
         viewModelScope.launch {
             try {
-                val resp = container.auth.startNativeGoogleLogin(email = hintEmail)
+                val resp = if (forPasswordReset) {
+                    container.auth.startNativeGooglePasswordReset(email = hintEmail, turnstileToken = turnstileToken)
+                } else {
+                    container.auth.startNativeGoogleLogin(email = hintEmail)
+                }
                 if (resp.url.isBlank()) {
                     _state.value = _state.value.copy(errorRes = R.string.google_err_failed)
                 } else {
                     org.pjstatecm.graceride.ui.openInWebApp(context, resp.url)
                 }
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(
-                    error = googleErrorResForCode(e.code)?.let { null } ?: e.message,
-                    errorRes = googleErrorResForCode(e.code),
-                )
+                if (forPasswordReset && e.code == "TURNSTILE_REQUIRED" && turnstileToken.isNullOrBlank() && fetchTurnstileConfig()) {
+                    _state.value = _state.value.copy(
+                        turnstilePrompted = true,
+                        turnstileAction = "password_reset",
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        error = googleErrorResForCode(e.code)?.let { null } ?: e.message,
+                        errorRes = googleErrorResForCode(e.code),
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -604,6 +638,37 @@ class LoginViewModel(
                 _state.value = _state.value.copy(signingIn = false)
             }
         }
+    }
+
+    fun submitGooglePasswordReset(newPassword: String) {
+        if (_state.value.signingIn) return
+        _state.value = _state.value.copy(signingIn = true, googleResetError = null)
+        viewModelScope.launch {
+            try {
+                container.auth.passwordResetComplete(newPassword)
+                _state.value = _state.value.copy(
+                    signingIn = false,
+                    googleResetPasswordOpen = false,
+                    googleResetEmail = null,
+                    googleResetError = null,
+                    googleResetDoneMessage = R.string.login_google_reset_done,
+                )
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(signingIn = false, googleResetError = e.message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(signingIn = false, googleResetError = e.message)
+            }
+        }
+    }
+
+    fun cancelGooglePasswordReset() {
+        _state.value = _state.value.copy(
+            googleResetPasswordOpen = false,
+            googleResetEmail = null,
+            googleResetError = null,
+        )
     }
 
     fun handleGoogleCallback(exchange: String?, errorCode: String?) {
@@ -623,7 +688,18 @@ class LoginViewModel(
         viewModelScope.launch {
             try {
                 val res = container.auth.exchangeNativeGoogle(cleanExchange)
-                if (res.mfaRequired) {
+                if (res.mode == "password_reset") {
+                    val status = runCatching { container.auth.passwordResetStatus() }.getOrNull()
+                    if (status?.valid == true) {
+                        _state.value = _state.value.copy(
+                            googleResetPasswordOpen = true,
+                            googleResetEmail = status.email,
+                            googleResetError = null,
+                        )
+                    } else {
+                        _state.value = _state.value.copy(errorRes = R.string.google_err_failed)
+                    }
+                } else if (res.mfaRequired) {
                     _state.value = _state.value.copy(
                         googleTotpRequired = true,
                         googleTotpChallengeId = res.challengeId,

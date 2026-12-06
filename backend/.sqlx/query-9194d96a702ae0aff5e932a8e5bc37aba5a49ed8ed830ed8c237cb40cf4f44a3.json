@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rollout_group_ids::text AS \"rollout_group_ids!\" FROM feature_flags WHERE flag_key = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rollout_group_ids!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9194d96a702ae0aff5e932a8e5bc37aba5a49ed8ed830ed8c237cb40cf4f44a3"
+}

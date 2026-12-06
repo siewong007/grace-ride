@@ -37,7 +37,7 @@ pub const SIMULATED_TOTP_SECRET: &str = "MFRGGZDF73DGXYP3";
 
 pub use bootstrap::run;
 pub use cli::run_cli;
-pub use edge::seed_edge;
+pub use edge::{seed_edge, seed_edge_with_uploads};
 pub use helpers::{analyze_current_schema, sync_identity_sequences};
 pub use scale::{seed_full, seed_reset, seed_scale};
 pub use scenarios::{seed_scenarios, seed_scenarios_with_uploads};

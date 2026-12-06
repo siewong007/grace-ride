@@ -5,8 +5,8 @@ import Observation
 @Observable
 public final class HomeViewModel {
     private let container: AppContainer
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
 
     public private(set) var loading: Bool = true
     public private(set) var refreshing: Bool = false
@@ -26,24 +26,19 @@ public final class HomeViewModel {
     public init(container: AppContainer, startObservers: Bool = true) {
         self.container = container
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.refresh()
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func loadInitial() async {
@@ -54,14 +49,14 @@ public final class HomeViewModel {
         await load(first: false)
     }
 
-    private struct SectionResult<T> {
+    private struct SectionResult<T: Sendable>: Sendable {
         let data: T
         let ok: Bool
         let offline: Bool
         let error: String?
     }
 
-    private func fetchSection<T>(_ allowed: Bool, fallback: T, _ block: () async throws -> T) async -> SectionResult<T> {
+    private func fetchSection<T: Sendable>(_ allowed: Bool, fallback: T, _ block: () async throws -> T) async -> SectionResult<T> {
         guard allowed else {
             return SectionResult(data: fallback, ok: false, offline: false, error: nil)
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-public final class EventsRepository: @unchecked Sendable {
+public final class EventsRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 
@@ -14,6 +14,7 @@ public final class EventsRepository: @unchecked Sendable {
         try await api.events(scope: "managing", hideDrafts: hideDrafts ? true : nil, passive: false)
     }
     public func detail(id: Int64) async throws -> EventItem { try await api.event(id: id) }
+    public func signups(id: Int64) async throws -> [EventSignupDto] { try await api.eventSignups(id: id) }
     public func signup(id: Int64, needRide: Bool, offerDrive: Bool, asGroupId: Int64?, offerSeats: Int? = nil) async throws -> OkResponse {
         try await api.signup(id: id, SignupReq(
             needRide: needRide,
@@ -40,7 +41,7 @@ public final class EventsRepository: @unchecked Sendable {
     }
 }
 
-public final class SharesRepository: @unchecked Sendable {
+public final class SharesRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 
@@ -64,7 +65,7 @@ public final class SharesRepository: @unchecked Sendable {
     }
 }
 
-public final class CommunityRepository: @unchecked Sendable {
+public final class CommunityRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 

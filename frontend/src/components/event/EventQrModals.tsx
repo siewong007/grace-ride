@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import QRCode from 'qrcode';
+import { encodeQrSvgDataUrl } from '../../wasm/qr';
 import { Copy, Maximize2, Minimize2, RefreshCw, Share2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { post, useApi } from '../../api';
@@ -38,13 +38,17 @@ export function AttendanceQrModal({
   }`;
 
   useEffect(() => {
-    QRCode.toDataURL(checkinUrl, {
-      margin: 1,
-      width: 280,
-      errorCorrectionLevel: 'M',
-    })
-      .then(setQrUrl)
-      .catch(() => setQrUrl(null));
+    let live = true;
+    encodeQrSvgDataUrl(checkinUrl, 1)
+      .then((u) => {
+        if (live) setQrUrl(u);
+      })
+      .catch(() => {
+        if (live) setQrUrl(null);
+      });
+    return () => {
+      live = false;
+    };
   }, [checkinUrl]);
 
   const handleCopy = async () => {
@@ -211,9 +215,17 @@ export function MemberPassQrModal({
   useWakeLock(true);
 
   useEffect(() => {
-    QRCode.toDataURL(payload, { margin: 1, width: 240, errorCorrectionLevel: 'M' })
-      .then(setQrUrl)
-      .catch(() => setQrUrl(null));
+    let live = true;
+    encodeQrSvgDataUrl(payload, 1)
+      .then((u) => {
+        if (live) setQrUrl(u);
+      })
+      .catch(() => {
+        if (live) setQrUrl(null);
+      });
+    return () => {
+      live = false;
+    };
   }, [payload]);
 
   return (

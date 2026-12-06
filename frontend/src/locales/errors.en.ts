@@ -11,7 +11,8 @@ export default {
     "INVALID_DATE": "Invalid date format",
     "NO_PERMISSION": "You do not have permission to do this",
     "MFA_REQUIRED": "This feature requires a passkey or two-factor (2FA) login",
-    "TOO_MANY_REQUESTS": "Too many requests; please try again later"
+    "TOO_MANY_REQUESTS": "Too many requests; please try again later",
+    "FEATURE_DISABLED": "This feature is currently disabled"
   },
   "admin": {
     "CANNOT_DISABLE_SELF": "You cannot disable yourself or remove your own right to manage roles",
@@ -36,6 +37,7 @@ export default {
     "CANNOT_REMOVE_OWN_ROLE_ACCESS": "You cannot remove your own right to manage roles",
     "SUPERADMIN_ONLY": "Only a super admin can give the super admin role or change a super admin's account",
     "LAST_SUPERADMIN": "There must always be one active super admin",
+    "LAST_ACTIVE_ADMIN": "Cannot deactivate the last active admin account; assign another admin first",
     "ADMIN_APPOINTMENT_RESTRICTED": "Only the super admin, President or Vice-President can appoint or demote an administrator",
     "RANK_TOO_LOW": "You can only manage members and roles ranked below you",
     "CANNOT_GRANT_UNHELD_PERMISSION": "You can’t grant a permission you don’t hold yourself",
@@ -82,6 +84,7 @@ export default {
     "TERMS_REQUIRED": "Please read the terms and opt in before continuing.",
     "SESSION_LOCKED": "Screen is locked. Verify your identity to continue.",
     "UNLOCK_METHOD_REQUIRED": "Provide a passkey, two-factor code, or backup code to unlock.",
+    "CANNOT_DELETE_LAST_SIGN_IN_METHOD": "Set a password or add another sign-in method before removing your last remaining passkey, biometric, or Google link.",
     "TURNSTILE_REQUIRED": "Please complete the human verification check before continuing",
     "TURNSTILE_FAILED": "Human verification failed or expired; please try again",
     "GOOGLE_NOT_CONFIGURED": "Google sign-in is not configured on this server.",
@@ -163,6 +166,7 @@ export default {
     "START_TRIP_FIRST": "Start the trip first",
     "PASSENGER_ALREADY_PICKED_UP": "The passenger has been picked up and can't be marked as a no-show",
     "NO_SHOW_TOO_EARLY": "Pickup time has not passed yet; start the trip and wait for the passenger before recording a no-show",
+    "RIDE_START_TOO_EARLY": "This ride is more than 48 hours away and cannot be started yet.",
     "INVALID_LOCATION": "Invalid location",
     "MAX_LIVE_DRIVERS_REACHED": "There are already {live} drivers on trips (limit {limit}); try again later or contact transport staff.",
     "RIDE_STATUS_CHANGED": "Ride status has changed, please refresh",

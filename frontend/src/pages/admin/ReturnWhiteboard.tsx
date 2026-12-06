@@ -1,9 +1,11 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { Button, Modal, useToast } from '../../components/ui';
 import { fmtDateTime, useFormatT } from '../../format';
+import { createPdfWriter } from '../../pdfWriter';
 import type { Draft, Plan } from './planLogic';
+import { sanitizeFilename } from './planImageExport';
 import { boardCarLabels, boardInitials } from './planSharePrivacy';
 
 interface WhiteboardRow {
@@ -114,11 +116,69 @@ export default function ReturnWhiteboard({ plan, draft, isDraft, onClose }: {
   const ft = useFormatT();
   const toast = useToast();
   const preview = useRef<HTMLElement>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const rows = returnWhiteboardRows(plan, draft, (number) => t('whiteboardCarNumber', { number }));
   const title = t('whiteboardTitle');
   const print = () => {
     if (preview.current && !printBoard(preview.current, title, i18n.resolvedLanguage ?? i18n.language)) {
       toast.error(t('whiteboardPrintFailed'));
+    }
+  };
+  const downloadPdf = async () => {
+    if (!rows.length) return;
+    setPdfBusy(true);
+    try {
+      const samples = [
+        plan.event.title,
+        title,
+        t('whiteboardRider'),
+        t('whiteboardZone'),
+        t('whiteboardCar'),
+        ...rows.flatMap((r) => [r.rider, r.zone ?? '', r.car ?? '']),
+      ];
+      const doc = await createPdfWriter(samples);
+      const margin = 14;
+      const contentW = doc.width - margin * 2;
+      let y = 18;
+      y += doc.text(plan.event.title, margin, y, { size: 18, bold: true, maxWidth: contentW });
+      y += doc.text(`${title} · ${fmtDateTime(plan.event.starts_at, ft)}`, margin, y + 1, {
+        size: 10,
+        maxWidth: contentW,
+      });
+      if (isDraft) {
+        y += doc.text(t('whiteboardDraft'), margin, y + 2, { size: 10, bold: true, maxWidth: contentW });
+      }
+      y += 4;
+      const colRider = margin + 2;
+      const colZone = margin + 44;
+      const colCar = margin + 104;
+      const colSeats = doc.width - margin - 2;
+      const drawHeader = () => {
+        doc.band(margin, y, contentW, 8);
+        doc.text(t('whiteboardRider'), colRider, y + 2, { size: 9, bold: true });
+        doc.text(t('whiteboardZone'), colZone, y + 2, { size: 9, bold: true });
+        doc.text(t('whiteboardCar'), colCar, y + 2, { size: 9, bold: true });
+        doc.text(t('whiteboardSeats'), colSeats, y + 2, { size: 9, bold: true, align: 'right' });
+        y += 10;
+      };
+      drawHeader();
+      for (const row of rows) {
+        if (y > doc.height - 18) {
+          doc.addPage();
+          y = 18;
+          drawHeader();
+        }
+        const h1 = doc.text(row.rider, colRider, y, { size: 9.5, maxWidth: 38 });
+        const h2 = doc.text(row.zone ?? t('whiteboardNoZone'), colZone, y, { size: 9.5, maxWidth: 56 });
+        const h3 = doc.text(row.car ?? t('whiteboardNoCar'), colCar, y, { size: 9.5, maxWidth: 52 });
+        doc.text(String(row.seats), colSeats, y, { size: 9.5, align: 'right' });
+        y += Math.max(h1, h2, h3, 5) + 2;
+      }
+      await doc.saveAsync(`${sanitizeFilename(plan.event.title)}-return-board.pdf`);
+    } catch {
+      toast.error(t('whiteboardPrintFailed'));
+    } finally {
+      setPdfBusy(false);
     }
   };
   return (
@@ -131,6 +191,15 @@ export default function ReturnWhiteboard({ plan, draft, isDraft, onClose }: {
         <div className="row wrap gap-sm">
           <Button variant="primary" icon={<Printer size={16} />} onClick={print} disabled={!rows.length}>
             {t('whiteboardPrint')}
+          </Button>
+          <Button
+            variant="secondary"
+            icon={<Download size={16} />}
+            onClick={downloadPdf}
+            loading={pdfBusy}
+            disabled={!rows.length || pdfBusy}
+          >
+            {t('whiteboardDownloadPdf')}
           </Button>
           <Button variant="ghost" onClick={onClose}>{t('close', { ns: 'common' })}</Button>
         </div>

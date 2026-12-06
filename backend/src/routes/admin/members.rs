@@ -688,6 +688,12 @@ pub(super) async fn update_user(
             .await?;
         // A disabled driver can no longer drive: rides not yet started go back to the
         // pool, flagged for transport staff, instead of waiting on someone who can't act.
+        crate::workflow::set_tx_actor_context(
+            &mut tx,
+            Some(u.id),
+            Some("原司机账户已停用，需重新安排"),
+        )
+        .await?;
         released = sqlx::query_scalar(
             "UPDATE rides SET status='pending_driver', driver_id=NULL, trip_id=NULL,
                     needs_attention = CASE WHEN status IN ('confirmed','pending_driver_confirm') THEN 1 ELSE 0 END,
@@ -738,6 +744,7 @@ pub(super) async fn update_user(
         }
     }
     tx.commit().await?;
+    st.session_cache.invalidate_user(id);
     if req.status == "disabled" {
         crate::stream::revoke_user(id);
     }

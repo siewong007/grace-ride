@@ -33,7 +33,13 @@ interface ApiService {
     @POST("api/auth/totp/setup") suspend fun totpSetup(): TotpSetupDto
     @POST("api/auth/totp/enable") suspend fun totpEnable(@Body body: TotpCodeReq): TotpEnableRespDto
     @POST("api/auth/totp/verify") suspend fun totpVerify(@Body body: TotpCodeReq): OkResponse
+    @POST("api/auth/totp/reauth") suspend fun totpReauth(@Body body: TotpCodeReq): OkResponse
     @POST("api/auth/totp/backup-codes/regenerate") suspend fun regenerateBackupCodes(): BackupCodesRespDto
+    @POST("api/auth/password") suspend fun setPassword(@Body body: SetPasswordReq): OkResponse
+    @GET("api/auth/password-reset/status") suspend fun passwordResetStatus(): PasswordResetStatusDto
+    @POST("api/auth/password-reset/complete") suspend fun passwordResetComplete(@Body body: PasswordResetCompleteReq): OkResponse
+    @POST("api/auth/passkey/reset/start") suspend fun passkeyResetStart(@Body body: PasskeyResetStartReq): PasskeyStart
+    @POST("api/auth/passkey/reset/finish") suspend fun passkeyResetFinish(@Body body: PasskeyResetFinishReq): OkResponse
     @GET("api/invites/{token}") suspend fun invitePreview(@Path("token") token: String): InvitePreviewDto
     @POST("api/invites/{token}/accept") suspend fun inviteAccept(@Path("token") token: String, @Body body: InviteAcceptReq): OkResponse
     @GET("api/visit/{token}") suspend fun visitPreview(@Path("token") token: String): VisitPreviewDto
@@ -51,7 +57,7 @@ interface ApiService {
     @POST("api/auth/google/link/start") suspend fun googleLinkStart(@Body body: GoogleLinkStartReq): GoogleStartResp
     @POST("api/auth/google/native/exchange") suspend fun googleNativeExchange(@Body body: GoogleNativeExchangeReq): GoogleNativeExchangeResp
     @POST("api/auth/google/totp/complete") suspend fun googleTotpComplete(@Body body: GoogleTotpCompleteReq): OkResponse
-    @DELETE("api/auth/google/link") suspend fun googleUnlink(): OkResponse
+    @DELETE("api/auth/google") suspend fun googleUnlink(): OkResponse
     @POST("api/auth/passkey/login/start") suspend fun passkeyLoginStart(@Body body: PasskeyStartReq): PasskeyStart
     @POST("api/auth/passkey/login/finish") suspend fun passkeyLoginFinish(@Body body: PasskeyFinishReq): OkResponse
     @POST("api/auth/passkey/reauth/start") suspend fun passkeyReauthStart(): PasskeyStart
@@ -102,6 +108,7 @@ interface ApiService {
     @GET("api/push/config") suspend fun pushConfig(): PushConfigDto
     @GET("api/push/subscriptions") suspend fun pushSubscriptions(): PushSubscriptionsDto
     @DELETE("api/push/subscriptions/{id}") suspend fun deletePushSubscription(@Path("id") id: Long): OkResponse
+    @DELETE("api/push/mobile-tokens/{id}") suspend fun deleteMobilePushToken(@Path("id") id: Long): OkResponse
     @POST("api/push/test") suspend fun pushTest(): PushTestRespDto
     @POST("api/push/telegram/link-token") suspend fun telegramLinkToken(): TelegramLinkTokenDto
     @POST("api/push/telegram/test") suspend fun telegramTest(): TelegramTestRespDto
@@ -578,6 +585,29 @@ interface ApiService {
         @Path("id") userId: Long,
         @Path("badgeKey") badgeKey: String,
         @Body body: UpdateBadgeIconReq,
+    ): OkResponse
+
+    // ---- codes & feature flags ----
+    @GET("api/codes") suspend fun codes(): PublicCodesRespDto
+    @GET("api/features") suspend fun features(): PublicFeaturesRespDto
+    @GET("api/admin/codes") suspend fun adminCodes(): AdminCodesRespDto
+    @POST("api/admin/codes/{group}") suspend fun adminCreateCode(
+        @Path("group") group: String,
+        @Body body: AdminCreateCodeItemReq,
+    ): OkResponse
+    @PUT("api/admin/codes/{group}/{code}") suspend fun adminUpdateCode(
+        @Path("group") group: String,
+        @Path("code") code: String,
+        @Body body: AdminUpdateCodeItemReq,
+    ): OkResponse
+    @DELETE("api/admin/codes/{group}/{code}") suspend fun adminDeleteCode(
+        @Path("group") group: String,
+        @Path("code") code: String,
+    ): OkResponse
+    @GET("api/admin/settings/features") suspend fun adminFeatures(): AdminFeaturesRespDto
+    @PUT("api/admin/settings/features/{key}") suspend fun adminUpdateFeature(
+        @Path("key") key: String,
+        @Body body: UpdateFeatureFlagReq,
     ): OkResponse
 
     // ---- files ----

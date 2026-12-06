@@ -1,5 +1,73 @@
 # syntax=docker/dockerfile:1.7
-# 恩典同行 Grace Ride — single image: Rust API + built React app.
+# 恩典同行 Grace Ride — single image: Rust API + built React app + split WebAssembly modules.
+
+# ---------- WebAssembly ----------
+FROM rust:1-bookworm AS wasm
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends binaryen python3 \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY rust-toolchain.toml ./
+RUN rustup target add wasm32-unknown-unknown
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+  --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+  cargo install --locked wasm-bindgen-cli --version 0.2.130 --root /usr/local
+COPY LICENSE Cargo.toml Cargo.lock ./
+COPY crates/ ./crates/
+COPY backend/Cargo.toml backend/rust-toolchain.toml ./backend/
+RUN mkdir -p backend/src && echo 'fn main() {}' > backend/src/main.rs && echo '' > backend/src/lib.rs
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+  --mount=type=cache,target=/usr/local/cargo/git,sharing=locked <<'EOF'
+set -eu
+cargo build --profile wasm-release --locked --target wasm32-unknown-unknown \
+  -p graceride-wasm-qr -p graceride-wasm-admin -p graceride-wasm-studio -p graceride-wasm-member
+mkdir -p /wasm/pkg/qr /wasm/pkg/admin /wasm/pkg/studio /wasm/pkg/member
+for pair in "graceride_wasm_qr:qr" "graceride_wasm_admin:admin" "graceride_wasm_studio:studio" "graceride_wasm_member:member"; do
+  crate="${pair%%:*}"
+  dir="${pair##*:}"
+  wasm-bindgen --target web --out-dir "/wasm/pkg/$dir" --out-name "$crate" "target/wasm32-unknown-unknown/wasm-release/$crate.wasm"
+  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+    -o "/wasm/pkg/$dir/${crate}_bg.wasm" "/wasm/pkg/$dir/${crate}_bg.wasm"
+done
+cargo metadata --format-version 1 --locked > /tmp/meta.json
+python3 - <<'PY'
+import json, os, re
+with open("/tmp/meta.json", "r", encoding="utf-8") as fh:
+    meta = json.load(fh)
+os.remove("/tmp/meta.json")
+pkgs = {p["id"]: p for p in meta["packages"]}
+nodes = {n["id"]: n for n in meta.get("resolve", {}).get("nodes", [])}
+targets = {"graceride-wasm-qr", "graceride-wasm-admin", "graceride-wasm-studio", "graceride-wasm-member"}
+visited, queue = set(), [p["id"] for p in meta["packages"] if p["name"] in targets]
+while queue:
+    i = queue.pop(0)
+    if i in visited:
+        continue
+    visited.add(i)
+    for d in nodes.get(i, {}).get("deps", []):
+        if any((not k.get("kind")) or k.get("kind") == "normal" for k in d.get("dep_kinds", [])):
+            queue.append(d["pkg"])
+out = []
+pat = re.compile(r"^(licen[cs]e|copying|notice)([-._].*)?$", re.I)
+for i in visited:
+    p = pkgs.get(i)
+    if not p or not p.get("source"):
+        continue
+    d = os.path.dirname(p["manifest_path"])
+    texts = []
+    if os.path.isdir(d):
+        for f in sorted(os.listdir(d)):
+            fp = os.path.join(d, f)
+            if pat.match(f) and os.path.isfile(fp):
+                t = open(fp, "r", encoding="utf-8", errors="replace").read().strip()
+                if t and t not in texts:
+                    texts.append(t)
+    lic = p.get("license") or "UNKNOWN"
+    out.append({"name": p["name"], "version": p["version"], "license": lic, "text": "\n\n".join(texts) or f"(no licence file shipped; crate declares {lic})"})
+out.sort(key=lambda x: (x["name"], x["version"]))
+open("/wasm/pkg/wasm-licenses.json", "w", encoding="utf-8").write(json.dumps(out, indent=2) + "\n")
+PY
+EOF
 
 # ---------- Frontend ----------
 FROM node:25-alpine AS web
@@ -7,6 +75,7 @@ WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --ignore-scripts
 COPY frontend/ ./
+COPY --from=wasm /wasm/pkg ./src/wasm/pkg
 RUN npm run build
 
 # ---------- Backend ----------
@@ -17,25 +86,25 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends cmake \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-# backend/Cargo.toml sets `license-file = "../LICENSE"`; place LICENSE at /LICENSE.
-COPY LICENSE /LICENSE
 # Cache dependencies separately from application code. The toolchain pin comes first
 # so both builds below use the same rustc.
-COPY backend/Cargo.toml backend/Cargo.lock backend/rust-toolchain.toml ./
+COPY LICENSE Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ ./crates/
+COPY backend/Cargo.toml backend/rust-toolchain.toml ./backend/
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
   --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-  mkdir src && echo 'fn main() {}' > src/main.rs && echo '' > src/lib.rs \
-  && cargo build --release --locked \
-  && rm -rf src target/release/.fingerprint/grace-ride* target/release/deps/*grace_ride* target/release/grace-ride*
-COPY backend/ ./
+  mkdir -p backend/src && echo 'fn main() {}' > backend/src/main.rs && echo '' > backend/src/lib.rs \
+  && cargo build --release --locked -p grace-ride \
+  && rm -rf backend/src target/release/.fingerprint/grace-ride* target/release/deps/*grace_ride* target/release/grace-ride*
+COPY backend/ ./backend/
 # COPY keeps the checkout's mtimes, which are older than the stub build above, so
 # cargo can treat the stub as fresh and ship `fn main() {}` (it did: the container
 # exited silently and every deploy rolled back). Touch forces a real rebuild, and
 # the size check fails the build if the stub binary ever slips through again.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
   --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-  touch src/main.rs src/lib.rs \
-  && cargo build --release --locked \
+  touch backend/src/main.rs backend/src/lib.rs \
+  && CARGO_PROFILE_RELEASE_STRIP=true cargo build --release --locked -p grace-ride \
   && size=$(stat -c%s target/release/grace-ride) \
   && if [ "$size" -lt 5000000 ]; then echo "grace-ride binary is only $size bytes: stub build shipped" >&2; exit 1; fi
 

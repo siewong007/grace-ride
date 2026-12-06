@@ -240,7 +240,9 @@ public struct RideNewScreen: View {
                     }
 
                     tripTypeAndScheduleSection(lang: lang)
-                    proxySection(lang: lang)
+                    if container.isFeatureEnabled("feature.proxy_riders") {
+                        proxySection(lang: lang)
+                    }
                     locationSection(lang: lang)
                     detailsSection(lang: lang)
 
@@ -473,10 +475,17 @@ public struct RideNewScreen: View {
 
             Picker(L10n.tr("ride_new_assistance", lang: lang), selection: $vm.assistance) {
                 Text(L10n.tr("ride_new_assist_none", lang: lang)).tag("")
-                Text(L10n.tr("ride_new_assist_wheelchair", lang: lang)).tag("wheelchair")
-                Text(L10n.tr("ride_new_assist_stroller", lang: lang)).tag("stroller")
-                Text(L10n.tr("ride_new_assist_oxygen", lang: lang)).tag("oxygen")
-                Text(L10n.tr("ride_new_assist_other", lang: lang)).tag("other")
+                let codes = container.activeCodeItems("ride_assistance")
+                if codes.isEmpty {
+                    Text(L10n.tr("ride_new_assist_wheelchair", lang: lang)).tag("wheelchair")
+                    Text(L10n.tr("ride_new_assist_stroller", lang: lang)).tag("stroller")
+                    Text(L10n.tr("ride_new_assist_oxygen", lang: lang)).tag("oxygen")
+                    Text(L10n.tr("ride_new_assist_other", lang: lang)).tag("other")
+                } else {
+                    ForEach(codes) { item in
+                        Text(item.localizedLabel(lang: lang)).tag(item.code)
+                    }
+                }
             }
 
             TextField(L10n.tr("ride_new_notes", lang: lang), text: $vm.notes, axis: .vertical)

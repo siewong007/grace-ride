@@ -2,11 +2,92 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::sync::RwLock;
+
+static FCM_CFG_CACHE: OnceLock<RwLock<Option<(String, Arc<FcmConfig>)>>> = OnceLock::new();
+static APNS_CFG_CACHE: OnceLock<RwLock<Option<(String, Arc<ApnsConfig>)>>> = OnceLock::new();
+
+async fn cached_fcm_config(fcm_json: &str) -> Option<Arc<FcmConfig>> {
+    let trimmed = fcm_json.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let key = hex::encode(Sha256::digest(trimmed.as_bytes()));
+    let lock = FCM_CFG_CACHE.get_or_init(|| RwLock::new(None));
+    {
+        let guard = lock.read().await;
+        if let Some((cached_key, cfg)) = guard.as_ref() {
+            if cached_key == &key {
+                return Some(cfg.clone());
+            }
+        }
+    }
+    match FcmConfig::parse(trimmed) {
+        Ok(cfg) => {
+            let arc = Arc::new(cfg);
+            let mut guard = lock.write().await;
+            *guard = Some((key, arc.clone()));
+            Some(arc)
+        }
+        Err(e) => {
+            tracing::warn!("invalid fcm_service_account_json in app_secrets: {e}");
+            None
+        }
+    }
+}
+
+async fn cached_apns_config(
+    p8: &str,
+    key_id: &str,
+    team_id: &str,
+    bundle_id: &str,
+    sandbox: bool,
+) -> Option<Arc<ApnsConfig>> {
+    let p8 = p8.trim();
+    let key_id = key_id.trim();
+    let team_id = team_id.trim();
+    let bundle_id = bundle_id.trim();
+    if p8.is_empty() || key_id.is_empty() || team_id.is_empty() || bundle_id.is_empty() {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(p8.as_bytes());
+    h.update(b"\0");
+    h.update(key_id.as_bytes());
+    h.update(b"\0");
+    h.update(team_id.as_bytes());
+    h.update(b"\0");
+    h.update(bundle_id.as_bytes());
+    h.update(if sandbox { b"\x01" } else { b"\x00" });
+    let key = hex::encode(h.finalize());
+    let lock = APNS_CFG_CACHE.get_or_init(|| RwLock::new(None));
+    {
+        let guard = lock.read().await;
+        if let Some((cached_key, cfg)) = guard.as_ref() {
+            if cached_key == &key {
+                return Some(cfg.clone());
+            }
+        }
+    }
+    match ApnsConfig::parse(p8, key_id, team_id, bundle_id, sandbox) {
+        Ok(cfg) => {
+            let arc = Arc::new(cfg);
+            let mut guard = lock.write().await;
+            *guard = Some((key, arc.clone()));
+            Some(arc)
+        }
+        Err(e) => {
+            tracing::warn!("invalid APNs credentials in app_secrets: {e}");
+            None
+        }
+    }
+}
 
 use crate::{
     i18n::Lang,
@@ -49,14 +130,14 @@ struct UserAlertPref {
 }
 
 #[derive(Clone, Default)]
-struct AlertSecrets {
-    telegram_bot_token: String,
-    alert_webhook_url: String,
-    alert_webhook_secret: String,
-    mobile_push_webhook_url: String,
-    vapid_signer: Option<Arc<VapidSigner>>,
-    fcm: Option<Arc<FcmConfig>>,
-    apns: Option<Arc<ApnsConfig>>,
+pub(crate) struct AlertSecrets {
+    pub(crate) telegram_bot_token: String,
+    pub(crate) alert_webhook_url: String,
+    pub(crate) alert_webhook_secret: String,
+    pub(crate) mobile_push_webhook_url: String,
+    pub(crate) vapid_signer: Option<Arc<VapidSigner>>,
+    pub(crate) fcm: Option<Arc<FcmConfig>>,
+    pub(crate) apns: Option<Arc<ApnsConfig>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -101,7 +182,7 @@ fn redact_if_needed(lang: Lang, hide_lock: bool, title: &str, body: &str) -> (St
     (t_str, b_str)
 }
 
-async fn load_alert_secrets(db: &PgPool) -> AlertSecrets {
+pub(crate) async fn load_alert_secrets(db: &PgPool) -> AlertSecrets {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, value FROM app_secrets
          WHERE name IN (
@@ -145,28 +226,15 @@ async fn load_alert_secrets(db: &PgPool) -> AlertSecrets {
         }
     }
     s.vapid_signer = crate::web_push::cached_vapid_signer(&vapid_pub, &vapid_priv);
-    if !fcm_json.trim().is_empty() {
-        match FcmConfig::parse(&fcm_json) {
-            Ok(cfg) => s.fcm = Some(Arc::new(cfg)),
-            Err(e) => tracing::warn!("invalid fcm_service_account_json in app_secrets: {e}"),
-        }
-    }
-    if !apns_p8.trim().is_empty()
-        && !apns_key_id.trim().is_empty()
-        && !apns_team_id.trim().is_empty()
-        && !apns_bundle_id.trim().is_empty()
-    {
-        match ApnsConfig::parse(
-            &apns_p8,
-            &apns_key_id,
-            &apns_team_id,
-            &apns_bundle_id,
-            apns_sandbox,
-        ) {
-            Ok(cfg) => s.apns = Some(Arc::new(cfg)),
-            Err(e) => tracing::warn!("invalid APNs credentials in app_secrets: {e}"),
-        }
-    }
+    s.fcm = cached_fcm_config(&fcm_json).await;
+    s.apns = cached_apns_config(
+        &apns_p8,
+        &apns_key_id,
+        &apns_team_id,
+        &apns_bundle_id,
+        apns_sandbox,
+    )
+    .await;
     s
 }
 
@@ -217,6 +285,8 @@ pub(super) async fn enqueue_external_deliveries(db: &PgPool, items: Vec<EnqueueI
         && !webhook_ok
         && !mobile_hook_ok
         && secrets.vapid_signer.is_none()
+        && secrets.fcm.is_none()
+        && secrets.apns.is_none()
     {
         return;
     }
@@ -238,7 +308,7 @@ pub(super) async fn enqueue_external_deliveries(db: &PgPool, items: Vec<EnqueueI
     )> = sqlx::query_as(
         "SELECT u.id, u.name, u.phone, u.lang, COALESCE(u.telegram_chat_id, ''),
                 u.whatsapp_opt_in, u.push_opt_in,
-                COALESCE(p.muted_categories, '[]'),
+                COALESCE(p.muted_categories::text, '[]'),
                 COALESCE(p.quiet_hours_start, ''),
                 COALESCE(p.quiet_hours_end, ''),
                 COALESCE(p.hide_lock_details, 0),
@@ -305,7 +375,7 @@ pub(super) async fn enqueue_external_deliveries(db: &PgPool, items: Vec<EnqueueI
 
     let mobile_direct_configured = secrets.fcm.is_some() || secrets.apns.is_some();
     let mut mobile_push_map: HashMap<i64, Vec<(i64, String, String)>> = HashMap::new();
-    if mobile_hook_ok || mobile_direct_configured {
+    {
         let push_ids: Vec<i64> = pref_map
             .iter()
             .filter_map(|(uid, p)| p.push_opt_in.then_some(*uid))
@@ -321,7 +391,12 @@ pub(super) async fn enqueue_external_deliveries(db: &PgPool, items: Vec<EnqueueI
             for (tok_id, uid, provider, token) in toks {
                 let deliverable = mobile_hook_ok
                     || (provider == "fcm" && secrets.fcm.is_some())
-                    || (provider == "apns" && secrets.apns.is_some());
+                    || (provider == "apns" && secrets.apns.is_some())
+                    || (provider == "unifiedpush" && !token.trim().is_empty())
+                    || (mobile_direct_configured
+                        && provider != "fcm"
+                        && provider != "apns"
+                        && mobile_hook_ok);
                 if deliverable {
                     mobile_push_map
                         .entry(uid)
@@ -997,6 +1072,10 @@ async fn deliver_one(
                     handle_mobile_push_outcome(db, row.id, tok_id, next_attempt, outcome).await;
                     return;
                 }
+            } else if provider == "unifiedpush" {
+                let outcome = send_unifiedpush(token, &payload, dev_mode).await;
+                handle_mobile_push_outcome(db, row.id, tok_id, next_attempt, outcome).await;
+                return;
             }
             let Some((target_url, pinned)) = pinned_mobile else {
                 mark_delivery_terminal(
@@ -1061,6 +1140,53 @@ async fn deliver_one(
             )
             .await;
         }
+    }
+}
+
+/// Deliver directly to an SSRF-validated UnifiedPush HTTP endpoint (JSON payload per UnifiedPush spec).
+pub(crate) async fn send_unifiedpush(
+    endpoint: &str,
+    payload: &MobilePushPayload<'_>,
+    dev_mode: bool,
+) -> PushOutcome {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() || !crate::util::validate_webhook_target(trimmed, dev_mode).await {
+        return PushOutcome::Failed("invalid unifiedpush endpoint".to_string());
+    }
+    let Some((target_url, client)) = build_pinned_client_with_url(trimmed, dev_mode).await else {
+        return PushOutcome::Failed("blocked unifiedpush endpoint".to_string());
+    };
+    let body_bytes = serde_json::to_vec(&json!({
+        "title": payload.title,
+        "message": payload.body,
+        "priority": if payload.priority == "urgent" { 5 } else { 3 },
+        "extras": {
+            "link": payload.link,
+            "category": payload.category,
+            "tag": payload.tag,
+        },
+    }))
+    .unwrap_or_default();
+    match client
+        .post(target_url)
+        .header("Content-Type", "application/json")
+        .body(body_bytes)
+        .send()
+        .await
+    {
+        Ok(res) => {
+            let status = res.status().as_u16();
+            if (200..=299).contains(&status) {
+                PushOutcome::Delivered
+            } else if status == 404 || status == 410 {
+                PushOutcome::Gone
+            } else if status == 429 || status >= 500 || status == 408 {
+                PushOutcome::Retryable(format!("HTTP {status}"))
+            } else {
+                PushOutcome::Failed(format!("HTTP {status}"))
+            }
+        }
+        Err(e) => PushOutcome::Retryable(e.without_url().to_string()),
     }
 }
 

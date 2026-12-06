@@ -72,7 +72,7 @@ export default function Costs() {
 
         {loading ? (
           <Spinner />
-        ) : !data?.length ? (
+        ) : error && !data ? null : !data?.length ? (
           <EmptyState title={t('none')} />
         ) : (
           <>
@@ -229,6 +229,20 @@ function ProofModal({
   const [extracting, setExtracting] = useState(false);
   const { busy, error, run } = useAction();
 
+  const extractRefLocal = async (selectedFile: File) => {
+    try {
+      const { extractReceiptRefLocal } = await import('../wasm/member');
+      const raw = new Uint8Array(await selectedFile.arrayBuffer());
+      const res = await extractReceiptRefLocal(raw, selectedFile.type, share.amount_cents, pasteText || undefined);
+      if (res.candidates.length > 0) {
+        setCandidates(res.candidates);
+        if (res.reference && !txn.trim()) setTxn(res.reference);
+      }
+    } catch {
+      // Local WASM preview is best-effort; server extraction runs once uploaded.
+    }
+  };
+
   const extractRef = async (fid: number | null, text = pasteText) => {
     if (!fid) return;
     setExtracting(true);
@@ -237,7 +251,7 @@ function ProofModal({
         text: text.trim() || undefined,
       });
       const list = Array.isArray(res?.candidates) ? res.candidates : [];
-      setCandidates(list);
+      setCandidates((prev) => (list.length > 0 ? list : prev));
       if (res?.ref && !txn.trim()) setTxn(res.ref);
     } catch {
       // helper is best-effort only
@@ -258,10 +272,13 @@ function ProofModal({
       <FileInput
         label={t('receiptLabel')}
         value={file}
+        onFileSelected={(f) => {
+          void extractRefLocal(f);
+        }}
         onChange={(fid) => {
           setFile(fid);
-          setCandidates([]);
           if (fid) void extractRef(fid);
+          else setCandidates([]);
         }}
       />
       {file && (

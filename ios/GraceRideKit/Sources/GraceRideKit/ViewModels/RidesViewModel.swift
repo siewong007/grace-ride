@@ -5,8 +5,8 @@ import Observation
 @Observable
 public final class RidesViewModel {
     private let container: AppContainer
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
 
     public private(set) var tab: Int = 0
     public private(set) var loading: Bool = true
@@ -18,24 +18,19 @@ public final class RidesViewModel {
     public init(container: AppContainer, startObservers: Bool = true) {
         self.container = container
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.refresh()
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func setTab(_ newTab: Int) async {

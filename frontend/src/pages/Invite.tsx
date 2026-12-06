@@ -16,6 +16,7 @@ import { detectInAppBrowser, inAppBrowserName } from '../inAppBrowser';
 import { useTurnstile } from '../turnstile';
 import { passkeySupported, registerPasskey } from '../webauthn';
 import { useTranslation } from 'react-i18next';
+import { usePasswordPolicyHint } from '../wasm/usePasswordPolicyHint';
 
 type InvitePreview = {
   kind: string;
@@ -62,6 +63,11 @@ export default function Invite() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwValidationErr, setPwValidationErr] = useState('');
+  const pwHintKey = usePasswordPolicyHint(newPassword, {
+    email: email || data?.email,
+    name: name || data?.name,
+    phone,
+  });
   const [passwordSaved, setPasswordSaved] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const inApp = detectInAppBrowser();
@@ -217,6 +223,20 @@ export default function Invite() {
     if (Array.from(newPassword).length < 15) {
       setPwValidationErr(apiMessage({ code: 'PASSWORD_TOO_SHORT' }, 'network'));
       return;
+    }
+    try {
+      const { validatePasswordLocal, passwordReasonTranslationKey } = await import('../wasm/member');
+      const verdict = await validatePasswordLocal(newPassword, {
+        email: email || data.email,
+        name: name || data.name,
+        phone,
+      });
+      if (!verdict.ok) {
+        setPwValidationErr(t(passwordReasonTranslationKey(verdict)));
+        return;
+      }
+    } catch {
+      // Fall through to authoritative server validation if WASM failed to initialize.
     }
     if (newPassword !== confirmPassword) {
       setPwValidationErr(t('passwordsDoNotMatch'));
@@ -479,6 +499,7 @@ export default function Invite() {
                       if (pwValidationErr) setPwValidationErr('');
                     }}
                   />
+                  {pwHintKey && <span className="field-error" role="status">{t(pwHintKey)}</span>}
                 </Field>
                 <Field label={t('confirmPassword')}>
                   <PasswordInput

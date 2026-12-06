@@ -32,12 +32,14 @@ async fn unable_to_join_is_refused_after_pickup() {
     let (app, st) = setup().await;
     let passenger = login(&st, "member@example.org").await;
     let id = book(&app, &passenger).await;
+    let mut tx = begin_bypass_workflow(&st.db).await;
     sqlx::query("UPDATE rides SET status='in_progress', driver_id=4, picked_up_at=$1 WHERE id=$2")
         .bind(grace_ride::util::now())
         .bind(id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     let r = call(
         &app,
         Method::POST,

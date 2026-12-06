@@ -34,7 +34,9 @@ const sharedTimersAndWebGlobals = readonlyGlobals([
   'TransformStream',
   'URL',
   'URLSearchParams',
+  'WebAssembly',
   'WebSocket',
+  'Worker',
   'WritableStream',
   'atob',
   'btoa',
@@ -82,6 +84,7 @@ const browserGlobals = {
     'History',
     'IDBDatabase',
     'Image',
+    'ImageBitmap',
     'IntersectionObserver',
     'KeyboardEvent',
     'Location',
@@ -93,6 +96,8 @@ const browserGlobals = {
     'Node',
     'NodeList',
     'Notification',
+    'OffscreenCanvas',
+    'createImageBitmap',
     'PointerEvent',
     'PublicKeyCredential',
     'PushSubscription',
@@ -185,7 +190,14 @@ const nodeGlobals = {
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'test-results/**', 'playwright-report/**', '.vitest/**'],
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'test-results/**',
+      'playwright-report/**',
+      '.vitest/**',
+      'src/wasm/pkg/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -201,6 +213,24 @@ export default tseslint.config(
       globals: {
         ...browserGlobals,
         ...nodeGlobals,
+      },
+    },
+  },
+  {
+    files: ['src/wasm/*Worker.ts'],
+    languageOptions: {
+      globals: {
+        ...sharedTimersAndWebGlobals,
+        ...readonlyGlobals([
+          'DedicatedWorkerGlobalScope',
+          'ImageBitmap',
+          'OffscreenCanvas',
+          'createImageBitmap',
+          'WebAssembly',
+          'onmessage',
+          'postMessage',
+          'self',
+        ]),
       },
     },
   },

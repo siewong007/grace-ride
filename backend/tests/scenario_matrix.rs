@@ -459,13 +459,15 @@ async fn caregiver_pass_lifecycle_privacy_reissue_revoke_and_expiry() {
     assert_eq!(old_s1.json["code"], "CARE_PASS_CLOSED");
 
     // In-progress ride exposes driver & live location while still withholding street address
+    let mut tx = begin_bypass_workflow(&st.db).await;
     sqlx::query("UPDATE rides SET status='in_progress', driver_id=$1, started_at=$2 WHERE id=$3")
         .bind(driver_id)
         .bind(grace_ride::util::now())
         .bind(ride_id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     sqlx::query(
         "INSERT INTO driver_locations (driver_id, lat, lng, updated_at) VALUES ($1, 3.101, 101.645, $2)
          ON CONFLICT (driver_id) DO UPDATE SET lat=3.101, lng=101.645, updated_at=$2",

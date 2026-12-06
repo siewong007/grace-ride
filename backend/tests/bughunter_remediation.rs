@@ -1937,11 +1937,13 @@ async fn pass2_cancelled_event_guards_overpayment_finance_and_fare_transfer() {
     .await;
     assert_eq!(bad_vis.status, StatusCode::BAD_REQUEST, "{}", bad_vis.json);
 
+    let mut tx = begin_bypass_workflow(&st.db).await;
     sqlx::query("UPDATE rides SET status = 'pending_passenger' WHERE id = $1")
         .bind(prid)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     let bad_accept = call(
         &app,
         Method::POST,

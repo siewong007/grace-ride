@@ -5,9 +5,9 @@ import Observation
 @Observable
 public final class SavedAddressesViewModel {
     private let container: AppContainer
-    nonisolated(unsafe) private var searchTask: Task<Void, Never>?
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
+    private let searchTask = ManagedTask()
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
 
     public private(set) var loading: Bool = true
     public private(set) var refreshing: Bool = false
@@ -21,25 +21,19 @@ public final class SavedAddressesViewModel {
     public init(container: AppContainer, startObservers: Bool = true) {
         self.container = container
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.refresh()
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        searchTask?.cancel()
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func load() async { await loadInternal(refreshing: false) }
@@ -82,21 +76,21 @@ public final class SavedAddressesViewModel {
     }
 
     public func searchAddress(_ q: String) {
-        searchTask?.cancel()
+        searchTask.cancel()
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else {
             suggestions = []
             return
         }
-        searchTask = Task { [weak self] in
+        searchTask.replace(Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled, let self else { return }
             self.suggestions = (try? await self.container.rides.places(query: trimmed)) ?? []
-        }
+        })
     }
 
     public func clearSuggestions() {
-        searchTask?.cancel()
+        searchTask.cancel()
         suggestions = []
     }
 

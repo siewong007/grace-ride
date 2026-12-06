@@ -532,7 +532,7 @@ export default function AdminReports() {
           <FinanceReportPanel period={periodState} />
         ) : (
           <>
-            <ErrorBox error={error || exportErr} />
+            <ErrorBox error={error || exportErr} onRetry={!r && error ? reloadReport : undefined} />
 
             {!caps.member_reports_global && (
               <Notice tone="info">{t('reports.ownReportOnlyNotice')}</Notice>

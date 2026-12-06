@@ -43,6 +43,10 @@ pub fn address_variants(addr: &str) -> Vec<String> {
 /// else from Nominatim when routing is enabled. Not-found results are cached for a day;
 /// outages aren't cached. The housekeeping job purges entries after 30 days.
 pub async fn geocode(st: &AppState, address: &str) -> Option<(LatLng, bool)> {
+    geocode_inner(st, address, false).await
+}
+
+async fn geocode_inner(st: &AppState, address: &str, background: bool) -> Option<(LatLng, bool)> {
     let key = cache_key(address);
     if key.is_empty() {
         return None;
@@ -68,7 +72,7 @@ pub async fn geocode(st: &AppState, address: &str) -> Option<(LatLng, bool)> {
     }
     let mut found = None;
     for (i, q) in address_variants(address).iter().enumerate() {
-        match nominatim(st, q).await {
+        match nominatim(st, q, background).await {
             Ok(Some(p)) => {
                 found = Some((p, i > 0));
                 break;
@@ -128,7 +132,7 @@ pub fn warm_geocodes(st: &AppState, addresses: Vec<String>) {
     let st = st.clone();
     tokio::spawn(async move {
         for a in addresses {
-            let _ = geocode(&st, &a).await;
+            let _ = geocode_inner(&st, &a, true).await;
         }
     });
 }
@@ -166,8 +170,12 @@ pub(super) async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Respon
     }
 }
 
-async fn nominatim(st: &AppState, q: &str) -> Result<Option<LatLng>, String> {
-    st.routing.wait_geocoder_slot().await;
+async fn nominatim(st: &AppState, q: &str, background: bool) -> Result<Option<LatLng>, String> {
+    if background {
+        st.routing.wait_geocoder_slot_background().await;
+    } else {
+        st.routing.wait_geocoder_slot().await;
+    }
     let cfg = &st.cfg.routing;
     let mut req = st
         .routing

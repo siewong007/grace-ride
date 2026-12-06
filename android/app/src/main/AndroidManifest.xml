@@ -69,6 +69,7 @@
                 <data android:scheme="https" />
                 <data android:host="graceride.saliminn.my" />
                 <data android:pathPrefix="/invite/" />
+                <data android:pathPrefix="/reset-passkey" />
                 <data android:pathPrefix="/visit/" />
                 <data android:pathPrefix="/care/" />
                 <data android:pathPrefix="/rides" />
@@ -76,19 +77,7 @@
                 <data android:pathPrefix="/costs" />
                 <data android:pathPrefix="/notifications" />
                 <data android:pathPrefix="/drive" />
-                <data android:pathPrefix="/admin/traffic" />
-                <data android:pathPrefix="/admin/rides" />
-                <data android:pathPrefix="/admin/events" />
-                <data android:pathPrefix="/admin/live" />
-                <data android:pathPrefix="/admin/members" />
-                <data android:pathPrefix="/admin/announcements" />
-                <data android:pathPrefix="/admin/reimbursements" />
-                <data android:pathPrefix="/admin/reports" />
-                <data android:pathPrefix="/admin/roles" />
-                <data android:pathPrefix="/admin/audit" />
-                <data android:pathPrefix="/admin/settings" />
-                <data android:pathPrefix="/admin/dashboard" />
-                <data android:pathPrefix="/admin/menu" />
+                <data android:pathPrefix="/admin" />
                 <data android:pathPrefix="/settlements" />
                 <data android:pathPrefix="/reimbursements" />
                 <data android:pathPrefix="/help" />
@@ -102,6 +91,7 @@
                 <data android:pathPrefix="/driver" />
                 <data android:pathPrefix="/history" />
                 <data android:path="/me" />
+                <data android:path="/me/family" />
                 <data android:path="/profile" />
             </intent-filter>
 

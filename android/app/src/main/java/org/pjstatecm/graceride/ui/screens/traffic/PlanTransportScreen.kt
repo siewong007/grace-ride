@@ -52,6 +52,8 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -141,11 +143,14 @@ fun PlanTransportScreen(
     eventId: Long,
     initialDraftId: Long? = null,
 ) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: PlanTransportViewModel = viewModel(
         key = "plan-transport-$eventId",
         factory = PlanTransportViewModel.factory(container, eventId, initialDraftId),
     )
     val state by vm.state.collectAsStateWithLifecycle()
+    val features by container.features.collectAsStateWithLifecycle()
+    val autoArrangeEnabled = features["feature.auto_arrange"] ?: true
     val authState by container.auth.state.collectAsStateWithLifecycle()
     val currentMe = (authState as? AuthState.SignedIn)?.me ?: container.auth.me
     val snackbar = remember { SnackbarHostState() }
@@ -158,6 +163,7 @@ fun PlanTransportScreen(
     var showReturnDialog by remember { mutableStateOf(false) }
     var returnNotes by remember { mutableStateOf("") }
     var showApproveConfirm by remember { mutableStateOf(false) }
+    var showWhiteboardSheet by remember { mutableStateOf(false) }
     var confirmDeleteDraftId by remember { mutableStateOf<Long?>(null) }
     var showExitGuard by remember { mutableStateOf(false) }
     var pendingVersionTarget by remember { mutableStateOf<Pair<Boolean, Long?>>(false to null) }
@@ -321,6 +327,11 @@ fun PlanTransportScreen(
                         if (isLead && plan.event.status in setOf("published", "finished")) {
                             IconButton(onClick = { vm.openPostEventSheet() }) {
                                 Icon(Icons.Outlined.Payments, contentDescription = stringResource(R.string.plan_action_post_event))
+                            }
+                        }
+                        if (plan.rides.any { it.leg == "return" } || effectiveVisitors.any { it.leg == "return" }) {
+                            IconButton(onClick = { showWhiteboardSheet = true }) {
+                                Icon(Icons.Outlined.ViewList, contentDescription = stringResource(R.string.plan_whiteboard_title))
                             }
                         }
                     }
@@ -526,13 +537,15 @@ fun PlanTransportScreen(
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 verticalArrangement = Arrangement.spacedBy(Spacing.xxs),
                             ) {
-                                OutlinedButton(
-                                    onClick = { vm.autoArrange() },
-                                    enabled = state.isEditable && !state.busy && unassigned.isNotEmpty(),
-                                ) {
-                                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.plan_action_auto_arrange))
+                                if (autoArrangeEnabled) {
+                                    OutlinedButton(
+                                        onClick = { vm.autoArrange() },
+                                        enabled = state.isEditable && !state.busy && unassigned.isNotEmpty(),
+                                    ) {
+                                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.plan_action_auto_arrange))
+                                    }
                                 }
                                 if (lastMatchCount > 0) {
                                     OutlinedButton(
@@ -786,6 +799,92 @@ fun PlanTransportScreen(
             },
             onDismiss = { showReturnDialog = false },
         )
+    }
+
+    if (showWhiteboardSheet && plan != null) {
+        val carNumFmt = stringResource(R.string.plan_whiteboard_car_num, 0).replace("0", "%d")
+        val wbRows = remember(plan, state.assign, effectiveVisitors, carNumFmt) {
+            PlanLogic.returnWhiteboardRows(
+                plan = plan,
+                assign = state.assign,
+                effectiveVisitors = effectiveVisitors,
+                carLabel = { num -> String.format(carNumFmt, num) },
+            )
+        }
+        val wbTitle = stringResource(R.string.plan_whiteboard_title)
+        val noZoneLabel = stringResource(R.string.plan_whiteboard_no_zone)
+        val noCarLabel = stringResource(R.string.plan_whiteboard_no_car)
+        val shareText = remember(wbRows, wbTitle, plan.event.title, noZoneLabel, noCarLabel) {
+            PlanLogic.formatWhiteboardText(wbTitle, plan.event.title, wbRows, noZoneLabel, noCarLabel)
+        }
+        ModalBottomSheet(onDismissRequest = { showWhiteboardSheet = false }) {
+            SecureModalSheetEffect()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.md)
+                    .padding(bottom = Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(wbTitle, style = MaterialTheme.typography.titleLarge)
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                org.pjstatecm.graceride.platform.ExportShare.writeAndShareFile(
+                                    context = context,
+                                    filename = "grace-ride-return-whiteboard.txt",
+                                    mimeType = "text/plain",
+                                    bytes = shareText.encodeToByteArray(),
+                                    chooserTitle = wbTitle,
+                                )
+                            }
+                        },
+                        enabled = wbRows.isNotEmpty(),
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.plan_whiteboard_share))
+                    }
+                }
+                Text(
+                    stringResource(R.string.plan_whiteboard_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (wbRows.isEmpty()) {
+                    Text(stringResource(R.string.plan_whiteboard_empty), style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    wbRows.forEach { row ->
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(Spacing.xs),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(row.rider, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${row.zone ?: noZoneLabel} · ${row.car ?: noCarLabel}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    stringResource(R.string.plan_whiteboard_seats, row.seats.toInt()),
+                                    style = MaterialTheme.typography.labelLarge.tabular(),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showApproveConfirm && plan != null) {

@@ -496,7 +496,7 @@ export default function FinanceReportPanel({ period }: { period: PeriodFilterSta
                             <span className="bold nowrap">{rm(b.total_cents)}</span>
                             <a
                               className="btn ghost sm btn-icon-action"
-                              href={`/api/payout-batches/${b.id}/export`}
+                              href={`/api/reimbursements/batches/${b.id}/csv`}
                               download
                               title={t('reports.downloadBatchCsv')}
                               aria-label={`${t('reports.downloadBatchCsv')} - ${b.title}`}

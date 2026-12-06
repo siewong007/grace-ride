@@ -73,8 +73,6 @@ vi.mock('../../auth', () => ({
   }),
 }));
 
-vi.mock('jspdf', () => ({ default: class {} }));
-
 beforeAll(async () => {
   await i18n.changeLanguage('en');
 });
@@ -546,7 +544,7 @@ describe('Role-privileged admin report views', () => {
     expect(screen.getByText('Activity settlements & collection')).toBeInTheDocument();
     expect(screen.getByLabelText('Download batch CSV - Batch Nov')).toHaveAttribute(
       'href',
-      '/api/payout-batches/1/export',
+      '/api/reimbursements/batches/1/csv',
     );
   });
 

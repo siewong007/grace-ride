@@ -346,6 +346,7 @@ async fn record_totp_failure(st: &AppState, u: &CurrentUser, default_err: AppErr
             .bind(&u.session_id)
             .execute(&st.db)
             .await;
+        crate::stream::revoke_session(&u.session_id);
         audit(
             &st.db,
             Some(u.id),
@@ -366,6 +367,25 @@ pub(super) async fn totp_verify(
     u: CurrentUser,
     Json(req): Json<CodeReq>,
 ) -> AppResult<(CookieJar, Json<Value>)> {
+    verify_totp_or_backup_and_rotate(&st, jar, &u, &req.code, false).await
+}
+
+pub(super) async fn totp_reauth(
+    State(st): State<AppState>,
+    jar: CookieJar,
+    u: CurrentUser,
+    Json(req): Json<CodeReq>,
+) -> AppResult<(CookieJar, Json<Value>)> {
+    verify_totp_or_backup_and_rotate(&st, jar, &u, &req.code, true).await
+}
+
+async fn verify_totp_or_backup_and_rotate(
+    st: &AppState,
+    jar: CookieJar,
+    u: &CurrentUser,
+    raw_code: &str,
+    refresh_sign_in: bool,
+) -> AppResult<(CookieJar, Json<Value>)> {
     let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT totp_secret, totp_backup_codes FROM users WHERE id=$1 AND totp_enabled=1",
     )
@@ -377,46 +397,48 @@ pub(super) async fn totp_verify(
         return Err(bad(u.lang, ErrorKey::TwoFactorNotConfigured));
     };
 
-    let clean = req.code.trim();
+    let audit_action = if refresh_sign_in {
+        "totp.reauth"
+    } else {
+        "totp.verify"
+    };
+    let clean = raw_code.trim();
     // 1. Check if 6 digits TOTP
     if clean.len() == 6 && clean.chars().all(|c| c.is_ascii_digit()) {
         if let Some(sec_raw) = secret {
             let sec = crate::crypto::decrypt_secret(&format!("totp_secret:{}", u.id), &sec_raw)
                 .map_err(|_| bad(u.lang, ErrorKey::Invalid2FaSecret))?;
-            if verify_totp(&st, u.id, &sec, &u.email, clean, u.lang)
-                .await
-                .is_ok()
-            {
-                let jar = rotate_session(&st, jar, &u, true, true, false).await?;
-                audit(
-                    &st.db,
-                    Some(u.id),
-                    "totp.verify",
-                    "user",
-                    Some(u.id),
-                    "totp",
-                )
-                .await;
-                return Ok((jar, Json(json!({ "ok": true, "method": "totp" }))));
+            match verify_totp(st, u.id, &sec, &u.email, clean, u.lang).await {
+                Ok(()) => {
+                    let jar = rotate_session(st, jar, u, true, true, refresh_sign_in).await?;
+                    audit(&st.db, Some(u.id), audit_action, "user", Some(u.id), "totp").await;
+                    return Ok((jar, Json(json!({ "ok": true, "method": "totp" }))));
+                }
+                Err(crate::error::AppError::BadRequest {
+                    key: ErrorKey::CodeAlreadyUsed,
+                    ..
+                }) => {
+                    return Err(bad(u.lang, ErrorKey::CodeAlreadyUsed));
+                }
+                Err(_) => {}
             }
         }
     }
 
     // 2. Check if single-use backup recovery code (8 characters ignoring hyphens/spaces)
-    // Consume the code atomically: the UPDATE only takes effect while the hash is still
-    // present in the array, so two concurrent requests with the same code cannot both
-    // succeed. PostgreSQL serializes row-level UPDATEs; the loser re-reads the row once
-    // it gets the lock, finds the code already removed, affects 0 rows and gets an error
-    // instead of HTTP 200.
     let norm = clean.replace(['-', ' '], "").to_uppercase();
     if norm.len() == 8 {
-        match consume_backup_code(&st, u.id, &norm, u.lang).await {
+        match consume_backup_code(st, u.id, &norm, u.lang).await {
             Ok(remaining) => {
-                let jar = rotate_session(&st, jar, &u, true, true, false).await?;
+                let jar = rotate_session(st, jar, u, true, true, refresh_sign_in).await?;
                 audit(
                     &st.db,
                     Some(u.id),
-                    "totp.backup_code_used",
+                    if refresh_sign_in {
+                        "totp.reauth_backup"
+                    } else {
+                        "totp.backup_code_used"
+                    },
                     "user",
                     Some(u.id),
                     format!("remaining: {remaining}"),
@@ -442,10 +464,10 @@ pub(super) async fn totp_verify(
         "totp.failed",
         "user",
         Some(u.id),
-        "verify",
+        if refresh_sign_in { "reauth" } else { "verify" },
     )
     .await;
-    Err(record_totp_failure(&st, &u, bad(u.lang, ErrorKey::InvalidCode)).await)
+    Err(record_totp_failure(st, u, bad(u.lang, ErrorKey::InvalidCode)).await)
 }
 
 pub(super) async fn totp_regenerate_backup_codes(

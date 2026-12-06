@@ -52,6 +52,8 @@ data class ProfileUiState(
     val pushSubs: PushSubscriptionsDto? = null,
     val telegramLinkUrl: String? = null,
     val googleEnabled: Boolean = false,
+    val totpReauthOpen: Boolean = false,
+    val totpReauthError: String? = null,
     val busy: Boolean = false,
     val message: String? = null,
     val error: String? = null,
@@ -557,12 +559,12 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                             if (retryErr.status == 404) {
                                 syncAfterDelete()
                             } else {
-                                _state.value = _state.value.copy(error = retryErr.message)
+                                handleRecentSignInOrError(retryErr) { deleteBiometric(id, context) }
                             }
                         }
                     }
                 } else {
-                    _state.value = _state.value.copy(error = e.message)
+                    handleRecentSignInOrError(e) { deleteBiometric(id, context) }
                 }
             } finally {
                 _state.value = _state.value.copy(busy = false)
@@ -591,11 +593,15 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                         } catch (retryErr: CancellationException) {
                             throw retryErr
                         } catch (retryErr: Exception) {
-                            _state.value = _state.value.copy(error = retryErr.message)
+                            if (retryErr is ApiException) {
+                                handleRecentSignInOrError(retryErr) { addPasskey(context) }
+                            } else {
+                                _state.value = _state.value.copy(error = retryErr.message)
+                            }
                         }
                     }
                 } else {
-                    _state.value = _state.value.copy(error = e.message)
+                    handleRecentSignInOrError(e) { addPasskey(context) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -629,11 +635,11 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                             container.community.deletePasskey(id)
                             syncAfterDelete()
                         } catch (retryErr: ApiException) {
-                            _state.value = _state.value.copy(error = retryErr.message)
+                            handleRecentSignInOrError(retryErr) { deletePasskey(id, context) }
                         }
                     }
                 } else {
-                    _state.value = _state.value.copy(error = e.message)
+                    handleRecentSignInOrError(e) { deletePasskey(id, context) }
                 }
             } finally {
                 _state.value = _state.value.copy(busy = false)
@@ -684,10 +690,10 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                         val setup = container.auth.totpSetup()
                         _state.value = _state.value.copy(totpSetup = setup)
                     } catch (retryErr: ApiException) {
-                        _state.value = _state.value.copy(error = retryErr.message)
+                        handleRecentSignInOrError(retryErr) { startTotpSetup(context) }
                     }
                 } else {
-                    _state.value = _state.value.copy(error = e.message)
+                    handleRecentSignInOrError(e) { startTotpSetup(context) }
                 }
             } finally {
                 _state.value = _state.value.copy(busy = false)
@@ -733,11 +739,11 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                                 message = "totp_enabled",
                             )
                         } catch (retryErr: ApiException) {
-                            _state.value = _state.value.copy(error = retryErr.message)
+                            handleRecentSignInOrError(retryErr) { enableTotp(clean, context) }
                         }
                     }
                 } else {
-                    _state.value = _state.value.copy(error = e.message)
+                    handleRecentSignInOrError(e) { enableTotp(clean, context) }
                 }
             } finally {
                 _state.value = _state.value.copy(busy = false)
@@ -772,10 +778,10 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                             message = "backup_codes_regen",
                         )
                     } catch (retryErr: ApiException) {
-                        _state.value = _state.value.copy(error = retryErr.message)
+                        handleRecentSignInOrError(retryErr) { regenerateBackupCodes(context) }
                     }
                 } else {
-                    _state.value = _state.value.copy(error = e.message)
+                    handleRecentSignInOrError(e) { regenerateBackupCodes(context) }
                 }
             } finally {
                 _state.value = _state.value.copy(busy = false)
@@ -934,12 +940,102 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private var pendingTotpReauthRetry: (() -> Unit)? = null
+
+    private fun handleRecentSignInOrError(
+        e: ApiException,
+        retryAfterTotp: () -> Unit,
+    ) {
+        if ((e.code == "RECENT_SIGN_IN_REQUIRED" || e.code == "MFA_REQUIRED") &&
+            container.auth.me?.totpEnabled == true
+        ) {
+            pendingTotpReauthRetry = retryAfterTotp
+            _state.value = _state.value.copy(totpReauthOpen = true, totpReauthError = null)
+        } else {
+            _state.value = _state.value.copy(error = e.message)
+        }
+    }
+
+    fun submitTotpReauth(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty() || _state.value.busy) return
+        _state.value = _state.value.copy(busy = true, totpReauthError = null)
+        viewModelScope.launch {
+            try {
+                container.auth.totpReauth(clean)
+                val retry = pendingTotpReauthRetry
+                pendingTotpReauthRetry = null
+                _state.value = _state.value.copy(
+                    busy = false,
+                    me = container.auth.me,
+                    totpReauthOpen = false,
+                    totpReauthError = null,
+                )
+                retry?.invoke()
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(busy = false, totpReauthError = e.message)
+            }
+        }
+    }
+
+    fun dismissTotpReauth() {
+        pendingTotpReauthRetry = null
+        _state.value = _state.value.copy(totpReauthOpen = false, totpReauthError = null)
+    }
+
+    fun setPassword(context: Context, current: String?, newPassword: String, onSuccess: () -> Unit = {}) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                try {
+                    container.auth.setPassword(current = current, newPassword = newPassword)
+                } catch (e: ApiException) {
+                    if (e.code == "RECENT_SIGN_IN_REQUIRED" && hasStrongAuthForReauth() && reauthWithStrongAuth(context)) {
+                        container.auth.setPassword(current = current, newPassword = newPassword)
+                    } else {
+                        throw e
+                    }
+                }
+                _state.value = _state.value.copy(
+                    busy = false,
+                    me = container.auth.me,
+                    message = "password_saved",
+                )
+                onSuccess()
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(busy = false)
+                handleRecentSignInOrError(e) { setPassword(context, current, newPassword, onSuccess) }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
+        }
+    }
+
     fun deletePushSubscription(id: Long) {
         if (_state.value.busy) return
         _state.value = _state.value.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
                 container.community.deletePushSubscription(id)
+                val subs = container.community.pushSubscriptions()
+                _state.value = _state.value.copy(pushSubs = subs, message = "push_removed")
+            } catch (e: ApiException) {
+                _state.value = _state.value.copy(error = e.message)
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
+        }
+    }
+
+    fun deleteMobilePushToken(id: Long) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                container.community.deleteMobilePushToken(id)
                 val subs = container.community.pushSubscriptions()
                 _state.value = _state.value.copy(pushSubs = subs, message = "push_removed")
             } catch (e: ApiException) {
@@ -1015,14 +1111,15 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     if (e.code == "RECENT_SIGN_IN_REQUIRED" && reauthWithStrongAuth(context)) {
                         container.auth.startNativeGoogleLink()
                     } else {
-                        throw e
+                        handleRecentSignInOrError(e) { startGoogleLink(context) }
+                        return@launch
                     }
                 }
                 if (resp.url.isNotBlank()) {
                     org.pjstatecm.graceride.ui.openInWebApp(context, resp.url)
                 }
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(error = e.message)
+                handleRecentSignInOrError(e) { startGoogleLink(context) }
             } catch (e: CancellationException) {
                 throw e
             } finally {
@@ -1057,18 +1154,29 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun unlinkGoogle() {
+    fun unlinkGoogle(context: Context) {
         if (_state.value.busy) return
         _state.value = _state.value.copy(busy = true, error = null, message = null)
         viewModelScope.launch {
             try {
-                container.auth.unlinkGoogle()
+                try {
+                    container.auth.unlinkGoogle()
+                } catch (e: ApiException) {
+                    if (e.code == "RECENT_SIGN_IN_REQUIRED" && reauthWithStrongAuth(context)) {
+                        container.auth.unlinkGoogle()
+                    } else {
+                        handleRecentSignInOrError(e) { unlinkGoogle(context) }
+                        return@launch
+                    }
+                }
                 _state.value = _state.value.copy(
                     me = container.auth.me,
                     message = "google_unlinked",
                 )
             } catch (e: ApiException) {
-                _state.value = _state.value.copy(error = e.message)
+                handleRecentSignInOrError(e) { unlinkGoogle(context) }
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _state.value = _state.value.copy(busy = false)
             }

@@ -974,10 +974,77 @@ data class GoogleNativeExchangeResp(
     @SerialName("challenge_id") val challengeId: String? = null,
     val linked: Boolean = false,
     @SerialName("google_email") val googleEmail: String? = null,
+    val mode: String? = null,
 )
 
 @Serializable
 data class GoogleTotpCompleteReq(
     val code: String,
     val challenge_id: String? = null,
+)
+
+@Serializable
+data class SetPasswordReq(
+    val current: String? = null,
+    val new_password: String,
+)
+
+@Serializable
+data class PasswordResetStatusDto(
+    val valid: Boolean = false,
+    val email: String? = null,
+)
+
+@Serializable
+data class PasswordResetCompleteReq(
+    val new_password: String,
+)
+
+@Serializable
+data class PasskeyResetStartReq(val token: String)
+
+@Serializable
+data class PasskeyResetFinishReq(
+    val challenge_id: String,
+    val token: String,
+    val credential: kotlinx.serialization.json.JsonElement,
+)
+
+@Serializable
+data class PublicCodeItemDto(
+    @SerialName("group_key") val groupKey: String = "",
+    val code: String,
+    @SerialName("label_en") val labelEn: String = "",
+    @SerialName("label_zh") val labelZh: String = "",
+    @SerialName("label_ms") val labelMs: String = "",
+    @SerialName("description_en") val descriptionEn: String = "",
+    @SerialName("description_zh") val descriptionZh: String = "",
+    val icon: String = "",
+    @SerialName("color_token") val colorToken: String = "",
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("is_default") val isDefault: Boolean = false,
+    @SerialName("is_active") val isActive: Boolean = true,
+) {
+    fun localizedLabel(lang: String): String =
+        if (lang.startsWith("zh")) labelZh.ifBlank { labelEn } else labelEn.ifBlank { labelZh }
+}
+
+@Serializable
+data class PublicCodeGroupDto(
+    @SerialName("group_key") val groupKey: String,
+    @SerialName("name_en") val nameEn: String = "",
+    @SerialName("name_zh") val nameZh: String = "",
+)
+
+@Serializable
+data class PublicCodesRespDto(
+    val version: Int = 0,
+    val etag: String = "",
+    val groups: List<PublicCodeGroupDto> = emptyList(),
+    val items: Map<String, List<PublicCodeItemDto>> = emptyMap(),
+)
+
+@Serializable
+data class PublicFeaturesRespDto(
+    val flags: Map<String, Boolean> = emptyMap(),
 )

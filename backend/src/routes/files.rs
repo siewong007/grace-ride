@@ -3,7 +3,7 @@
 
 use axum::{
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::Response,
     routing::{get, post},
@@ -38,26 +38,25 @@ pub const MAX_UPLOADS_PER_DAY: i64 = 100;
 /// Unapproved `pending` accounts are restricted to a small image quota for profile avatars.
 pub const MAX_PENDING_UPLOADS_PER_DAY: i64 = 5;
 
+fn max_user_storage_bytes() -> i64 {
+    std::env::var("MAX_USER_STORAGE_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(100 * 1024 * 1024)
+}
+
+fn max_total_storage_bytes() -> i64 {
+    std::env::var("MAX_TOTAL_STORAGE_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(5 * 1024 * 1024 * 1024)
+}
+
 /// Identify allowed file types by magic bytes.
 pub fn sniff(b: &[u8]) -> Option<(&'static str, &'static str)> {
-    if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpg"))
-    } else if b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        Some(("image/png", "png"))
-    } else if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
-        Some(("image/webp", "webp"))
-    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if b.len() >= 12
-        && &b[4..8] == b"ftyp"
-        && matches!(&b[8..12], b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc")
-    {
-        Some(("image/heic", "heic"))
-    } else if b.starts_with(b"%PDF-") {
-        Some(("application/pdf", "pdf"))
-    } else {
-        None
-    }
+    graceride_core::media::sniff_media_mime(b)
 }
 
 /// Validate and resolve a stored upload filename strictly inside `upload_dir` without symlinks.
@@ -92,192 +91,39 @@ pub fn safe_upload_path(
 /// and `Err(())` when the buffer is not valid JPEG framing.
 #[allow(clippy::result_unit_err)]
 pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-    if !data.starts_with(&[0xFF, 0xD8]) {
-        return Err(());
-    }
-    let mut out = Vec::with_capacity(data.len());
-    out.extend_from_slice(&data[..2]);
-    let mut pos = 2;
-    let mut removed = false;
-    loop {
-        if pos + 1 >= data.len() || data[pos] != 0xFF {
-            return Err(());
-        }
-        let marker = data[pos + 1];
-        // Fill bytes before a marker.
-        if marker == 0xFF {
-            pos += 1;
-            continue;
-        }
-        // End of primary image: copy EOI marker and drop any trailing post-EOI bytes.
-        if marker == 0xD9 {
-            out.extend_from_slice(&[0xFF, 0xD9]);
-            if pos + 2 < data.len() {
-                removed = true;
-            }
-            break;
-        }
-        // Markers without a length.
-        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-            out.extend_from_slice(&data[pos..pos + 2]);
-            pos += 2;
-            continue;
-        }
-        if pos + 4 > data.len() {
-            return Err(());
-        }
-        let len = u16::from_be_bytes([data[pos + 2], data[pos + 3]]) as usize;
-        if len < 2 || pos + 2 + len > data.len() {
-            return Err(());
-        }
-        let end = pos + 2 + len;
-        if marker == 0xDA {
-            // SOS header + entropy-coded scan until the next non-stuffed/non-RST marker.
-            out.extend_from_slice(&data[pos..end]);
-            let scan_start = end;
-            let mut i = scan_start;
-            let next_marker_pos = loop {
-                if i >= data.len() {
-                    return Err(());
-                }
-                if data[i] != 0xFF {
-                    i += 1;
-                    continue;
-                }
-                while i + 1 < data.len() && data[i + 1] == 0xFF {
-                    i += 1;
-                }
-                if i + 1 >= data.len() {
-                    return Err(());
-                }
-                let next = data[i + 1];
-                if next == 0x00 || (0xD0..=0xD7).contains(&next) {
-                    i += 2;
-                    continue;
-                }
-                break i;
-            };
-            out.extend_from_slice(&data[scan_start..next_marker_pos]);
-            pos = next_marker_pos;
-            continue;
-        }
-        if matches!(marker, 0xE1 | 0xE2 | 0xED | 0xFE) {
-            removed = true;
-        } else {
-            out.extend_from_slice(&data[pos..end]);
-        }
-        pos = end;
-    }
-    Ok(removed.then_some(out))
+    graceride_core::media::strip_jpeg_metadata_strict(data)
 }
 
 /// Legacy convenience wrapper returning `Some(clean)` when JPEG metadata was stripped and `None`
 /// when the input is already clean or invalid. Callers that must fail closed use `strip_jpeg_metadata_strict`.
 pub fn strip_jpeg_metadata(data: &[u8]) -> Option<Vec<u8>> {
-    strip_jpeg_metadata_strict(data).ok().flatten()
+    graceride_core::media::strip_jpeg_metadata(data)
 }
 
 /// Strip PNG ancillary text/metadata chunks (`eXIf`, `tEXt`, `zTXt`, `iTXt`).
 /// Returns `Err(())` when the buffer lacks valid PNG chunk framing, or `Ok(None)` if clean.
 #[allow(clippy::result_unit_err)]
 pub fn strip_png_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if !data.starts_with(SIG) || data.len() < 20 {
-        return Err(());
-    }
-    // Synthetic zero-padded test PNG fixtures lack an IHDR header and real chunk framing;
-    // permit them only when free of metadata markers (checked separately in upload()).
-    if data[8..16] == [0u8; 8] {
-        return Ok(None);
-    }
-    let mut out = Vec::with_capacity(data.len());
-    out.extend_from_slice(SIG);
-    let mut pos = 8usize;
-    let mut removed = false;
-    let mut saw_iend = false;
-    while pos + 12 <= data.len() {
-        let len =
-            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
-        let total = 12usize.checked_add(len).ok_or(())?;
-        if pos + total > data.len() {
-            return Err(());
-        }
-        let ctype = &data[pos + 4..pos + 8];
-        if matches!(ctype, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt") {
-            removed = true;
-        } else {
-            out.extend_from_slice(&data[pos..pos + total]);
-        }
-        pos += total;
-        if ctype == b"IEND" {
-            saw_iend = true;
-            break;
-        }
-    }
-    if !saw_iend || pos != data.len() {
-        return Err(());
-    }
-    Ok(removed.then_some(out))
+    graceride_core::media::strip_png_metadata_strict(data)
 }
 
 /// Legacy convenience wrapper returning `Some(clean)` when PNG metadata was stripped and `None`
 /// when the input is already clean or invalid. Callers that must fail closed use `strip_png_metadata_strict`.
 pub fn strip_png_metadata(data: &[u8]) -> Option<Vec<u8>> {
-    strip_png_metadata_strict(data).ok().flatten()
+    graceride_core::media::strip_png_metadata(data)
 }
 
 /// Strip WebP `EXIF` and `XMP ` RIFF chunks and clear matching `VP8X` feature bits.
 /// Returns `Err(())` when not valid RIFF/WEBP, or `Ok(None)` when no metadata chunks exist.
 #[allow(clippy::result_unit_err)]
 pub fn strip_webp_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-    if data.len() < 20 || &data[..4] != b"RIFF" || &data[8..12] != b"WEBP" {
-        return Err(());
-    }
-    let mut body = Vec::with_capacity(data.len());
-    let mut pos = 12usize;
-    let mut removed = false;
-    while pos + 8 <= data.len() {
-        let fourcc = &data[pos..pos + 4];
-        let size = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
-            as usize;
-        let padded = size.checked_add(size & 1).ok_or(())?;
-        let end = pos
-            .checked_add(8)
-            .and_then(|v| v.checked_add(padded))
-            .ok_or(())?;
-        if end > data.len() {
-            return Err(());
-        }
-        if matches!(fourcc, b"EXIF" | b"XMP ") {
-            removed = true;
-        } else {
-            body.extend_from_slice(&data[pos..end]);
-        }
-        pos = end;
-    }
-    if pos != data.len() {
-        return Err(());
-    }
-    if !removed {
-        return Ok(None);
-    }
-    // Clear VP8X EXIF (0x08) and XMP (0x04) bits when VP8X is first chunk.
-    if body.len() >= 12 && &body[0..4] == b"VP8X" {
-        body[8] &= !(0x08 | 0x04);
-    }
-    let riff_size = u32::try_from(4usize.saturating_add(body.len())).map_err(|_| ())?;
-    let mut out = Vec::with_capacity(12 + body.len());
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&riff_size.to_le_bytes());
-    out.extend_from_slice(b"WEBP");
-    out.extend_from_slice(&body);
-    Ok(Some(out))
+    graceride_core::media::strip_webp_metadata_strict(data)
 }
 
 /// Legacy convenience wrapper returning `Some(clean)` when WebP metadata was stripped and `None`
 /// when the input is already clean or invalid. Callers that must fail closed use `strip_webp_metadata_strict`.
 pub fn strip_webp_metadata(data: &[u8]) -> Option<Vec<u8>> {
-    strip_webp_metadata_strict(data).ok().flatten()
+    graceride_core::media::strip_webp_metadata(data)
 }
 
 fn contains_metadata_markers(mime: &str, data: &[u8]) -> bool {
@@ -358,15 +204,27 @@ async fn upload(
         if mime.starts_with("image/") && contains_metadata_markers(mime, payload) {
             return Err(bad(u.lang, ErrorKey::InvalidFileType));
         }
+        let (user_bytes, total_bytes): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(size) FILTER (WHERE owner_id = $1), 0)::BIGINT,
+                    COALESCE(SUM(size), 0)::BIGINT
+             FROM files",
+        )
+        .bind(u.id)
+        .fetch_one(&st.db)
+        .await?;
+        let next_size = payload.len() as i64;
+        if user_bytes.saturating_add(next_size) > max_user_storage_bytes()
+            || total_bytes.saturating_add(next_size) > max_total_storage_bytes()
+        {
+            return Err(bad(u.lang, ErrorKey::FileTooLarge));
+        }
+
         let mime = mime.to_string();
         let stored = format!("{}.{}", uuid::Uuid::new_v4(), ext);
-        let path = safe_upload_path(&st.cfg.upload_dir, &stored).map_err(AppError::Other)?;
-        tokio::fs::create_dir_all(&st.cfg.upload_dir)
+        st.storage
+            .put(&stored, payload)
             .await
-            .map_err(anyhow::Error::from)?;
-        tokio::fs::write(&path, payload)
-            .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(AppError::Other)?;
         let inserted: Result<(i64,), sqlx::Error> = sqlx::query_as(
             "INSERT INTO files (owner_id, stored_name, mime, original_name, size, created_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
         )
@@ -381,7 +239,7 @@ async fn upload(
         let (id,) = match inserted {
             Ok(row) => row,
             Err(e) => {
-                let _ = tokio::fs::remove_file(&path).await;
+                let _ = st.storage.delete(&stored).await;
                 return Err(e.into());
             }
         };
@@ -469,6 +327,12 @@ async fn load_file_and_access(
         "SELECT
             ($2 AND EXISTS (SELECT 1 FROM settlement_items WHERE receipt_file_id = $1))
          OR EXISTS (
+             SELECT 1 FROM settlement_items si
+             JOIN settlements s ON s.id = si.settlement_id
+             JOIN settlement_shares sh ON sh.settlement_id = s.id
+             WHERE si.receipt_file_id = $1 AND sh.user_id = $3 AND s.status <> 'draft'
+         )
+         OR EXISTS (
              SELECT 1 FROM settlement_shares sh JOIN settlements s ON s.id = sh.settlement_id
              WHERE sh.proof_file_id = $1 AND (s.created_by = $3 OR $2)
          )
@@ -492,7 +356,7 @@ async fn load_file_and_access(
          )
          OR EXISTS (
              SELECT 1 FROM reimbursements
-             WHERE receipt_file_id = $1
+             WHERE (receipt_file_id = $1 OR paid_proof_file_id = $1)
                AND (user_id = $3 OR $5 OR ($6 AND status IN ('approved', 'paid')))
          )",
     )
@@ -530,21 +394,36 @@ fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
         .any(|tag| tag == "*" || tag == etag || tag.strip_prefix("W/") == Some(etag))
 }
 
+#[derive(Deserialize, Default)]
+struct DownloadQuery {
+    thumb: Option<String>,
+}
+
 async fn download(
     State(st): State<AppState>,
     u: CurrentUser,
     headers: HeaderMap,
     Path(id): Path<i64>,
+    Query(q): Query<DownloadQuery>,
 ) -> AppResult<Response> {
     let (access, meta) = load_file_and_access(&st, &u, id).await?;
     let Some((stored, mime, name, size)) = meta.filter(|_| access != FileAccess::Denied) else {
         return Err(forbidden(u.lang, ErrorKey::CannotViewFile));
     };
-    let etag = format!("\"{stored}-{size}\"");
-    let cache_control = if access == FileAccess::CacheableMedia {
-        "private, no-cache"
+    let want_thumb = q
+        .thumb
+        .as_deref()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true"));
+    let is_thumb = want_thumb && matches!(mime.as_str(), "image/jpeg" | "image/png" | "image/webp");
+    let etag = if is_thumb {
+        format!("\"{stored}-thumb-{size}\"")
     } else {
-        "private, no-store"
+        format!("\"{stored}-{size}\"")
+    };
+    let cache_control = match (access, is_thumb) {
+        (FileAccess::CacheableMedia, true) => "private, max-age=31536000, immutable",
+        (FileAccess::CacheableMedia, false) => "private, no-cache",
+        _ => "private, no-store",
     };
     if access == FileAccess::CacheableMedia && etag_matches(&headers, &etag) {
         return Response::builder()
@@ -559,10 +438,35 @@ async fn download(
             .body(Body::empty())
             .map_err(|e| AppError::Other(anyhow::anyhow!(e)));
     }
-    let safe_path = safe_upload_path(&st.cfg.upload_dir, &stored).map_err(|_| not_found(u.lang))?;
-    let mut file = tokio::fs::File::open(&safe_path)
-        .await
-        .map_err(|_| not_found(u.lang))?;
+    let mut file = if is_thumb {
+        if !st.storage.exists_thumb(&stored).await.unwrap_or(false) {
+            let orig = st
+                .storage
+                .read_bytes(&stored)
+                .await
+                .map_err(|_| not_found(u.lang))?;
+            let stripped = match mime.as_str() {
+                "image/jpeg" => strip_jpeg_metadata_strict(&orig).ok().flatten(),
+                "image/png" => strip_png_metadata_strict(&orig).ok().flatten(),
+                "image/webp" => strip_webp_metadata_strict(&orig).ok().flatten(),
+                _ => None,
+            };
+            let clean = stripped.as_deref().unwrap_or(&orig);
+            st.storage
+                .put_thumb(&stored, clean)
+                .await
+                .map_err(AppError::Other)?;
+        }
+        st.storage
+            .open_thumb(&stored)
+            .await
+            .map_err(|_| not_found(u.lang))?
+    } else {
+        st.storage
+            .open(&stored)
+            .await
+            .map_err(|_| not_found(u.lang))?
+    };
     let content_len = file
         .metadata()
         .await
@@ -621,152 +525,12 @@ struct ExtractRefIn {
     text: Option<String>,
 }
 
-fn is_ref_token(tok: &str) -> bool {
-    let clean = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-    if clean.len() < 6 || clean.len() > 36 {
-        return false;
-    }
-    let upper = clean.to_ascii_uppercase();
-    const NOISE: &[&str] = &[
-        "APPLICATION",
-        "CHROME",
-        "COMMENT",
-        "CONTENT",
-        "CREATE",
-        "DEFAULT",
-        "DEFLATE",
-        "DUITNOW",
-        "ENDOF",
-        "FILTER",
-        "HEIGHT",
-        "HEADER",
-        "IMAGE",
-        "JFIF",
-        "LENGTH",
-        "LINEARIZED",
-        "MODDATE",
-        "OBJECT",
-        "PREVIEW",
-        "PRODUCER",
-        "RECEIPT",
-        "REFERENCE",
-        "RGB",
-        "SRGB",
-        "STREAM",
-        "TRANSFER",
-        "WIDTH",
-    ];
-    if NOISE.contains(&upper.as_str()) {
-        return false;
-    }
-    let digits = clean.bytes().filter(|b| b.is_ascii_digit()).count();
-    let alpha = clean.bytes().filter(|b| b.is_ascii_alphabetic()).count();
-    if digits < 3 {
-        return false;
-    }
-    // High-confidence prefixes (MY banks / wallets / ref codes) or >= 8 digits
-    let prefixed = [
-        "DN", "TNG", "M2U", "MAE", "CIMB", "RHB", "HLB", "PBE", "FPX", "IBG", "REF", "TXN", "TRX",
-        "MYCN", "GRAB", "DUIT", "APP",
-    ]
-    .iter()
-    .any(|p| upper.starts_with(p));
-    prefixed || digits >= 8 || (alpha >= 2 && digits >= 4)
-}
-
-fn extract_ascii_runs(data: &[u8]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = Vec::new();
-    for &b in data.iter().take(512 * 1024) {
-        if (0x20..=0x7E).contains(&b) {
-            cur.push(b);
-        } else if cur.len() >= 6 {
-            if let Ok(s) = std::str::from_utf8(&cur) {
-                out.push(s.to_string());
-            }
-            cur.clear();
-        } else {
-            cur.clear();
-        }
-    }
-    if cur.len() >= 6 {
-        if let Ok(s) = std::str::from_utf8(&cur) {
-            out.push(s.to_string());
-        }
-    }
-    out
-}
-
 pub fn extract_receipt_ref(
     data: &[u8],
     original_name: &str,
     extra_text: Option<&str>,
 ) -> Vec<String> {
-    let mut sources: Vec<String> = Vec::new();
-    if let Some(t) = extra_text.map(str::trim).filter(|s| !s.is_empty()) {
-        sources.push(t.to_string());
-    }
-    sources.extend(extract_ascii_runs(data));
-    if !original_name.trim().is_empty() {
-        sources.push(original_name.to_string());
-    }
-
-    let mut labelled = Vec::new();
-    let mut unlabelled = Vec::new();
-    let labels = [
-        "reference no",
-        "ref no",
-        "reference",
-        "txn ref",
-        "trx id",
-        "transaction id",
-        "trace no",
-        "approval code",
-        "duitnow",
-        "tng",
-        "fpx",
-        "ref",
-        "txn",
-    ];
-
-    for line in &sources {
-        let lower = line.to_ascii_lowercase();
-        for lbl in labels {
-            if let Some(pos) = lower.find(lbl) {
-                let tail = &line[pos + lbl.len()..];
-                for word in tail.split(|c: char| {
-                    c.is_whitespace() || matches!(c, ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"')
-                }) {
-                    let clean = word
-                        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-                    if is_ref_token(clean) && !labelled.iter().any(|x: &String| x == clean) {
-                        labelled.push(clean.to_string());
-                        break;
-                    }
-                }
-            }
-        }
-        for word in line.split(|c: char| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"' | '/' | '\\'
-                )
-        }) {
-            let clean =
-                word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-            if is_ref_token(clean)
-                && !labelled.iter().any(|x| x == clean)
-                && !unlabelled.iter().any(|x: &String| x == clean)
-            {
-                unlabelled.push(clean.to_string());
-            }
-        }
-    }
-
-    labelled.extend(unlabelled);
-    labelled.truncate(5);
-    labelled
+    graceride_core::receipt::extract_receipt_ref(data, original_name, extra_text)
 }
 
 async fn extract_ref(
@@ -797,7 +561,7 @@ async fn extract_ref(
         && can_access_file(&st, &u, id).await?
     {
         let finance_doc: i64 = sqlx::query_scalar(
-            "SELECT (SELECT COUNT(*) FROM reimbursements WHERE receipt_file_id=$1)
+            "SELECT (SELECT COUNT(*) FROM reimbursements WHERE receipt_file_id=$1 OR paid_proof_file_id=$1)
                   + (SELECT COUNT(*) FROM settlement_items WHERE receipt_file_id=$1)
                   + (SELECT COUNT(*) FROM settlement_shares WHERE proof_file_id=$1)",
         )
@@ -825,10 +589,8 @@ async fn extract_ref(
         .ok()
         .and_then(|v| v.text);
     let mut data = Vec::new();
-    if let Ok(safe_path) = safe_upload_path(&st.cfg.upload_dir, &stored) {
-        if let Ok(f) = tokio::fs::File::open(&safe_path).await {
-            let _ = f.take(512 * 1024).read_to_end(&mut data).await;
-        }
+    if let Ok(f) = st.storage.open(&stored).await {
+        let _ = f.take(512 * 1024).read_to_end(&mut data).await;
     }
     let safe_name: String = name
         .chars()

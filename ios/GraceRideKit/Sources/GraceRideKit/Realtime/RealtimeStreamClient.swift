@@ -4,6 +4,7 @@ import Observation
 public enum RealtimeEvent: Equatable, Sendable {
     case chat
     case notify
+    case codes
     case resume
     case other(String)
 
@@ -11,6 +12,7 @@ public enum RealtimeEvent: Equatable, Sendable {
         switch kind {
         case "chat": return .chat
         case "notify": return .notify
+        case "codes": return .codes
         case "resume": return .resume
         default: return .other(kind)
         }
@@ -38,6 +40,7 @@ public final class RealtimeStreamClient {
     private let store: SecureStore?
     private let onNotifySurfaced: (@MainActor ([NotificationItem]) -> Void)?
     private let onThemeChanged: (@MainActor (String) -> Void)?
+    private let onCodesChanged: (@MainActor () -> Void)?
 
     private var sseTask: Task<Void, Never>?
     private var isForeground: Bool = false
@@ -54,7 +57,8 @@ public final class RealtimeStreamClient {
         authEvents: AuthEventBus,
         store: SecureStore? = nil,
         onNotifySurfaced: (@MainActor ([NotificationItem]) -> Void)? = nil,
-        onThemeChanged: (@MainActor (String) -> Void)? = nil
+        onThemeChanged: (@MainActor (String) -> Void)? = nil,
+        onCodesChanged: (@MainActor () -> Void)? = nil
     ) {
         self.httpClientProvider = httpClientProvider
         self.auth = auth
@@ -63,6 +67,7 @@ public final class RealtimeStreamClient {
         self.store = store
         self.onNotifySurfaced = onNotifySurfaced
         self.onThemeChanged = onThemeChanged
+        self.onCodesChanged = onCodesChanged
     }
 
     public func events() -> AsyncStream<RealtimeEvent> {
@@ -217,6 +222,11 @@ public final class RealtimeStreamClient {
             if !data.isEmpty {
                 onThemeChanged?(data)
             }
+            return
+        }
+        if type == "codes" || data == "codes" {
+            emit(.codes)
+            onCodesChanged?()
             return
         }
         guard !data.isEmpty else { return }

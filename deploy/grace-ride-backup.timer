@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly Grace Ride backup timer (03:15 Asia/Kuala_Lumpur)
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 Asia/Kuala_Lumpur
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

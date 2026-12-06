@@ -35,6 +35,8 @@ function normalizePath(pathname: string): string {
 function isProfileSection(path: string): boolean {
   return (
     path === '/me' ||
+    path.startsWith('/me/') ||
+    path === '/studio' ||
     path === '/rides' ||
     path.startsWith('/rides/') ||
     path === '/drive' ||

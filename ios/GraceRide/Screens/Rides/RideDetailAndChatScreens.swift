@@ -1,3 +1,6 @@
+#if canImport(ActivityKit) && os(iOS)
+import ActivityKit
+#endif
 import CoreLocation
 import GraceRideKit
 import MapKit
@@ -98,7 +101,9 @@ public struct RideDetailScreen: View {
                     routeSection(ride: ride, lang: lang)
                     peopleSection(ride: ride, lang: lang)
 
-                    if RideStatus.isLiveTrackable(ride.status) && (ride.viewer.isPassenger || ride.viewer.isDriver || ride.viewer.isStaff) {
+                    if container.isFeatureEnabled("feature.live_gps")
+                        && RideStatus.isLiveTrackable(ride.status)
+                        && (ride.viewer.isPassenger || ride.viewer.isDriver || ride.viewer.isStaff) {
                         LiveTrackCard(
                             ride: ride,
                             liveLocation: vm.liveLocation,
@@ -135,6 +140,9 @@ public struct RideDetailScreen: View {
 
                     passengerActionsSection(ride: ride, lang: lang)
                     driverActionsSection(ride: ride, lang: lang)
+                    RideDetailStaffSection(container: container, ride: ride) {
+                        await vm.refresh()
+                    }
                     detailsSection(ride: ride, lang: lang)
                 }
             }
@@ -147,15 +155,35 @@ public struct RideDetailScreen: View {
                 Button {
                     showChat = true
                 } label: {
-                    Label(L10n.tr("chat_title", lang: lang), systemImage: "bubble.left.and.bubble.right.fill")
+                    ZStack(alignment: .topTrailing) {
+                        Label(L10n.tr("chat_title", lang: lang), systemImage: "bubble.left.and.bubble.right.fill")
+                        if chatVM.unreadCount > 0 {
+                            Text("\(min(chatVM.unreadCount, 99))")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(GrColors.danger))
+                                .offset(x: 6, y: -4)
+                        }
+                    }
                 }
             }
         }
         .refreshable {
             await vm.refresh()
+            await chatVM.load(silent: true)
         }
         .task {
             await vm.load()
+            await chatVM.load(silent: true)
+            syncLiveActivity()
+        }
+        .onChange(of: vm.ride?.status) { _, _ in
+            syncLiveActivity()
+        }
+        .onChange(of: vm.liveLocation?.eta?.durationS) { _, _ in
+            syncLiveActivity()
         }
         .sheet(isPresented: $showChat) {
             TripChatSheet(vm: chatVM, lang: lang)
@@ -381,6 +409,7 @@ public struct RideDetailScreen: View {
                         readinessButton("ready", label: L10n.tr("readiness_ready", lang: lang), current: ride.readinessStatus)
                         readinessButton("delayed_5m", label: L10n.tr("readiness_delayed_5m", lang: lang), current: ride.readinessStatus)
                         readinessButton("delayed_10m", label: L10n.tr("readiness_delayed_10m", lang: lang), current: ride.readinessStatus)
+                        readinessButton("unable_to_join", label: L10n.tr("readiness_unable", lang: lang), current: ride.readinessStatus)
                     }
                 }
 
@@ -509,6 +538,69 @@ public struct RideDetailScreen: View {
             Text(value).font(GrTypography.subheadline).foregroundStyle(GrColors.text).multilineTextAlignment(.trailing)
         }
     }
+
+    private func syncLiveActivity() {
+        #if canImport(ActivityKit) && os(iOS)
+        guard #available(iOS 16.2, *),
+              let ride = vm.ride,
+              ActivityAuthorizationInfo().areActivitiesEnabled else {
+            return
+        }
+        let rideId = ride.id
+        let isTrackable = RideStatus.isLiveTrackable(ride.status)
+        let eventTitle = ride.event?.title ?? ride.destination
+        let leg = ride.leg
+        let etaMins = vm.liveLocation?.eta?.durationS.map { max(1, Int(($0 + 59) / 60)) }
+        let state = GraceRideActivityAttributes.ContentState(
+            status: ride.status,
+            etaMins: etaMins,
+            driverName: ride.driver?.name,
+            updatedAt: Date()
+        )
+        Task {
+            await Self.performLiveActivitySync(
+                rideId: rideId,
+                isTrackable: isTrackable,
+                eventTitle: eventTitle,
+                leg: leg,
+                state: state
+            )
+        }
+        #endif
+    }
+
+    #if canImport(ActivityKit) && os(iOS)
+    @available(iOS 16.2, *)
+    nonisolated private static func performLiveActivitySync(
+        rideId: Int64,
+        isTrackable: Bool,
+        eventTitle: String,
+        leg: String,
+        state: GraceRideActivityAttributes.ContentState
+    ) async {
+        let existing = Activity<GraceRideActivityAttributes>.activities.filter { $0.attributes.rideId == rideId }
+        if isTrackable {
+            if let active = existing.first {
+                await active.update(.init(state: state, staleDate: Date().addingTimeInterval(300)))
+            } else {
+                let attrs = GraceRideActivityAttributes(
+                    rideId: rideId,
+                    eventTitle: eventTitle,
+                    leg: leg
+                )
+                _ = try? Activity.request(
+                    attributes: attrs,
+                    content: .init(state: state, staleDate: Date().addingTimeInterval(300)),
+                    pushType: nil
+                )
+            }
+        } else {
+            for act in existing {
+                await act.end(.init(state: state, staleDate: nil), dismissalPolicy: .default)
+            }
+        }
+    }
+    #endif
 }
 
 public struct LiveTrackCard: View {
@@ -522,6 +614,8 @@ public struct LiveTrackCard: View {
     public let onStopDriverSharing: () async -> Void
     public let onSharePassengerSpot: () async -> Void
     public let onStopPassengerSpot: () async -> Void
+
+    @State private var fallbackRouteCoords: [CLLocationCoordinate2D] = []
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -542,10 +636,30 @@ public struct LiveTrackCard: View {
 
             if let lat = liveLocation?.lat, let lng = liveLocation?.lng {
                 let driverCoord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                let targetCoord: CLLocationCoordinate2D? = {
+                    if let target = liveLocation?.eta?.target, target.count >= 2 {
+                        return CLLocationCoordinate2D(latitude: target[0], longitude: target[1])
+                    }
+                    if let pLat = liveLocation?.passenger?.lat, let pLng = liveLocation?.passenger?.lng {
+                        return CLLocationCoordinate2D(latitude: pLat, longitude: pLng)
+                    }
+                    return nil
+                }()
+                let serverPathCoords: [CLLocationCoordinate2D] = (liveLocation?.eta?.path ?? []).compactMap { pair in
+                    guard pair.count >= 2 else { return nil }
+                    return CLLocationCoordinate2D(latitude: pair[0], longitude: pair[1])
+                }
+                let polylineCoords = serverPathCoords.count >= 2 ? serverPathCoords : fallbackRouteCoords
+                let routeTaskKey = "\(lat.roundedTo4),\(lng.roundedTo4)->\(targetCoord?.latitude.roundedTo4 ?? 0),\(targetCoord?.longitude.roundedTo4 ?? 0):\(serverPathCoords.count)"
+
                 Map(initialPosition: .region(MKCoordinateRegion(
                     center: driverCoord,
                     span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
                 ))) {
+                    if polylineCoords.count >= 2 {
+                        MapPolyline(coordinates: polylineCoords)
+                            .stroke(GrColors.primary, lineWidth: 4)
+                    }
                     Marker(L10n.tr("ride_driver", lang: lang), coordinate: driverCoord)
                         .tint(GrColors.primary)
                     if let pLat = liveLocation?.passenger?.lat, let pLng = liveLocation?.passenger?.lng {
@@ -555,9 +669,38 @@ public struct LiveTrackCard: View {
                         )
                         .tint(GrColors.brandRed)
                     }
+                    if let tArr = liveLocation?.eta?.target, tArr.count >= 2 {
+                        Marker(
+                            liveLocation?.eta?.destination ?? ride.destination,
+                            coordinate: CLLocationCoordinate2D(latitude: tArr[0], longitude: tArr[1])
+                        )
+                        .tint(GrColors.warning)
+                    }
                 }
                 .frame(height: 170)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(L10n.tr("live_location_title", lang: lang))
+                .accessibilityIdentifier("live_track_map")
+                .task(id: routeTaskKey) {
+                    guard serverPathCoords.count < 2, let dest = targetCoord else {
+                        fallbackRouteCoords = []
+                        return
+                    }
+                    let req = MKDirections.Request()
+                    req.source = MKMapItem(placemark: MKPlacemark(coordinate: driverCoord))
+                    req.destination = MKMapItem(placemark: MKPlacemark(coordinate: dest))
+                    req.transportType = .automobile
+                    if let response = try? await MKDirections(request: req).calculate(),
+                       let route = response.routes.first {
+                        let count = route.polyline.pointCount
+                        if count >= 2 {
+                            var coords = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid, count: count)
+                            route.polyline.getCoordinates(&coords, range: NSRange(location: 0, length: count))
+                            fallbackRouteCoords = coords
+                        }
+                    }
+                }
             }
 
             if let stopsBefore = liveLocation?.eta?.stopsBefore, stopsBefore > 0 {
@@ -739,6 +882,16 @@ public struct TripChatSheet: View {
                 Text(KlTime.displayTime(msg.createdAt))
                     .font(.system(size: 11))
                     .foregroundStyle(GrColors.muted)
+                if msg.mine, let status = msg.status {
+                    let statusKey = switch status {
+                    case "read": "chat_status_read"
+                    case "delivered": "chat_status_delivered"
+                    default: "chat_status_sent"
+                    }
+                    Text(L10n.tr(statusKey, lang: lang))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(status == "read" ? GrColors.primary : GrColors.muted)
+                }
                 if !msg.reactions.isEmpty {
                     ForEach(msg.reactions, id: \.emoji) { reaction in
                         Button {
@@ -764,4 +917,8 @@ public struct TripChatSheet: View {
             }
         }
     }
+}
+
+private extension Double {
+    var roundedTo4: Int { Int((self * 10000).rounded()) }
 }

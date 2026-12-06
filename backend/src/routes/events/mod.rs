@@ -19,7 +19,7 @@ use crate::error::{forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
 use crate::perms::{Act, Page};
 use crate::state::AppState;
-use crate::util::{now, require};
+use crate::util::now;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -245,7 +245,10 @@ async fn list_events(
     u: CurrentUser,
     Query(q): Query<ListQuery>,
 ) -> AppResult<Json<Value>> {
-    require(&u, Page::Events, Act::View)?;
+    crate::util::require_one(
+        &u,
+        &[(Page::Events, Act::View), (Page::AdminEvents, Act::View)],
+    )?;
     let visibility = visible_events_sql("$1", "$2");
     let now_str = now()[..16].to_string();
 
@@ -298,10 +301,15 @@ async fn list_events(
     let sql = match q.scope.as_deref() {
         Some("past") => format!("{EVENT_SELECT} WHERE {visibility} AND (e.starts_at < $3 OR e.status='finished') AND e.status != 'draft' ORDER BY e.starts_at DESC LIMIT 50"),
         Some("managing") => {
-            if q.hide_drafts == Some(true) {
-                format!("{EVENT_SELECT} WHERE e.created_by = $1 AND e.status != 'draft' ORDER BY e.starts_at DESC LIMIT 100")
+            let scope = if u.can(Page::AdminEvents, Act::View) {
+                "TRUE"
             } else {
-                format!("{EVENT_SELECT} WHERE e.created_by = $1 ORDER BY e.starts_at DESC LIMIT 100")
+                "e.created_by = $1"
+            };
+            if q.hide_drafts == Some(true) {
+                format!("{EVENT_SELECT} WHERE {scope} AND e.status != 'draft' ORDER BY e.starts_at DESC LIMIT 100")
+            } else {
+                format!("{EVENT_SELECT} WHERE {scope} ORDER BY e.starts_at DESC LIMIT 100")
             }
         }
         Some("registered") => format!("{EVENT_SELECT} WHERE {visibility} AND ms.status = 'going' AND e.status NOT IN ('cancelled','draft') AND ($3 != '' OR TRUE) ORDER BY e.starts_at DESC LIMIT 100"),

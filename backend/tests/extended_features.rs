@@ -72,9 +72,7 @@ async fn user_id(st: &AppState, email: &str) -> i64 {
 }
 
 async fn upload_png_with_text(app: &Router, cookie: &str, text: &[u8]) -> i64 {
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    png.extend_from_slice(&[0u8; 16]);
-    png.extend_from_slice(text);
+    let png = valid_png_bytes(Some(text));
     let boundary = "XgrEXTENDED";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"receipt.png\"\r\nContent-Type: image/png\r\n\r\n"

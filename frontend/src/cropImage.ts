@@ -86,12 +86,29 @@ export function fitWithin(w: number, h: number, max: number): { w: number; h: nu
  * location included). A file the browser cannot read is returned unchanged; the server
  * still checks its type and size and strips JPEG metadata.
  */
+async function stripFallbackMetadata(file: File): Promise<File> {
+  try {
+    const { stripImageMetadataLocal } = await import('./wasm/member');
+    const raw = new Uint8Array(await file.arrayBuffer());
+    const clean = await stripImageMetadataLocal(raw);
+    if (clean.byteLength !== raw.byteLength) {
+      return new File([new Uint8Array(clean)], file.name, {
+        type: file.type,
+        lastModified: file.lastModified,
+      });
+    }
+  } catch {
+    // Fall back unchanged if WASM fails or file is non-JPEG/PNG/WebP; backend strips on save.
+  }
+  return file;
+}
+
 export async function shrinkPhoto(file: File, max = PHOTO_MAX_SIDE, quality = 0.82): Promise<File> {
   let loaded: { img: HTMLImageElement; url: string };
   try {
     loaded = await loadImage(file);
   } catch {
-    return file;
+    return stripFallbackMetadata(file);
   }
   const { img, url } = loaded;
   try {
@@ -100,12 +117,12 @@ export async function shrinkPhoto(file: File, max = PHOTO_MAX_SIDE, quality = 0.
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return file;
+    if (!ctx) return await stripFallbackMetadata(file);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', quality));
-    if (!blob) return file;
+    if (!blob) return await stripFallbackMetadata(file);
     const base = file.name.replace(/\.[^.]*$/, '') || 'photo';
     return new File([blob], `${base}.jpg`, { type: 'image/jpeg' });
   } finally {

@@ -30,6 +30,9 @@ public enum AppRoute: Hashable, Codable, Sendable {
     case ticketDetail(id: Int64)
     case report
     case passkeyResets
+    case eventForm(editId: Int64? = nil, duplicateFromId: Int64? = nil)
+    case trafficHub
+    case licenses
 }
 
 public enum Routes {
@@ -93,6 +96,12 @@ public enum Routes {
             return .report
         case "passkey-resets":
             return .passkeyResets
+        case "event-new":
+            return .eventForm(editId: nil, duplicateFromId: nil)
+        case "traffic-hub":
+            return .trafficHub
+        case "licenses":
+            return .licenses
         default:
             if clean.hasPrefix("ride/"), let id = Int64(clean.dropFirst("ride/".count)) {
                 return .rideDetail(id: id, justBooked: params["new"] == "1")
@@ -142,6 +151,9 @@ public enum Routes {
         case .helpCenter, .guideDetail, .ticketDetail: return me.can("help") || me.can("admin_help")
         case .report: return me.can("report")
         case .passkeyResets: return me.can("admin_recovery") || me.can("admin_recovery", act: "update") || me.can("admin_members")
+        case .eventForm: return me.can("events", act: "create") || me.can("events", act: "update") || me.can("admin_events", act: "update")
+        case .trafficHub: return trafficHubPerms.contains { me.can($0) }
+        case .licenses: return true
         default: return true
         }
     }

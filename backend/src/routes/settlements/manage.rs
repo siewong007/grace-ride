@@ -1,7 +1,10 @@
 //! Settlement creation, organiser views, edits/revisions, publishing, and closing.
 
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
+    http::{header, StatusCode},
+    response::Response,
     Json,
 };
 use serde::Deserialize;
@@ -12,12 +15,12 @@ use super::{
     load, load_on, paid_amount, snapshot, snapshot_on, write_body, SettlementIn,
 };
 use crate::auth::CurrentUser;
-use crate::error::{bad, conflict, forbidden, AppResult};
+use crate::error::{bad, conflict, forbidden, too_many_requests, AppError, AppResult};
 use crate::i18n::ErrorKey;
 use crate::notifications::{notify_batch, BatchNotifItem, NotifMeta};
 use crate::perms::{Act, Page};
 use crate::state::AppState;
-use crate::util::{audit, fmt_rm, notify, now, require};
+use crate::util::{audit, escape_csv_cell, fmt_rm, minutes_ago, notify, now, require};
 
 pub(super) async fn create(
     State(st): State<AppState>,
@@ -43,7 +46,7 @@ pub(super) async fn create(
     if matches!(event_status.as_str(), "draft" | "cancelled") {
         return Err(bad(u.lang, ErrorKey::EventNotOpen));
     }
-    check_receipts_on(&mut tx, &u, &req).await?;
+    check_receipts_on(&mut tx, &u, &req, None).await?;
     ensure_users_exist_on(&mut tx, u.lang, &share_uids).await?;
     let (sid,): (i64,) = sqlx::query_as(
         "INSERT INTO settlements (event_id, created_by, title, created_at) VALUES ($1,$2,$3,$4) RETURNING id",
@@ -77,7 +80,10 @@ pub(super) async fn get_one(
     let mut v = snapshot(&st, &s).await?;
     let organiser = s.created_by == u.id || u.can(Page::AdminBills, Act::View);
     if organiser {
-        v["can_manage"] = json!(s.created_by == u.id && u.can(Page::Settlements, Act::Update));
+        v["can_manage"] = json!(
+            (s.created_by == u.id && u.can(Page::Settlements, Act::Update))
+                || super::can_finance_override(&u)
+        );
         v["can_delete"] = json!(s.created_by == u.id && u.can(Page::Settlements, Act::Delete));
         return Ok(Json(v));
     }
@@ -222,7 +228,9 @@ pub(super) async fn update(
     Json(req): Json<SettlementIn>,
 ) -> AppResult<Json<Value>> {
     let s = load(&st, u.lang, id).await?;
-    if s.created_by != u.id || !u.can(Page::Settlements, Act::Update) {
+    if !(s.created_by == u.id && u.can(Page::Settlements, Act::Update))
+        && !super::can_finance_override(&u)
+    {
         return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanEditBill));
     }
     if s.status == "closed" {
@@ -260,7 +268,7 @@ pub(super) async fn update(
         if s.status != "published" {
             return Err(bad(u.lang, ErrorKey::BillClosedCannotEdit));
         }
-        check_receipts_on(&mut tx, &u, &req).await?;
+        check_receipts_on(&mut tx, &u, &req, Some(id)).await?;
         ensure_users_exist_on(&mut tx, u.lang, &share_uids).await?;
         // A revision must obey the same attendance rule as publishing: never charge
         // someone who was not recorded as attending the event.
@@ -406,7 +414,7 @@ pub(super) async fn update(
         if status != "draft" {
             return Err(conflict(u.lang, ErrorKey::SettlementAlreadyPublished));
         }
-        check_receipts_on(&mut tx, &u, &req).await?;
+        check_receipts_on(&mut tx, &u, &req, Some(id)).await?;
         ensure_users_exist_on(&mut tx, u.lang, &share_uids).await?;
         write_body(&mut tx, id, &req, &shares).await?;
         tx.commit().await?;
@@ -473,7 +481,9 @@ pub(super) async fn publish(
     if matches!(ev_status.as_str(), "draft" | "cancelled") {
         return Err(bad(u.lang, ErrorKey::EventNotOpen));
     }
-    if s.created_by != u.id || !u.can(Page::Settlements, Act::Update) {
+    if !(s.created_by == u.id && u.can(Page::Settlements, Act::Update))
+        && !super::can_finance_override(&u)
+    {
         return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanPublish));
     }
     if s.status != "draft" {
@@ -496,6 +506,7 @@ pub(super) async fn publish(
         shares.iter().map(|s| s.0).collect(),
     )
     .await?;
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     sqlx::query("UPDATE settlements SET status='published', updated_at=$1 WHERE id=$2")
         .bind(now())
         .bind(id)
@@ -557,7 +568,9 @@ pub(super) async fn close(
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
     let s = load(&st, u.lang, id).await?;
-    if s.created_by != u.id || !u.can(Page::Settlements, Act::Update) {
+    if !(s.created_by == u.id && u.can(Page::Settlements, Act::Update))
+        && !super::can_finance_override(&u)
+    {
         return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanCloseBill));
     }
     // Hold the bill, as a revision, proof or verification does, before counting what is
@@ -584,6 +597,7 @@ pub(super) async fn close(
     if open > 0 {
         return Err(bad(u.lang, ErrorKey::OpenPaymentsRemain(open)));
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     sqlx::query("UPDATE settlements SET status='closed', updated_at=$1 WHERE id=$2")
         .bind(now())
         .bind(id)
@@ -620,4 +634,161 @@ pub(super) async fn revisions(
     Ok(Json(json!(rows.into_iter().map(|(v, snap, reason, by, at)| json!({
         "version": v, "snapshot": serde_json::from_str::<Value>(&snap).unwrap_or(Value::Null), "reason": reason, "by": by, "created_at": at,
     })).collect::<Vec<_>>())))
+}
+
+/// Remind unpaid / clarification-needed participants (throttled to once per 60 min per bill).
+pub(super) async fn nudge(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Value>> {
+    let s = load(&st, u.lang, id).await?;
+    if !(s.created_by == u.id && u.can(Page::Settlements, Act::Update))
+        && !super::can_finance_override(&u)
+    {
+        return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanEditBill));
+    }
+    if s.status == "closed" {
+        return Err(bad(u.lang, ErrorKey::BillClosedCannotEdit));
+    }
+    if s.status != "published" {
+        return Err(bad(u.lang, ErrorKey::ProofNotNeededNow));
+    }
+    let recent: Option<String> = sqlx::query_scalar(
+        "SELECT created_at FROM audit_logs
+         WHERE action='settlement.nudge' AND entity='settlement' AND entity_id=$1
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    if let Some(last_at) = recent {
+        if last_at >= minutes_ago(60) {
+            return Err(too_many_requests(u.lang, ErrorKey::RateLimited));
+        }
+    }
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT user_id, amount_cents, paid_cents
+         FROM settlement_shares
+         WHERE settlement_id=$1 AND status IN ('unpaid', 'needs_info') AND amount_cents > paid_cents
+         ORDER BY user_id",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    let due_zh = s
+        .due_date
+        .as_deref()
+        .map(|d| format!(" · {d} 前"))
+        .unwrap_or_default();
+    let due_en = s
+        .due_date
+        .as_deref()
+        .map(|d| format!(" · due {d}"))
+        .unwrap_or_default();
+    let batch: Vec<BatchNotifItem> = rows
+        .into_iter()
+        .map(|(uid, amt, paid)| {
+            let owing = (amt - paid).max(0);
+            BatchNotifItem {
+                user_id: uid,
+                title_zh: "分摊付款提醒".into(),
+                title_en: "Cost-split payment reminder".into(),
+                body_zh: format!(
+                    "{} · 待付 {} · 付给 {}{}",
+                    s.title,
+                    fmt_rm(owing),
+                    s.payee_name,
+                    due_zh
+                ),
+                body_en: format!(
+                    "{} · {} remaining · Pay {}{}",
+                    s.title,
+                    fmt_rm(owing),
+                    s.payee_name,
+                    due_en
+                ),
+                link: "/costs".into(),
+                meta: NotifMeta {
+                    category: "cost",
+                    event_type: "settlement_nudge".into(),
+                    priority: "normal",
+                    entity_type: "settlement",
+                    entity_id: Some(id),
+                    tag: format!("settlement-nudge-{id}"),
+                },
+            }
+        })
+        .collect();
+    let nudged = batch.len();
+    if !batch.is_empty() {
+        notify_batch(&st.db, batch).await;
+    }
+    audit(
+        &st.db,
+        Some(u.id),
+        "settlement.nudge",
+        "settlement",
+        Some(id),
+        format!("nudged {nudged} shares"),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true, "nudged": nudged })))
+}
+
+/// Export all share rows of a settlement bill as UTF-8 BOM CSV (organiser or finance view).
+pub(super) async fn export_csv(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    let s = load(&st, u.lang, id).await?;
+    if s.created_by != u.id && !u.can(Page::AdminBills, Act::View) {
+        return Err(forbidden(u.lang, ErrorKey::Forbidden));
+    }
+    let rows: Vec<(String, i64, i64, String, String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT u.name, sh.amount_cents, sh.paid_cents, sh.status, sh.txn_ref, sh.paid_date, sh.note, sh.updated_at
+         FROM settlement_shares sh
+         JOIN users u ON u.id = sh.user_id
+         WHERE sh.settlement_id = $1
+         ORDER BY LOWER(u.name), u.id",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+
+    let mut out = String::from(
+        "\u{FEFF}Member,Share (MYR),Paid (MYR),Outstanding (MYR),Status,Txn Ref,Paid Date,Note,Updated At\r\n",
+    );
+    let fmt_myr = |cents: i64| -> String {
+        let sign = if cents < 0 { "-" } else { "" };
+        let abs = cents.abs();
+        format!("{sign}{}.{:02}", abs / 100, abs % 100)
+    };
+    for (name, amt, paid, status, txn, pd, note, updated_at) in rows {
+        let outstanding = (amt - paid).max(0);
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{}\r\n",
+            escape_csv_cell(&name),
+            fmt_myr(amt),
+            fmt_myr(paid),
+            fmt_myr(outstanding),
+            escape_csv_cell(&status),
+            escape_csv_cell(&txn),
+            escape_csv_cell(pd.as_deref().unwrap_or("")),
+            escape_csv_cell(&note),
+            escape_csv_cell(&updated_at),
+        ));
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache, no-store, must-revalidate")
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"grace-ride-settlement-{id}.csv\""),
+        )
+        .body(Body::from(out))
+        .map_err(|e| AppError::Other(anyhow::anyhow!(e)))
 }

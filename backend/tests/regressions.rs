@@ -222,7 +222,7 @@ async fn all_unpaid_shares_remain_accessible() {
 #[tokio::test]
 async fn concurrent_claims_respect_driver_capacity() {
     let (app, st) = setup().await;
-    sqlx::query("UPDATE rides SET status='cancelled' WHERE driver_id=(SELECT id FROM users WHERE email='driver@example.org')")
+    sqlx::query("UPDATE rides SET status='cancelled' WHERE driver_id=(SELECT id FROM users WHERE email='driver@example.org') AND status NOT IN ('completed','cancelled','no_show')")
         .execute(&st.db)
         .await
         .unwrap();
@@ -891,7 +891,7 @@ async fn concurrent_payouts_only_one_wins() {
 #[tokio::test]
 async fn concurrent_reassignments_respect_driver_capacity() {
     let (app, st) = setup().await;
-    sqlx::query("UPDATE rides SET status='cancelled' WHERE driver_id=(SELECT id FROM users WHERE email='driver@example.org')")
+    sqlx::query("UPDATE rides SET status='cancelled' WHERE driver_id=(SELECT id FROM users WHERE email='driver@example.org') AND status NOT IN ('completed','cancelled','no_show')")
         .execute(&st.db)
         .await
         .unwrap();

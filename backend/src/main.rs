@@ -184,7 +184,15 @@ async fn main() -> anyhow::Result<()> {
 
     let state = init(cfg.clone()).await?;
     let shutdown_tx = state.shutdown.clone();
+    state.events.attach_relay_db(state.db.clone());
     let bg = jobs::spawn_with_shutdown(state.db.clone(), cfg.clone(), shutdown_tx.subscribe());
+    let cfg_listener = grace_ride::pg_listener::spawn_config_listener_with_cache(
+        state.db.clone(),
+        state.codes.clone(),
+        state.events.clone(),
+        Some(state.session_cache.clone()),
+        shutdown_tx.subscribe(),
+    );
     let app = router(state);
 
     let addr: SocketAddr = cfg.bind.parse()?;
@@ -203,6 +211,7 @@ async fn main() -> anyhow::Result<()> {
 
     bg.join_with_timeout(std::time::Duration::from_secs(10))
         .await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), cfg_listener).await;
     tracing::info!("shut down cleanly");
     Ok(())
 }

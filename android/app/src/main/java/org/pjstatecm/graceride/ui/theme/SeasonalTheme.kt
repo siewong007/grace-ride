@@ -1228,14 +1228,18 @@ fun SeasonalOverlay(
 
     LaunchedEffect(season) {
         var lastNanos = 0L
+        val minFrameIntervalNanos = 33_333_333L // ~30 fps keeps battery impact low on older devices
         while (true) {
             withFrameNanos { now ->
-                if (lastNanos != 0L) {
+                if (lastNanos == 0L) {
+                    lastNanos = now
+                    frameNanos = now
+                } else if (now - lastNanos >= minFrameIntervalNanos) {
                     val dt = (now - lastNanos) / 1_000_000_000f
                     engine.step(dt)
+                    lastNanos = now
+                    frameNanos = now
                 }
-                lastNanos = now
-                frameNanos = now
             }
         }
     }

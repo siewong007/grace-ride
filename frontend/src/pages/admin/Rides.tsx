@@ -263,7 +263,7 @@ export function AdminRidesContent({ showExportTop = true }: { showExportTop?: bo
 
   return (
     <div className="stack">
-      <ErrorBox error={error} />
+      <ErrorBox error={error} onRetry={reload} />
 
       {/* Quick Date Presets */}
       <div className="row between wrap gap-sm">

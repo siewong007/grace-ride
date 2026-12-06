@@ -25,8 +25,8 @@ final class OfflineActionQueueTests: XCTestCase {
 
     func testEnqueueDeduplicatesSameRideAndKindAndClearBumpsGeneration() {
         let store = InMemorySecureStore()
-        var ready = true
-        let queue = OfflineActionQueue(store: store, sessionReady: { ready })
+        let ready = LockedBox(true)
+        let queue = OfflineActionQueue(store: store, sessionReady: { ready.value })
 
         let first = queue.enqueue(rideId: 10, kind: OfflineActionQueue.kindReadiness, readinessStatus: "delayed")
         let second = queue.enqueue(rideId: 10, kind: OfflineActionQueue.kindReadiness, readinessStatus: "ready")
@@ -43,11 +43,11 @@ final class OfflineActionQueueTests: XCTestCase {
         XCTAssertNil(queue.enqueue(rideId: 10, kind: OfflineActionQueue.kindStart, generation: gen0))
 
         // Session locked / signed-out refuses enqueue.
-        ready = false
+        ready.withValue { $0 = false }
         XCTAssertNil(queue.enqueue(rideId: 11, kind: OfflineActionQueue.kindStart))
 
         // Rehydrated queue reads persisted JSON from SecureStore.
-        ready = true
+        ready.withValue { $0 = true }
         XCTAssertNotNil(queue.enqueue(rideId: 12, kind: OfflineActionQueue.kindPickup))
         let rehydrated = OfflineActionQueue(store: store, sessionReady: { true })
         XCTAssertEqual(rehydrated.pending.count, 1)
@@ -61,12 +61,12 @@ final class OfflineActionQueueTests: XCTestCase {
         queue.enqueue(rideId: 2, kind: OfflineActionQueue.kindPickup)
         queue.enqueue(rideId: 3, kind: OfflineActionQueue.kindComplete)
 
-        var seenPaths: [String] = []
+        let seenPaths = LockedBox<[String]>([])
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [MockURLProtocol.self]
         MockURLProtocol.setHandler { req in
             let path = req.url?.path ?? ""
-            seenPaths.append(path)
+            seenPaths.withValue { $0.append(path) }
             if path == "/api/rides/1/start" {
                 return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true}"#.utf8))
             }
@@ -81,7 +81,7 @@ final class OfflineActionQueueTests: XCTestCase {
         let repo = makeRidesRepo(urlSessionConfig: cfg)
         let synced = await queue.flush(rides: repo)
         XCTAssertEqual(synced, 1)
-        XCTAssertEqual(seenPaths, ["/api/rides/1/start", "/api/rides/2/pickup", "/api/rides/3/complete"])
+        XCTAssertEqual(seenPaths.value, ["/api/rides/1/start", "/api/rides/2/pickup", "/api/rides/3/complete"])
         XCTAssertEqual(queue.pending.map(\.rideId), [3])
     }
 }

@@ -252,7 +252,10 @@ pub(crate) async fn compute_badges_scoped(
                     COALESCE((SELECT COUNT(*) FROM rides WHERE approved_by=$1), 0)::BIGINT,
                     (COALESCE((SELECT COUNT(*) FROM event_plan_drafts WHERE reviewed_by=$1 AND status='approved'), 0)
                      + COALESCE((SELECT COUNT(*) FROM ride_change_drafts WHERE reviewed_by=$1 AND status='approved'), 0))::BIGINT,
-                    COALESCE((SELECT COUNT(*) FROM audit_logs WHERE actor_id=$1 AND action='ride.plan_assign'), 0)::BIGINT,
+                    GREATEST(
+                        COALESCE((SELECT traffic_marshal_assignments FROM users WHERE id=$1), 0),
+                        COALESCE((SELECT COUNT(*) FROM audit_logs WHERE actor_id=$1 AND action='ride.plan_assign'), 0)
+                    )::BIGINT,
                     (COALESCE((SELECT COUNT(*) FROM help_tickets WHERE assignee_id=$1 AND status IN ('answered', 'closed')), 0)
                      + COALESCE((SELECT COUNT(*) FROM reimbursements WHERE reviewed_by=$1), 0))::BIGINT",
             )

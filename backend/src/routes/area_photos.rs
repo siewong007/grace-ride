@@ -175,7 +175,7 @@ async fn add_photo(
             .bind(u.id)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((mime, stored)) = file else {
+    let Some((mime, _stored)) = file else {
         return Err(bad(u.lang, ErrorKey::InvalidPhoto));
     };
     if !PHOTO_MIMES.contains(&mime.as_str()) {
@@ -212,9 +212,6 @@ async fn add_photo(
         Err(e) => return Err(e.into()),
     };
     tx.commit().await?;
-    if mime == "image/jpeg" {
-        strip_jpeg_file(&st, &stored).await;
-    }
     audit(
         &st.db,
         Some(u.id),
@@ -328,9 +325,7 @@ async fn delete_photo(
     .await?;
     tx.commit().await?;
     if let Some(stored) = stored {
-        if let Ok(path) = crate::routes::files::safe_upload_path(&st.cfg.upload_dir, &stored) {
-            let _ = tokio::fs::remove_file(path).await;
-        }
+        let _ = st.storage.delete(&stored).await;
     }
     audit(
         &st.db,
@@ -396,33 +391,9 @@ async fn reorder_photos(
     Ok(Json(json!({"ok": true})))
 }
 
-use crate::routes::files::strip_jpeg_metadata_strict;
-
-/// Rewrite a stored JPEG without its metadata segments. Leaves the file as it is when it
-/// cannot be parsed or has nothing to strip.
-async fn strip_jpeg_file(st: &AppState, stored: &str) {
-    let Ok(path) = crate::routes::files::safe_upload_path(&st.cfg.upload_dir, stored) else {
-        return;
-    };
-    let Ok(data) = tokio::fs::read(&path).await else {
-        return;
-    };
-    if let Ok(Some(clean)) = strip_jpeg_metadata_strict(&data) {
-        if let Err(e) = tokio::fs::write(&path, &clean).await {
-            tracing::warn!("could not strip photo metadata: {e}");
-        } else {
-            let _ = sqlx::query("UPDATE files SET size=$1 WHERE stored_name=$2")
-                .bind(clean.len() as i64)
-                .bind(stored)
-                .execute(&st.db)
-                .await;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::strip_jpeg_metadata_strict;
+    use crate::routes::files::strip_jpeg_metadata_strict;
 
     #[test]
     fn leaves_clean_or_broken_files_alone() {

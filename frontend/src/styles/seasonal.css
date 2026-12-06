@@ -77,7 +77,7 @@
   --season-snow-shadow: #C4DBE8;
   --season-snow-ridge: #D7EAF5;
   --season-snow-ink: #FFFFFF;
-  --season-card-bg: rgb(252 254 255 / 0.88);
+  --season-card-bg: rgb(252 254 255 / 0.82);
   --season-banner-bg: rgb(235 245 251 / 0.90);
   --season-banner-border: #C1DCEB;
   --season-banner-accent: #1E5B73;
@@ -120,7 +120,7 @@
     --season-snow-shadow: #6F9AB6;
     --season-snow-ridge: #456D89;
     --season-snow-ink: #FFFFFF;
-    --season-card-bg: rgb(16 30 45 / 0.84);
+    --season-card-bg: rgb(16 30 45 / 0.78);
     --season-banner-bg: rgb(16 38 56 / 0.86);
     --season-banner-border: #254863;
     --season-banner-accent: #7BD3F7;
@@ -163,7 +163,7 @@
   --season-snow-shadow: #6F9AB6;
   --season-snow-ridge: #456D89;
   --season-snow-ink: #FFFFFF;
-  --season-card-bg: rgb(16 30 45 / 0.84);
+  --season-card-bg: rgb(16 30 45 / 0.78);
   --season-banner-bg: rgb(16 38 56 / 0.86);
   --season-banner-border: #254863;
   --season-banner-accent: #7BD3F7;
@@ -201,7 +201,7 @@
   --season-ribbon-core: #C9A66B;
   --season-ribbon-glow: #E6D0A3;
   --season-spark: #165B4B;
-  --season-card-bg: rgb(252 253 252 / 0.88);
+  --season-card-bg: rgb(252 253 252 / 0.82);
   --season-banner-bg: rgb(235 244 239 / 0.90);
   --season-banner-border: #C4D9CE;
   --season-banner-accent: #C9A66B;
@@ -239,7 +239,7 @@
     --season-ribbon-core: #E2C384;
     --season-ribbon-glow: #92C7AE;
     --season-spark: #F3E5BE;
-    --season-card-bg: rgb(18 32 27 / 0.84);
+    --season-card-bg: rgb(18 32 27 / 0.78);
     --season-banner-bg: rgb(18 41 34 / 0.86);
     --season-banner-border: #284D40;
     --season-banner-accent: #E2C384;
@@ -277,7 +277,7 @@
   --season-ribbon-core: #E2C384;
   --season-ribbon-glow: #92C7AE;
   --season-spark: #F3E5BE;
-  --season-card-bg: rgb(18 32 27 / 0.84);
+  --season-card-bg: rgb(18 32 27 / 0.78);
   --season-banner-bg: rgb(18 41 34 / 0.86);
   --season-banner-border: #284D40;
   --season-banner-accent: #E2C384;
@@ -315,7 +315,7 @@
   --season-ribbon-core: #C9A25B;
   --season-ribbon-glow: #E4BD8C;
   --season-spark: #8C2D2B;
-  --season-card-bg: rgb(254 251 249 / 0.88);
+  --season-card-bg: rgb(254 251 249 / 0.82);
   --season-banner-bg: rgb(248 237 235 / 0.90);
   --season-banner-border: #DEC4BE;
   --season-banner-accent: #C9A25B;
@@ -353,7 +353,7 @@
     --season-ribbon-core: #E6C17A;
     --season-ribbon-glow: #CC8075;
     --season-spark: #F6E2B8;
-    --season-card-bg: rgb(30 20 20 / 0.84);
+    --season-card-bg: rgb(30 20 20 / 0.78);
     --season-banner-bg: rgb(42 25 25 / 0.86);
     --season-banner-border: #523332;
     --season-banner-accent: #E6C17A;
@@ -391,7 +391,7 @@
   --season-ribbon-core: #E6C17A;
   --season-ribbon-glow: #CC8075;
   --season-spark: #F6E2B8;
-  --season-card-bg: rgb(30 20 20 / 0.84);
+  --season-card-bg: rgb(30 20 20 / 0.78);
   --season-banner-bg: rgb(42 25 25 / 0.86);
   --season-banner-border: #523332;
   --season-banner-accent: #E6C17A;
@@ -429,7 +429,7 @@
   --season-ribbon-core: #D69B4D;
   --season-ribbon-glow: #BBA8DF;
   --season-spark: #4A3870;
-  --season-card-bg: rgb(253 252 255 / 0.88);
+  --season-card-bg: rgb(253 252 255 / 0.82);
   --season-banner-bg: rgb(241 236 248 / 0.90);
   --season-banner-border: #CDC2E0;
   --season-banner-accent: #D69B4D;
@@ -467,7 +467,7 @@
     --season-ribbon-core: #EAB86D;
     --season-ribbon-glow: #9E87D4;
     --season-spark: #FAF0D8;
-    --season-card-bg: rgb(24 20 37 / 0.84);
+    --season-card-bg: rgb(24 20 37 / 0.78);
     --season-banner-bg: rgb(33 27 51 / 0.86);
     --season-banner-border: #41355C;
     --season-banner-accent: #EAB86D;
@@ -505,7 +505,7 @@
   --season-ribbon-core: #EAB86D;
   --season-ribbon-glow: #9E87D4;
   --season-spark: #FAF0D8;
-  --season-card-bg: rgb(24 20 37 / 0.84);
+  --season-card-bg: rgb(24 20 37 / 0.78);
   --season-banner-bg: rgb(33 27 51 / 0.86);
   --season-banner-border: #41355C;
   --season-banner-accent: #EAB86D;
@@ -528,16 +528,90 @@
   z-index: 1;
 }
 
-:root[data-season] .login-page-wrap {
+:root[data-season] .login-page-wrap,
+:root[data-season] .auth-page,
+:root[data-season] .terms-gate-page,
+:root[data-season] .not-found-page,
+:root[data-season] #root > .page-container {
   position: relative;
   z-index: 1;
   background: transparent;
 }
 
-:root[data-season] .card {
+:root[data-season] .card,
+:root[data-season] .focus-surface {
   background: var(--season-card-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+:root[data-season] .input,
+:root[data-season] select.input,
+:root[data-season] textarea.input,
+:root[data-season] .input-affix-wrap {
+  background: var(--season-card-bg);
+}
+
+:root[data-season] .input-affix-wrap > .input {
+  background: transparent;
+}
+
+:root[data-season] .topbar,
+:root[data-season] .sidebar,
+:root[data-season] .terms-sticky-bar,
+:root[data-season] .sticky-date-header {
+  background: var(--glass-nav-bg-fallback);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-season] .topbar,
+  :root[data-season] .sidebar,
+  :root[data-season] .terms-sticky-bar,
+  :root[data-season] .sticky-date-header {
+    background: var(--glass-nav-bg);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+}
+
+:root[data-season] .card .card,
+:root[data-season] .stat-strip > .card.stat {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-season] .card .card {
+  background: transparent;
+}
+
+@media (max-width: 639px) {
+  :root[data-season] .login-split .auth-card {
+    border: none;
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (max-width: 767px) {
+  :root[data-season] .card,
+  :root[data-season] .focus-surface {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  :root[data-season] .topbar,
+  :root[data-season] .sidebar,
+  :root[data-season] .terms-sticky-bar,
+  :root[data-season] .sticky-date-header {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  :root[data-season] .dash-page .card.work-queue {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* ---------- Minimalist Editorial Seasonal Banner ---------- */

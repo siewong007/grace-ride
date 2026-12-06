@@ -1,14 +1,18 @@
 /* Sign-in: one centred card at every size. */
 .login-page-wrap {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: var(--space-6) var(--space-4);
+  padding: calc(var(--space-6) + env(safe-area-inset-top, 0px)) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
   background: var(--bg);
 }
 .login-split { width: 100%; max-width: 440px; }
 @media (max-width: 639px) {
-  .login-page-wrap { align-items: start; padding: var(--space-5) var(--space-4); }
+  .login-page-wrap {
+    align-items: start;
+    padding: calc(var(--space-5) + env(safe-area-inset-top, 0px)) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+  }
   .login-split .auth-card { border: none; padding: 0; background: transparent; }
 }
 @media (min-width: 768px) { .login-split .auth-card { padding: var(--space-8); } }

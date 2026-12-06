@@ -4,6 +4,12 @@
 -- every database open (`lib.rs::apply_reference_seed`) and runnable directly via
 -- `psql -f backend/seed.sql`:
 --   • `system_settings`: inserts missing keys without overwriting admin values.
+--   • `code_groups` & `code_items`: seeds all 19 Code Setup groups and baseline
+--     Tier-1/Tier-2 items (`ON CONFLICT DO NOTHING` preserves admin edits), then
+--     validates any unvalidated composite FKs on `events`, `rides`, `vehicles`,
+--     and `reimbursements`.
+--   • `setting_definitions` & `feature_flags`: seeds 9 typed settings and 6 flags.
+--   • `workflow_transitions`: seeds all 9 declarative state transition matrices.
 --   • `areas`: inserts all 13 canonical pickup/service areas (IDs 1..=13) only
 --     while `areas` is empty, so an area deleted by an admin never returns.
 --   • `groups`: inserts the 4 canonical church/visitor groups (IDs 1..=4).
@@ -23,7 +29,338 @@ VALUES
     ('seasonal_theme', 'normal')
 ON CONFLICT (key) DO NOTHING;
 
--- 2. Canonical pickup & service areas (IDs 1..=5 default fare areas, 6..=13 PJ/KL areas)
+-- 2. Code Setup master registry (Tier-1 admin-extensible & Tier-2 system-locked)
+INSERT INTO code_groups (group_key, name_en, name_zh, name_ms, description_en, description_zh, is_system, allow_custom, allow_deactivate)
+VALUES
+    ('event_kind', 'Event Categories', '活动类型', 'Kategori Acara', 'Activity types for church and fellowship events.', '教会与团契活动分类。', FALSE, TRUE, TRUE),
+    ('ride_assistance', 'Ride Assistance Needs', '乘车协助需求', 'Keperluan Bantuan', 'Accessibility or special care needs for riders.', '乘客的轮椅、婴儿车或特别协助选项。', FALSE, TRUE, TRUE),
+    ('vehicle_type', 'Vehicle Types', '车辆类型', 'Jenis Kenderaan', 'Volunteer driver vehicle classifications.', '义工司机登记的车辆类型。', FALSE, TRUE, TRUE),
+    ('rider_relationship', 'Proxy Rider Relationships', '代订乘客关系', 'Hubungan Penumpang', 'Standard relationships for proxy bookings.', '代他人预约接送时的常见关系分类。', FALSE, TRUE, TRUE),
+    ('reimb_trip_type', 'Reimbursement Trip Types', '报销行程类型', 'Jenis Perjalanan Tuntutan', 'Post-event return trip types for driver mileage claims.', '活动后司机送回程或宵夜行程分类。', FALSE, TRUE, TRUE),
+    ('reimb_special_reason', 'Special Reimbursement Reasons', '特别报销原因', 'Sebab Tuntutan Khas', 'Standard reasons for visitor or special transport claims.', '访客或特殊接送报销的常见原因。', FALSE, TRUE, TRUE),
+    ('seasonal_theme', 'Seasonal Themes', '节日主题', 'Tema Bermusim', 'Church-wide seasonal UI themes.', '全站节日外观主题选项。', FALSE, TRUE, TRUE),
+    ('supported_lang', 'Supported Languages', '系统语言', 'Bahasa Disokong', 'User-selectable interface languages.', '用户可选的界面语言。', FALSE, TRUE, TRUE),
+    ('ride_status', 'Ride Lifecycle Statuses', '接送状态', 'Status Perjalanan', 'System-enforced ride workflow states.', '接送行程状态（系统流程锁定）。', TRUE, FALSE, FALSE),
+    ('reimb_status', 'Reimbursement Statuses', '报销状态', 'Status Tuntutan', 'System-enforced reimbursement workflow states.', '报销审批与付款状态（系统锁定）。', TRUE, FALSE, FALSE),
+    ('reimb_kind', 'Reimbursement Kinds', '报销类别', 'Kategori Tuntutan', 'Claim categories (Grab, mileage, visitor special).', '报销单类别（系统锁定）。', TRUE, FALSE, FALSE),
+    ('event_status', 'Event Statuses', '活动状态', 'Status Acara', 'Event publication lifecycle states.', '活动发布与结束状态（系统锁定）。', TRUE, FALSE, FALSE),
+    ('settlement_status', 'Settlement Statuses', '费用分摊状态', 'Status Penyelesaian', 'Activity cost-split bill states.', '活动费用分摊账单状态（系统锁定）。', TRUE, FALSE, FALSE),
+    ('settlement_share_status', 'Settlement Share Statuses', '分摊缴付状态', 'Status Bahagian Bayaran', 'Individual share payment verification states.', '个人分摊付款核对状态（系统锁定）。', TRUE, FALSE, FALSE),
+    ('readiness_status', 'Passenger Readiness', '乘客出发准备状态', 'Kesediaan Penumpang', 'Day-of-ride readiness chips.', '接送当天乘客准备就绪状态（系统锁定）。', TRUE, FALSE, FALSE),
+    ('supper_choice', 'Post-Event Supper Choice', '活动后宵夜选择', 'Pilihan Makan Malam', 'Return-trip supper vs direct home options.', '活动结束后是否留步宵夜（系统锁定）。', TRUE, FALSE, FALSE),
+    ('notif_category', 'Notification Categories', '通知分类', 'Kategori Notifikasi', 'In-app and push notification categories.', '站内及推送通知分类（系统锁定）。', TRUE, FALSE, FALSE),
+    ('notif_priority', 'Notification Priorities', '通知优先级', 'Keutamaan Notifikasi', 'Delivery urgency levels.', '通知送达紧急程度（系统锁定）。', TRUE, FALSE, FALSE),
+    ('auth_challenge_kind', 'Auth Challenge Kinds', '认证挑战类型', 'Jenis Cabaran Pengesahan', 'Ephemeral WebAuthn/OAuth/biometric challenge types.', '认证流程挑战类型（系统锁定）。', TRUE, FALSE, FALSE)
+ON CONFLICT (group_key) DO NOTHING;
+
+INSERT INTO code_items (group_key, code, label_en, label_zh, label_ms, icon, color_token, sort_order, is_default, is_system, metadata)
+VALUES
+    -- Tier 1: event_kind
+    ('event_kind', 'badminton', 'Badminton', '羽毛球', 'Badminton', 'badminton', 'primary', 10, FALSE, FALSE, '{}'::jsonb),
+    ('event_kind', 'bowling', 'Bowling', '保龄球', 'Boling', 'bowling', 'info', 20, FALSE, FALSE, '{}'::jsonb),
+    ('event_kind', 'kayak', 'Kayaking', '皮划艇', 'Berkayak', 'kayak', 'success', 30, FALSE, FALSE, '{}'::jsonb),
+    ('event_kind', 'walk', 'Walk & Fellowship', '散步', 'Berjalan', 'walk', 'warning', 40, FALSE, FALSE, '{}'::jsonb),
+    ('event_kind', 'other', 'Other / Fellowship', '其他', 'Lain-lain', 'other', 'neutral', 99, TRUE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: ride_assistance
+    ('ride_assistance', 'wheelchair', 'Wheelchair', '需要轮椅空间', 'Kerusi Roda', 'wheelchair', 'warning', 10, FALSE, FALSE, '{}'::jsonb),
+    ('ride_assistance', 'stroller', 'Stroller / Child Seat', '婴儿车 / 儿童座椅', 'Kereta Sorong', 'stroller', 'info', 20, FALSE, FALSE, '{}'::jsonb),
+    ('ride_assistance', 'oxygen', 'Portable Oxygen', '便携氧气设备', 'Oksigen Mudah Alih', 'oxygen', 'danger', 30, FALSE, FALSE, '{}'::jsonb),
+    ('ride_assistance', 'other', 'Other Assistance', '其他协助', 'Bantuan Lain', 'other', 'neutral', 99, FALSE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: vehicle_type
+    ('vehicle_type', 'standard', 'Standard Car', '普通轿车', 'Kereta Biasa', 'car', 'primary', 10, TRUE, FALSE, '{}'::jsonb),
+    ('vehicle_type', 'other', 'MPV / Van / Other', '休旅车 / 其他车型', 'MPV / Van / Lain', 'van', 'neutral', 20, FALSE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: rider_relationship
+    ('rider_relationship', 'parent', 'Parent', '父母', 'Ibu Bapa', '', 'primary', 10, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'grandparent', 'Grandparent', '祖父母 / 长辈', 'Datuk / Nenek', '', 'primary', 20, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'spouse', 'Spouse', '配偶', 'Pasangan', '', 'info', 30, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'child', 'Child', '子女', 'Anak', '', 'info', 40, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'relative', 'Relative', '亲属', 'Saudara', '', 'neutral', 50, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'friend', 'Friend / Visitor', '朋友 / 访客', 'Rakan / Pelawat', '', 'success', 60, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'church_member', 'Church Member', '教会弟兄姐妹', 'Ahli Gereja', '', 'success', 70, FALSE, FALSE, '{}'::jsonb),
+    ('rider_relationship', 'other', 'Other', '其他', 'Lain-lain', '', 'neutral', 99, TRUE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: reimb_trip_type
+    ('reimb_trip_type', 'standard', 'Standard Trip', '常规行程', 'Perjalanan Biasa', '', 'neutral', 10, TRUE, FALSE, '{}'::jsonb),
+    ('reimb_trip_type', 'supper', 'Post-Event Supper', '活动后宵夜', 'Makan Malam Selepas Acara', '', 'info', 20, FALSE, FALSE, '{}'::jsonb),
+    ('reimb_trip_type', 'direct_return', 'Direct Return Home', '直接送回', 'Pulang Terus', '', 'primary', 30, FALSE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: reimb_special_reason
+    ('reimb_special_reason', 'visitor_pickup', 'Visitor Pickup', '接送新访客', 'Jemput Pelawat', '', 'info', 10, FALSE, FALSE, '{}'::jsonb),
+    ('reimb_special_reason', 'emergency_grab', 'Last-Minute Grab', '临时替代 Grab', 'Grab Kecemasan', '', 'warning', 20, FALSE, FALSE, '{}'::jsonb),
+    ('reimb_special_reason', 'extra_detour', 'Extra Area Detour', '跨区绕道接送', 'Lencongan Kawasan', '', 'primary', 30, FALSE, FALSE, '{}'::jsonb),
+    ('reimb_special_reason', 'other', 'Other Reason', '其他原因', 'Sebab Lain', '', 'neutral', 99, TRUE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: seasonal_theme
+    ('seasonal_theme', 'normal', 'Default Theme', '日常主题', 'Tema Biasa', 'sparkles', 'neutral', 10, TRUE, FALSE, '{}'::jsonb),
+    ('seasonal_theme', 'christmas', 'Christmas', '圣诞节', 'Krismas', 'snowflake', 'danger', 20, FALSE, FALSE, '{}'::jsonb),
+    ('seasonal_theme', 'hari_raya', 'Hari Raya', '开斋节', 'Hari Raya', 'moon-star', 'success', 30, FALSE, FALSE, '{}'::jsonb),
+    ('seasonal_theme', 'chinese_new_year', 'Chinese New Year', '农历新年', 'Tahun Baru Cina', 'flame', 'danger', 40, FALSE, FALSE, '{}'::jsonb),
+    ('seasonal_theme', 'deepavali', 'Deepavali', '屠妖节', 'Deepavali', 'flower-2', 'warning', 50, FALSE, FALSE, '{}'::jsonb),
+
+    -- Tier 1: supported_lang
+    ('supported_lang', 'zh', '中文', '中文', 'Bahasa Cina', '', 'primary', 10, TRUE, FALSE, '{}'::jsonb),
+    ('supported_lang', 'en', 'English', 'English', 'Bahasa Inggeris', '', 'neutral', 20, FALSE, FALSE, '{}'::jsonb),
+    ('supported_lang', 'ms', 'Bahasa Melayu', '马来文', 'Bahasa Melayu', '', 'neutral', 30, FALSE, FALSE, '{}'::jsonb),
+
+    -- Tier 2: ride_status
+    ('ride_status', 'pending_driver', 'Awaiting Driver', '等待司机接单', 'Menunggu Pemandu', '', 'warning', 10, TRUE, TRUE, '{"terminal":false}'::jsonb),
+    ('ride_status', 'pending_passenger', 'Awaiting Passenger Reply', '待乘客回复', 'Menunggu Penumpang', '', 'warning', 20, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('ride_status', 'pending_approval', 'Pending Staff Approval', '待交通组审批', 'Menunggu Kelulusan', '', 'info', 30, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('ride_status', 'pending_driver_confirm', 'Pending Driver Confirm', '待司机确认改派', 'Menunggu Pengesahan Pemandu', '', 'warning', 40, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('ride_status', 'confirmed', 'Confirmed', '已确认', 'Disahkan', '', 'success', 50, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('ride_status', 'in_progress', 'In Progress', '行程中', 'Dalam Perjalanan', '', 'primary', 60, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('ride_status', 'completed', 'Completed', '已完成', 'Selesai', '', 'success', 70, FALSE, TRUE, '{"terminal":true}'::jsonb),
+    ('ride_status', 'cancelled', 'Cancelled', '已取消', 'Dibatalkan', '', 'neutral', 80, FALSE, TRUE, '{"terminal":true}'::jsonb),
+    ('ride_status', 'no_show', 'No Show', '乘客未到', 'Tidak Hadir', '', 'danger', 90, FALSE, TRUE, '{"terminal":true}'::jsonb),
+    ('ride_status', 'alt_transport', 'Alternative Transport', '已改乘替代交通', 'Pengangkutan Alternatif', '', 'info', 100, FALSE, TRUE, '{"terminal":true}'::jsonb),
+
+    -- Tier 2: reimb_status
+    ('reimb_status', 'pending', 'Pending Review', '待审核', 'Menunggu Semakan', '', 'warning', 10, TRUE, TRUE, '{"terminal":false}'::jsonb),
+    ('reimb_status', 'returned', 'Returned for Info', '退回补资料', 'Dipulangkan', '', 'warning', 20, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('reimb_status', 'approved', 'Approved (Unpaid)', '已批准待付款', 'Diluluskan', '', 'info', 30, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('reimb_status', 'paid', 'Paid', '已付款', 'Dibayar', '', 'success', 40, FALSE, TRUE, '{"terminal":true}'::jsonb),
+    ('reimb_status', 'rejected', 'Rejected', '已拒绝', 'Ditolak', '', 'danger', 50, FALSE, TRUE, '{"terminal":true}'::jsonb),
+
+    -- Tier 2: reimb_kind
+    ('reimb_kind', 'grab', 'Grab / E-Hailing', 'Grab 车费', 'Grab / E-Hailing', '', 'primary', 10, TRUE, TRUE, '{}'::jsonb),
+    ('reimb_kind', 'mileage', 'Driver Mileage', '司机津贴', 'Perbatuan Pemandu', '', 'info', 20, FALSE, TRUE, '{}'::jsonb),
+    ('reimb_kind', 'visitor_special', 'Visitor Special', '访客特别接送', 'Khas Pelawat', '', 'warning', 30, FALSE, TRUE, '{}'::jsonb),
+
+    -- Tier 2: event_status
+    ('event_status', 'draft', 'Draft', '草稿', 'Draf', '', 'neutral', 10, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('event_status', 'published', 'Published', '已发布', 'Diterbitkan', '', 'success', 20, TRUE, TRUE, '{"terminal":false}'::jsonb),
+    ('event_status', 'finished', 'Finished', '已结束', 'Tamat', '', 'info', 30, FALSE, TRUE, '{"terminal":true}'::jsonb),
+    ('event_status', 'cancelled', 'Cancelled', '已取消', 'Dibatalkan', '', 'danger', 40, FALSE, TRUE, '{"terminal":true}'::jsonb),
+
+    -- Tier 2: settlement_status
+    ('settlement_status', 'draft', 'Draft', '草稿', 'Draf', '', 'neutral', 10, TRUE, TRUE, '{"terminal":false}'::jsonb),
+    ('settlement_status', 'published', 'Published', '已发布', 'Diterbitkan', '', 'info', 20, FALSE, TRUE, '{"terminal":false}'::jsonb),
+    ('settlement_status', 'closed', 'Closed', '已结账', 'Ditutup', '', 'success', 30, FALSE, TRUE, '{"terminal":true}'::jsonb),
+
+    -- Tier 2: settlement_share_status
+    ('settlement_share_status', 'unpaid', 'Unpaid', '未付款', 'Belum Dibayar', '', 'warning', 10, TRUE, TRUE, '{}'::jsonb),
+    ('settlement_share_status', 'pending', 'Pending Verification', '待核实', 'Menunggu Pengesahan', '', 'info', 20, FALSE, TRUE, '{}'::jsonb),
+    ('settlement_share_status', 'confirmed', 'Confirmed', '已确认', 'Disahkan', '', 'success', 30, FALSE, TRUE, '{}'::jsonb),
+    ('settlement_share_status', 'needs_info', 'Needs Info', '需补充资料', 'Perlu Maklumat', '', 'danger', 40, FALSE, TRUE, '{}'::jsonb),
+
+    -- Tier 2: readiness_status
+    ('readiness_status', 'unconfirmed', 'Unconfirmed', '未确认', 'Belum Disahkan', '', 'neutral', 10, TRUE, TRUE, '{"delay_mins":0}'::jsonb),
+    ('readiness_status', 'ready', 'Ready on Time', '已准备好', 'Sedia Tepat Masa', '', 'success', 20, FALSE, TRUE, '{"delay_mins":0}'::jsonb),
+    ('readiness_status', 'delayed_5m', 'Need 5 Mins', '需稍等 5 分钟', 'Lewat 5 Minit', '', 'warning', 30, FALSE, TRUE, '{"delay_mins":5}'::jsonb),
+    ('readiness_status', 'delayed_10m', 'Need 10 Mins', '需稍等 10 分钟', 'Lewat 10 Minit', '', 'warning', 40, FALSE, TRUE, '{"delay_mins":10}'::jsonb),
+    ('readiness_status', 'unable_to_join', 'Unable to Join', '今天无法出行', 'Tidak Dapat Hadir', '', 'danger', 50, FALSE, TRUE, '{"delay_mins":0}'::jsonb),
+
+    -- Tier 2: supper_choice
+    ('supper_choice', 'unspecified', 'Undecided', '尚未决定', 'Belum Dipilih', '', 'neutral', 10, TRUE, TRUE, '{}'::jsonb),
+    ('supper_choice', 'supper', 'Joining Supper', '参加宵夜', 'Sertai Makan Malam', '', 'info', 20, FALSE, TRUE, '{}'::jsonb),
+    ('supper_choice', 'direct_home', 'Direct Home', '直接回家', 'Pulang Terus', '', 'primary', 30, FALSE, TRUE, '{}'::jsonb),
+
+    -- Tier 2: notif_category
+    ('notif_category', 'ride', 'Rides', '接送通知', 'Perjalanan', '', 'primary', 10, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'event', 'Events', '活动通知', 'Acara', '', 'info', 20, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'cost', 'Costs & Bills', '费用分摊', 'Kos & Bil', '', 'warning', 30, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'help', 'Help Desk', '帮助中心', 'Bantuan', '', 'info', 40, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'announcement', 'Announcements', '公告', 'Pengumuman', '', 'primary', 50, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'family', 'Family', '家庭成员', 'Keluarga', '', 'success', 60, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'admin', 'Administration', '管理提醒', 'Pentadbiran', '', 'danger', 70, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'chat', 'Trip Chat', '行程聊天', 'Sembang Perjalanan', '', 'info', 80, FALSE, TRUE, '{}'::jsonb),
+    ('notif_category', 'general', 'General', '一般通知', 'Umum', '', 'neutral', 99, TRUE, TRUE, '{}'::jsonb),
+
+    -- Tier 2: notif_priority
+    ('notif_priority', 'urgent', 'Urgent', '紧急', 'Segera', '', 'danger', 10, FALSE, TRUE, '{}'::jsonb),
+    ('notif_priority', 'normal', 'Normal', '普通', 'Biasa', '', 'primary', 20, TRUE, TRUE, '{}'::jsonb),
+    ('notif_priority', 'low', 'Low', '低', 'Rendah', '', 'neutral', 30, FALSE, TRUE, '{}'::jsonb),
+
+    -- Tier 2: auth_challenge_kind
+    ('auth_challenge_kind', 'reg', 'Passkey Registration', '通行密钥注册', 'Daftar Passkey', '', 'primary', 10, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'auth', 'Passkey Sign-In', '通行密钥登录', 'Log Masuk Passkey', '', 'primary', 20, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'reauth', 'Passkey Re-auth', '通行密钥二次验证', 'Pengesahan Semula', '', 'info', 30, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'bio_reg', 'Biometric Enrollment', '生物识别绑定', 'Daftar Biometrik', '', 'primary', 40, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'bio_login', 'Biometric Sign-In', '生物识别登录', 'Log Masuk Biometrik', '', 'primary', 50, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'bio_reauth', 'Biometric Re-auth', '生物识别二次验证', 'Semak Biometrik', '', 'info', 60, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'google_totp', 'Google + TOTP Challenge', 'Google + 双重验证', 'Google + TOTP', '', 'info', 70, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'passkey_reset', 'Passkey Reset', '重置通行密钥', 'Tetap Semula Passkey', '', 'warning', 80, FALSE, TRUE, '{}'::jsonb),
+    ('auth_challenge_kind', 'google_native', 'Native Google Sign-In', '原生 Google 登录', 'Google Natif', '', 'primary', 90, FALSE, TRUE, '{}'::jsonb)
+ON CONFLICT (group_key, code) DO NOTHING;
+
+-- Validate any composite Code Setup FKs left NOT VALID during schema replay before code_items existed.
+DO $$
+DECLARE
+    pair record;
+BEGIN
+    FOR pair IN
+        SELECT * FROM (
+            VALUES
+                ('events', 'fk_events_kind_code'),
+                ('rides', 'fk_rides_assistance_code'),
+                ('vehicles', 'fk_vehicles_type_code'),
+                ('reimbursements', 'fk_reimbursements_trip_type_code')
+        ) AS t(tbl, cname)
+    LOOP
+        IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = pair.tbl::regclass AND conname = pair.cname AND NOT convalidated
+        ) THEN
+            BEGIN
+                EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', pair.tbl, pair.cname);
+            EXCEPTION WHEN foreign_key_violation THEN
+                RAISE WARNING 'rows in % break %: new rows checked, existing ones need review', pair.tbl, pair.cname;
+            END;
+        END IF;
+    END LOOP;
+END $$;
+
+-- 3. Typed setting definitions & feature flags
+INSERT INTO setting_definitions (key, category, value_type, code_group, default_value, min_val, max_val, is_public, label_en, label_zh, description_en, description_zh, sort_order)
+VALUES
+    ('audit_retention_days', 'retention', 'int', NULL, '730', 30, 3650, FALSE, 'Audit Log Retention (Days)', '审计日志保留天数', 'Days to keep staff and security audit trail entries.', '保留操作审计日志的天数（30–3650）。', 10),
+    ('chat_retention_days', 'retention', 'int', NULL, '180', 7, 3650, FALSE, 'Trip Chat Retention (Days)', '行程聊天保留天数', 'Days after trip completion before trip chat messages are purged.', '行程结束后保留聊天记录的天数（7–3650）。', 20),
+    ('inactive_account_retention_days', 'retention', 'int', NULL, '0', 0, 3650, FALSE, 'Inactive Account Retention (Days)', '长期未用账号保留天数', '0 disables auto-scrubbing; otherwise 90–3650 days.', '设为 0 表示不自动清理；否则为 90–3650 天。', 30),
+    ('ride_history_retention_days', 'retention', 'int', NULL, '0', 0, 3650, FALSE, 'Ride History Retention (Days)', '历史接送记录保留天数', '0 keeps all completed history; otherwise 90–3650 days.', '设为 0 表示永久保留；否则为 90–3650 天。', 40),
+    ('max_live_drivers', 'operations', 'int', NULL, '10', 1, 100, FALSE, 'Max Concurrent Live Drivers', '同时实时定位司机上限', 'Maximum number of drivers actively sharing live GPS simultaneously.', '同一时间允许开启实时位置共享的司机上限。', 50),
+    ('session_timeout_mins', 'security', 'int', NULL, '15', 0, 1440, FALSE, 'Default Session Auto-Lock (Mins)', '默认空闲锁定时间（分钟）', 'Inactivity minutes before auto-lock (0 disables).', '无操作自动锁定屏幕的分钟数（0 为关闭）。', 60),
+    ('seasonal_theme', 'appearance', 'code', 'seasonal_theme', 'normal', NULL, NULL, TRUE, 'Seasonal UI Theme', '全站节日主题', 'Active church-wide visual theme.', '当前启用的全站节日视觉主题。', 70),
+    ('timezone', 'system', 'text', NULL, 'Asia/Kuala_Lumpur', NULL, NULL, FALSE, 'Application Timezone', '系统时区', 'IANA timezone matching APP_TIMEZONE.', '与服务器 APP_TIMEZONE 一致的 IANA 时区。', 80),
+    ('max_reimbursement_cents', 'operations', 'int', NULL, '50000', 1000, 500000, FALSE, 'Max Single Reimbursement (Cents)', '单笔报销金额上限（分）', 'Maximum allowed amount in cents for a single member reimbursement claim.', '会员单笔报销申请的最高金额（单位：分，50000 = RM 500）。', 90)
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO feature_flags (flag_key, enabled, label_en, label_zh, description_en, description_zh)
+VALUES
+    ('feature.post_event_reimb', TRUE, 'Post-Event Driver Dispersal Claims', '活动后司机送回批量报销', 'Allow event leads to submit post-event driver dispersal mileage/supper claims.', '允许活动负责人提交活动后司机送回津贴报销。'),
+    ('feature.visitor_passes', TRUE, 'One-Time Visitor Ride Passes', '一次性访客乘车链接', 'Allow members to generate capability links for non-member visitors.', '允许会员为非会员访客生成一次性接送链接。'),
+    ('feature.auto_arrange', TRUE, 'Auto-Arrange Event Transport', '活动交通自动编排', 'Enable accessibility-aware automatic driver-to-rider pairing on the planning board.', '在交通规划板启用自动编排匹配。'),
+    ('feature.live_gps', TRUE, 'Live Trip GPS Sharing', '实时行程位置共享', 'Allow drivers and riders to share live GPS coordinates during active trips.', '允许司机与乘客在行程进行中共享实时定位。'),
+    ('feature.recurring_schedules', TRUE, 'Recurring Driver Schedules', '周期性司机排班', 'Allow drivers to configure weekly recurring availability schedules.', '允许义工司机设置每周固定出车时段。'),
+    ('feature.proxy_riders', TRUE, 'Proxy Rider Bookings', '代他人预约接送', 'Allow members to book rides on behalf of elderly or family proxy riders.', '允许会员为长辈或亲友代订接送。')
+ON CONFLICT (flag_key) DO NOTHING;
+
+-- 4. Declarative workflow transition matrix
+INSERT INTO workflow_transitions
+    (workflow_key, from_status, to_status, required_perm, requires_reason, auto_notify, description_en, description_zh)
+VALUES
+    -- Ride lifecycle
+    ('ride', 'pending_driver', 'pending_passenger', 'drive.create', FALSE, TRUE, 'Driver offers to drive passenger', '司机发出接送邀请'),
+    ('ride', 'pending_driver', 'pending_driver_confirm', 'admin_plan.update', FALSE, TRUE, 'Staff assigns driver on planning board', '交通组指派司机等待确认'),
+    ('ride', 'pending_driver', 'confirmed', 'admin_rides.update', FALSE, TRUE, 'Staff confirms ride directly', '交通组直接确认接送'),
+    ('ride', 'pending_driver', 'alt_transport', 'admin_rides.update', TRUE, TRUE, 'Staff arranges alternative transport (Grab)', '交通组改派替代交通'),
+    ('ride', 'pending_driver', 'cancelled', 'rides.delete', FALSE, TRUE, 'Passenger, staff, or expiry cancels request', '乘客、职员或系统超时取消'),
+
+    ('ride', 'pending_passenger', 'pending_approval', 'rides.update', FALSE, TRUE, 'Passenger accepts driver offer', '乘客接受司机邀请'),
+    ('ride', 'pending_passenger', 'pending_driver', 'rides.update', FALSE, TRUE, 'Passenger declines or driver withdraws', '乘客婉拒或司机撤回'),
+    ('ride', 'pending_passenger', 'pending_driver_confirm', 'admin_plan.update', FALSE, TRUE, 'Staff reassigns driver', '交通组改派司机'),
+    ('ride', 'pending_passenger', 'confirmed', 'admin_rides.update', FALSE, TRUE, 'Staff confirms ride', '交通组确认接送'),
+    ('ride', 'pending_passenger', 'alt_transport', 'admin_rides.update', TRUE, TRUE, 'Staff switches to alternative transport', '交通组改派替代交通'),
+    ('ride', 'pending_passenger', 'cancelled', 'rides.delete', FALSE, TRUE, 'Ride cancelled before confirmation', '确认前取消接送'),
+
+    ('ride', 'pending_approval', 'confirmed', 'admin_rides.update', FALSE, TRUE, 'Transport staff approves matched ride', '交通组批准接送配对'),
+    ('ride', 'pending_approval', 'pending_driver', 'admin_rides.update', TRUE, TRUE, 'Staff returns ride or driver withdraws', '退回重派或司机退出'),
+    ('ride', 'pending_approval', 'pending_driver_confirm', 'admin_rides.update', FALSE, TRUE, 'Staff reassigns to another driver', '交通组改派其他司机'),
+    ('ride', 'pending_approval', 'alt_transport', 'admin_rides.update', TRUE, TRUE, 'Staff switches to alternative transport', '交通组改派替代交通'),
+    ('ride', 'pending_approval', 'cancelled', 'rides.delete', FALSE, TRUE, 'Ride cancelled during approval', '审批期间取消'),
+
+    ('ride', 'pending_driver_confirm', 'confirmed', 'drive.update', FALSE, TRUE, 'Assigned driver confirms assignment', '司机确认接单'),
+    ('ride', 'pending_driver_confirm', 'pending_driver', 'drive.update', FALSE, TRUE, 'Driver declines or staff unassigns', '司机退出或取消指派'),
+    ('ride', 'pending_driver_confirm', 'alt_transport', 'admin_rides.update', TRUE, TRUE, 'Staff switches to alternative transport', '交通组改派替代交通'),
+    ('ride', 'pending_driver_confirm', 'cancelled', 'rides.delete', FALSE, TRUE, 'Ride cancelled while awaiting driver confirm', '待司机确认期间取消'),
+
+    ('ride', 'confirmed', 'in_progress', 'drive.update', FALSE, TRUE, 'Driver departs for trip', '司机出发开始行程'),
+    ('ride', 'confirmed', 'pending_driver', 'drive.update', TRUE, TRUE, 'Driver withdraws or staff unassigns confirmed ride', '司机退出或交通组退回'),
+    ('ride', 'confirmed', 'pending_driver_confirm', 'admin_rides.update', FALSE, TRUE, 'Staff reassigns confirmed ride', '交通组重新指派司机'),
+    ('ride', 'confirmed', 'alt_transport', 'admin_rides.update', TRUE, TRUE, 'Staff switches confirmed ride to alternative transport', '改派替代交通'),
+    ('ride', 'confirmed', 'no_show', 'drive.update', FALSE, TRUE, 'Passenger marked no-show', '标记乘客未到'),
+    ('ride', 'confirmed', 'cancelled', 'rides.delete', FALSE, TRUE, 'Confirmed ride cancelled', '已确认行程取消'),
+
+    ('ride', 'in_progress', 'completed', 'drive.update', FALSE, TRUE, 'Driver completes trip', '司机完成行程'),
+    ('ride', 'in_progress', 'no_show', 'drive.update', FALSE, TRUE, 'Passenger no-show at pickup', '上车点未见乘客'),
+    ('ride', 'in_progress', 'cancelled', 'rides.update', FALSE, TRUE, 'Passenger unable to join before pickup', '接载前乘客取消'),
+    ('ride', 'in_progress', 'pending_driver', 'admin_rides.update', TRUE, TRUE, 'Staff unassigns in-progress ride', '职员退回进行中行程'),
+    ('ride', 'in_progress', 'pending_driver_confirm', 'admin_rides.update', FALSE, TRUE, 'Staff reassigns in-progress ride', '职员改派进行中行程'),
+    ('ride', 'in_progress', 'confirmed', 'admin_rides.update', FALSE, TRUE, 'Staff reverts in-progress ride to confirmed', '职员恢复为已确认'),
+    ('ride', 'in_progress', 'alt_transport', 'admin_rides.update', TRUE, TRUE, 'Staff switches to alternative transport', '改派替代交通'),
+
+    ('ride', 'alt_transport', 'pending_driver', 'admin_rides.update', FALSE, TRUE, 'Reopen ride for volunteer driver', '重新开放给义工司机'),
+    ('ride', 'alt_transport', 'pending_driver_confirm', 'admin_rides.update', FALSE, TRUE, 'Reassign to volunteer driver', '重新指派给义工司机'),
+    ('ride', 'alt_transport', 'cancelled', 'admin_rides.delete', FALSE, TRUE, 'Cancel alternative transport ride', '取消替代交通行程'),
+
+    -- Reimbursement lifecycle
+    ('reimbursement', 'pending', 'approved', 'admin_reimb_review.update', FALSE, TRUE, 'Transport approves reimbursement claim', '交通组批准报销申请'),
+    ('reimbursement', 'pending', 'returned', 'admin_reimb_review.update', TRUE, TRUE, 'Transport returns claim for correction', '退回补交资料'),
+    ('reimbursement', 'pending', 'rejected', 'admin_reimb_review.update', TRUE, TRUE, 'Transport rejects claim or event cancelled', '拒绝报销申请'),
+    ('reimbursement', 'returned', 'pending', 'reimbursements.update', FALSE, TRUE, 'Member resubmits returned claim', '会员修正后重新提交'),
+    ('reimbursement', 'returned', 'rejected', 'admin_reimb_review.update', TRUE, TRUE, 'Staff rejects returned claim', '职员拒绝退回中的申请'),
+    ('reimbursement', 'approved', 'paid', 'admin_reimb_pay.update', FALSE, TRUE, 'Finance records payout', '财务完成付款登记'),
+    ('reimbursement', 'approved', 'rejected', 'admin_events.update', TRUE, TRUE, 'Claim rejected on event cancellation', '因活动取消而作废'),
+
+    -- Event lifecycle
+    ('event', 'draft', 'published', 'events.update', FALSE, TRUE, 'Organiser publishes event', '负责人发布活动'),
+    ('event', 'draft', 'cancelled', 'events.delete', FALSE, FALSE, 'Organiser cancels draft event', '取消草稿活动'),
+    ('event', 'published', 'draft', 'events.update', FALSE, FALSE, 'Organiser unpublishes event without signups', '撤回为草稿'),
+    ('event', 'published', 'finished', 'events.update', FALSE, TRUE, 'Organiser marks event finished', '标记活动已结束'),
+    ('event', 'published', 'cancelled', 'events.delete', FALSE, TRUE, 'Organiser cancels published event', '取消已发布活动'),
+
+    -- Settlement lifecycle
+    ('settlement', 'draft', 'published', 'settlements.update', FALSE, TRUE, 'Organiser publishes cost split bill', '发布活动费用分摊'),
+    ('settlement', 'published', 'closed', 'settlements.update', FALSE, TRUE, 'Organiser closes settled bill', '全部核实后结账关闭'),
+
+    -- Settlement share lifecycle
+    ('settlement_share', 'unpaid', 'pending', 'costs.update', FALSE, TRUE, 'Member submits payment proof', '会员提交转账证明'),
+    ('settlement_share', 'unpaid', 'confirmed', 'settlements.update', FALSE, TRUE, 'Organiser marks share paid/confirmed', '负责人确认收款'),
+    ('settlement_share', 'unpaid', 'needs_info', 'settlements.update', TRUE, TRUE, 'Organiser requests payment info', '负责人要求补充资料'),
+    ('settlement_share', 'pending', 'confirmed', 'settlements.update', FALSE, TRUE, 'Organiser confirms payment proof', '负责人核实付款成功'),
+    ('settlement_share', 'pending', 'needs_info', 'settlements.update', TRUE, TRUE, 'Organiser flags payment proof for info', '付款证明需补充说明'),
+    ('settlement_share', 'pending', 'unpaid', 'settlements.update', FALSE, FALSE, 'Organiser resets share to unpaid', '重置为未付款'),
+    ('settlement_share', 'needs_info', 'pending', 'costs.update', FALSE, TRUE, 'Member resubmits payment proof', '会员重新提交证明'),
+    ('settlement_share', 'needs_info', 'confirmed', 'settlements.update', FALSE, TRUE, 'Organiser confirms after clarification', '核实后确认收款'),
+    ('settlement_share', 'needs_info', 'unpaid', 'settlements.update', FALSE, FALSE, 'Reset share to unpaid', '重置为未付款'),
+    ('settlement_share', 'confirmed', 'needs_info', 'settlements.update', TRUE, TRUE, 'Reopen share on bill revision', '账单修订需补差额'),
+    ('settlement_share', 'confirmed', 'pending', 'settlements.update', FALSE, FALSE, 'Re-verify share on revision', '账单修订重审'),
+    ('settlement_share', 'confirmed', 'unpaid', 'settlements.update', FALSE, FALSE, 'Mark share unpaid after revision', '账单修订后待补缴'),
+
+    -- Draft lifecycles
+    ('event_plan_draft', 'draft', 'pending_approval', 'admin_plan.update', FALSE, TRUE, 'Submit plan draft for lead approval', '提交规划草稿待批'),
+    ('event_plan_draft', 'draft', 'approved', 'admin_plan.update', FALSE, TRUE, 'Lead approves plan draft', '组长批准规划草稿'),
+    ('event_plan_draft', 'draft', 'superseded', 'admin_plan.update', FALSE, FALSE, 'Superseded by another approved plan', '被其他已批准草稿取代'),
+    ('event_plan_draft', 'returned', 'draft', 'admin_plan.update', FALSE, FALSE, 'Editor resumes returned draft', '重新编辑退回的草稿'),
+    ('event_plan_draft', 'returned', 'pending_approval', 'admin_plan.update', FALSE, TRUE, 'Resubmit returned draft for approval', '重新提交审批'),
+    ('event_plan_draft', 'returned', 'approved', 'admin_plan.update', FALSE, TRUE, 'Lead approves returned draft', '组长直接批准'),
+    ('event_plan_draft', 'returned', 'superseded', 'admin_plan.update', FALSE, FALSE, 'Superseded by another approved plan', '被其他已批准草稿取代'),
+    ('event_plan_draft', 'pending_approval', 'approved', 'admin_plan.update', FALSE, TRUE, 'Traffic lead approves draft', '交通组长批准规划'),
+    ('event_plan_draft', 'pending_approval', 'returned', 'admin_plan.update', TRUE, TRUE, 'Traffic lead returns draft for edits', '退回修改'),
+    ('event_plan_draft', 'pending_approval', 'draft', 'admin_plan.update', FALSE, FALSE, 'Recall submitted draft to editing', '撤回继续编辑'),
+    ('event_plan_draft', 'pending_approval', 'superseded', 'admin_plan.update', FALSE, FALSE, 'Superseded by another approved plan', '被其他已批准草稿取代'),
+
+    ('ride_change_draft', 'draft', 'pending_approval', 'admin_rides.update', FALSE, TRUE, 'Submit ride change draft for approval', '提交单程变更草稿待批'),
+    ('ride_change_draft', 'draft', 'approved', 'admin_rides.update', FALSE, TRUE, 'Lead approves ride change draft', '组长批准变更草稿'),
+    ('ride_change_draft', 'draft', 'superseded', 'admin_rides.update', FALSE, FALSE, 'Superseded by newer change', '已被新变更取代'),
+    ('ride_change_draft', 'returned', 'draft', 'admin_rides.update', FALSE, FALSE, 'Resume returned ride change draft', '继续编辑退回草稿'),
+    ('ride_change_draft', 'returned', 'pending_approval', 'admin_rides.update', FALSE, TRUE, 'Resubmit returned change draft', '重新提交审批'),
+    ('ride_change_draft', 'returned', 'approved', 'admin_rides.update', FALSE, TRUE, 'Lead approves returned change draft', '组长直接批准'),
+    ('ride_change_draft', 'returned', 'superseded', 'admin_rides.update', FALSE, FALSE, 'Superseded by newer change', '已被新变更取代'),
+    ('ride_change_draft', 'pending_approval', 'approved', 'admin_rides.update', FALSE, TRUE, 'Lead approves ride change draft', '组长批准单程变更'),
+    ('ride_change_draft', 'pending_approval', 'returned', 'admin_rides.update', TRUE, TRUE, 'Lead returns ride change draft', '退回修改'),
+    ('ride_change_draft', 'pending_approval', 'draft', 'admin_rides.update', FALSE, FALSE, 'Recall ride change draft', '撤回修改'),
+    ('ride_change_draft', 'pending_approval', 'superseded', 'admin_rides.update', FALSE, FALSE, 'Superseded by newer change', '已被新变更取代'),
+
+    -- Help tickets & account recovery
+    ('help_ticket', 'open', 'answered', 'admin_help.update', FALSE, TRUE, 'Staff replies to ticket', '职员已回复求助'),
+    ('help_ticket', 'open', 'closed', 'help.update', FALSE, TRUE, 'Ticket closed', '求助已结案'),
+    ('help_ticket', 'answered', 'open', 'help.update', FALSE, TRUE, 'Member replies / reopens ticket', '会员跟进重新开启'),
+    ('help_ticket', 'answered', 'closed', 'help.update', FALSE, TRUE, 'Ticket resolved and closed', '问题已解决并结案'),
+    ('help_ticket', 'closed', 'open', 'help.update', FALSE, TRUE, 'Reopen closed ticket', '重新开启已结案求助'),
+
+    ('recovery_request', 'pending', 'awaiting_second', 'admin_recovery.update', FALSE, TRUE, 'First admin approves recovery', '首位管理员初审通过'),
+    ('recovery_request', 'pending', 'approved', 'admin_recovery.update', FALSE, TRUE, 'Recovery approved', '账号找回已批准'),
+    ('recovery_request', 'pending', 'rejected', 'admin_recovery.update', TRUE, TRUE, 'Recovery rejected', '账号找回被拒绝'),
+    ('recovery_request', 'pending', 'superseded', 'admin_recovery.update', FALSE, FALSE, 'Superseded by newer approved recovery', '被新批准请求取代'),
+    ('recovery_request', 'awaiting_second', 'approved', 'admin_recovery.update', FALSE, TRUE, 'Second admin approves recovery', '第二位管理员复核通过'),
+    ('recovery_request', 'awaiting_second', 'rejected', 'admin_recovery.update', TRUE, TRUE, 'Second admin rejects recovery', '第二位管理员拒绝'),
+    ('recovery_request', 'awaiting_second', 'superseded', 'admin_recovery.update', FALSE, FALSE, 'Superseded by newer approved recovery', '被新批准请求取代')
+ON CONFLICT (workflow_key, from_status, to_status) DO NOTHING;
+
+-- 5. Canonical pickup & service areas (IDs 1..=5 default fare areas, 6..=13 PJ/KL areas)
 INSERT INTO areas (name, active, demo_batch)
 SELECT name, active, NULL
 FROM (
@@ -45,7 +382,7 @@ FROM (
 WHERE NOT EXISTS (SELECT 1 FROM areas)
 ON CONFLICT (name) DO NOTHING;
 
--- 3. Canonical built-in groups (IDs 1..=4: all-members, youth, sports, visitor)
+-- 6. Canonical built-in groups (IDs 1..=4: all-members, youth, sports, visitor)
 INSERT INTO groups (name, description, is_all, demo_batch)
 VALUES
     ('全体会员', '所有获批准的会员', 1, NULL),
@@ -57,7 +394,7 @@ INSERT INTO groups (name, description, is_visitor, demo_batch)
 VALUES ('访客', '会员带来的访客', 1, NULL)
 ON CONFLICT (name) DO UPDATE SET is_visitor = 1;
 
--- 4. Starter member & staff workflow guides (editable in-app; operator edits kept)
+-- 7. Starter member & staff workflow guides (editable in-app; operator edits kept)
 INSERT INTO guide_workflows (slug, title_zh, title_en, summary_zh, summary_en, audience, steps, sort_order, published, updated_at)
 VALUES
     ('plan-transport', '为活动安排交通', 'Plan transport for an event', '从报名到当天实况，完整走一遍交通安排流程。', 'Walk through arranging rides for an event, from sign-ups to the live map.', 'staff', '[{"title_en":"Find the event","title_zh":"找到活动","body_en":"Open Events and pick the service or activity that needs transport.","body_zh":"打开「活动」页，选择需要安排交通的聚会或活动。","link":"/events/*"},{"title_en":"Open the planning board","title_zh":"打开交通规划板","body_en":"From the event, open Plan transport. Review demand by area, auto-arrange or assign drivers manually, then save.","body_zh":"在活动里进入「规划交通」。按区域查看需求，自动编排或手动指派司机后保存。","link":"/admin/events/*/plan"},{"title_en":"Watch it run on the day","title_zh":"当天跟踪","body_en":"On the day, use the live map to follow drivers sharing GPS and react to delays.","body_zh":"活动当天通过实时地图查看共享位置的司机，及时处理延误。","link":"/admin/live"}]'::jsonb, 0, TRUE, app_now()),

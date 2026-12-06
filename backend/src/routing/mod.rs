@@ -32,11 +32,14 @@ pub use trip::{driver_route, ride_eta, Destination, Origin, Stop, TripRoute};
 
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 // ---------------- Configuration and shared state ----------------
 
@@ -106,6 +109,8 @@ pub struct RoutingState {
     /// together cost one set of routing calls.
     pub(super) inflight: Mutex<HashMap<(i64, i64), Arc<Mutex<()>>>>,
     geocoder_gate: Mutex<Option<Instant>>,
+    interactive_waiters: AtomicUsize,
+    interactive_notify: Notify,
     /// Recent autocomplete answers, so retyping or several members typing the same
     /// thing don't each cost a Photon request.
     pub(super) places: Mutex<HashMap<String, (Instant, Vec<Place>)>>,
@@ -118,6 +123,8 @@ impl Default for RoutingState {
             routes: Mutex::default(),
             inflight: Mutex::default(),
             geocoder_gate: Mutex::default(),
+            interactive_waiters: AtomicUsize::new(0),
+            interactive_notify: Notify::new(),
             places: Mutex::default(),
             // rustls for TLS 1.3 everywhere (the public OSRM server refuses 1.2). Public
             // servers also drop idle keep-alive connections, so don't hold ours long.
@@ -146,8 +153,19 @@ impl RoutingState {
         self.routes.lock().await.remove(&(driver, trip));
     }
 
-    /// Nominatim allows at most one request per second.
+    /// Nominatim allows at most one request per second. Interactive lookups take priority
+    /// over background cache warming via `interactive_waiters`.
     pub(super) async fn wait_geocoder_slot(&self) {
+        struct WaitGuard<'a>(&'a RoutingState);
+        impl Drop for WaitGuard<'_> {
+            fn drop(&mut self) {
+                if self.0.interactive_waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
+                    self.0.interactive_notify.notify_waiters();
+                }
+            }
+        }
+        self.interactive_waiters.fetch_add(1, Ordering::AcqRel);
+        let _guard = WaitGuard(self);
         let mut last = self.geocoder_gate.lock().await;
         if let Some(t) = *last {
             let wait = Duration::from_millis(1100).saturating_sub(t.elapsed());
@@ -157,6 +175,29 @@ impl RoutingState {
         }
         *last = Some(Instant::now());
     }
+
+    /// Yield to any active interactive geocoding requests before consuming the Nominatim rate slot.
+    pub(super) async fn wait_geocoder_slot_background(&self) {
+        loop {
+            while self.interactive_waiters.load(Ordering::Acquire) > 0 {
+                self.interactive_notify.notified().await;
+            }
+            let mut last = self.geocoder_gate.lock().await;
+            if self.interactive_waiters.load(Ordering::Acquire) > 0 {
+                drop(last);
+                tokio::task::yield_now().await;
+                continue;
+            }
+            if let Some(t) = *last {
+                let wait = Duration::from_millis(1100).saturating_sub(t.elapsed());
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
+            }
+            *last = Some(Instant::now());
+            return;
+        }
+    }
 }
 
 /// How long a computed route is reused while the driver is moving, and while only planning.
@@ -165,62 +206,7 @@ pub(super) const PLAN_TTL: Duration = Duration::from_secs(300);
 /// Boarding time added at each pickup before the car moves on.
 pub(super) const PICKUP_DWELL_S: f64 = 60.0;
 
-// ---------------- Geometry ----------------
+// ---------------- Geometry (shared via graceride-core) ----------------
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LatLng {
-    pub lat: f64,
-    pub lng: f64,
-}
-
-/// Great-circle distance in metres.
-pub fn haversine_m(a: LatLng, b: LatLng) -> f64 {
-    const R: f64 = 6_371_000.0;
-    let (p1, p2) = (a.lat.to_radians(), b.lat.to_radians());
-    let dp = p2 - p1;
-    let dl = (b.lng - a.lng).to_radians();
-    let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    2.0 * R * h.sqrt().min(1.0).asin()
-}
-
-/// Straight-line fallback: city roads run ~35 % longer than the crow flies, at ~30 km/h.
-const ROAD_FACTOR: f64 = 1.35;
-const CITY_SPEED_MS: f64 = 30.0 / 3.6;
-
-pub(super) fn estimate(a: LatLng, b: LatLng) -> (f64, f64) {
-    let d = haversine_m(a, b) * ROAD_FACTOR;
-    (d, d / CITY_SPEED_MS)
-}
-
-pub(super) fn straight_matrix(points: &[LatLng]) -> Vec<Vec<f64>> {
-    points
-        .iter()
-        .map(|&a| points.iter().map(|&b| estimate(a, b).1).collect())
-        .collect()
-}
-
-pub(super) fn round5(x: f64) -> f64 {
-    (x * 1e5).round() / 1e5
-}
-
-/// For each waypoint, the index of the closest point on `line`, searching forward so the
-/// legs stay in order. The first and last waypoints are the line's ends.
-pub fn split_points(line: &[[f64; 2]], waypoints: &[LatLng]) -> Vec<usize> {
-    let d2 = |p: [f64; 2], w: &LatLng| (p[0] - w.lat).powi(2) + (p[1] - w.lng).powi(2);
-    let mut out = Vec::with_capacity(waypoints.len());
-    let mut from = 0;
-    for (k, w) in waypoints.iter().enumerate() {
-        let idx = if line.is_empty() || k == 0 {
-            0
-        } else if k == waypoints.len() - 1 {
-            line.len() - 1
-        } else {
-            (from..line.len())
-                .min_by(|&a, &b| d2(line[a], w).total_cmp(&d2(line[b], w)))
-                .unwrap_or(from)
-        };
-        from = idx;
-        out.push(idx);
-    }
-    out
-}
+pub(super) use graceride_core::geo::{estimate, round5, straight_matrix};
+pub use graceride_core::geo::{haversine_m, split_points, LatLng};

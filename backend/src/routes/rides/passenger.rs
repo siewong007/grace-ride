@@ -44,6 +44,19 @@ pub(super) struct CreateRide {
     return_destination: Option<String>,
 }
 
+pub(crate) async fn resolve_assistance(st: &AppState, raw: &str, notes: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    let clean_notes = notes.trim();
+    if trimmed.is_empty() {
+        return (String::new(), clean_notes.to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if st.codes.is_active_code("ride_assistance", &lower).await {
+        return (lower, clean_notes.to_string());
+    }
+    normalize_assistance(raw, notes)
+}
+
 /// Normalize UI assistance chips or free text into the canonical DB enum (`'' | wheelchair |
 /// stroller | oxygen | other`) while preserving richer descriptive details in `notes`.
 pub(crate) fn normalize_assistance(raw: &str, notes: &str) -> (String, String) {
@@ -170,6 +183,14 @@ pub(super) async fn create_ride(
         .rider_relationship
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
+    if is_proxy
+        && !st
+            .codes
+            .is_feature_enabled("feature.proxy_riders", &u.group_scope)
+            .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     if is_proxy && rider_name.is_empty() {
         return Err(bad(u.lang, ErrorKey::RiderNameRequired));
     }
@@ -242,10 +263,12 @@ pub(super) async fn create_ride(
         }
     }
 
-    let (assistance, notes) = normalize_assistance(
+    let (assistance, notes) = resolve_assistance(
+        &st,
         req.assistance.as_deref().unwrap_or_default(),
         req.notes.as_deref().unwrap_or_default(),
-    );
+    )
+    .await;
 
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO rides (passenger_id, event_id, pickup_at, pickup_area_id, pickup_address, destination, seats, assistance, notes, is_proxy, rider_name, rider_phone, rider_relationship, created_at, updated_at, as_group_id, leg)
@@ -425,7 +448,22 @@ pub(crate) async fn notify_area_drivers_pool(
     rider_label: &str,
     seats: i64,
 ) -> AppResult<()> {
-    let drivers: Vec<(i64,)> = sqlx::query_as(
+    // Convert `is_all = 1` groups to `None` so drivers in subgroups still receive church-wide alerts.
+    let effective_group = match match_group {
+        Some(gid) => {
+            let is_all: Option<i64> = sqlx::query_scalar("SELECT is_all FROM groups WHERE id = $1")
+                .bind(gid)
+                .fetch_optional(db)
+                .await?;
+            if is_all == Some(1) {
+                None
+            } else {
+                Some(gid)
+            }
+        }
+        None => None,
+    };
+    let drivers: Vec<(i64,)> = sqlx::query_as(crate::dyn_sql!(
         "WITH RECURSIVE up AS (
              SELECT $3::BIGINT AS id WHERE $3::BIGINT IS NOT NULL
              UNION
@@ -433,11 +471,13 @@ pub(crate) async fn notify_area_drivers_pool(
          )
          SELECT da.user_id FROM driver_areas da JOIN users u ON u.id = da.user_id
          WHERE da.area_id=$1 AND u.status='active' AND u.id != $2
+           AND {}
            AND ($3::BIGINT IS NULL OR u.id IN (SELECT gm.user_id FROM group_members gm WHERE gm.group_id IN (SELECT id FROM up)))",
-    )
+        crate::perms::sql_holds("u", crate::perms::Perm(crate::perms::Page::Drive, crate::perms::Act::View))
+    ))
     .bind(area)
     .bind(passenger)
-    .bind(match_group)
+    .bind(effective_group)
     .fetch_all(db)
     .await?;
     let ts_fmt = at.replace('T', " ");
@@ -617,6 +657,8 @@ pub(super) async fn cancel_ride(
         return Err(forbidden(u.lang, ErrorKey::OnlyPassengerOrStaffCanCancel));
     }
     let reason = body.and_then(|b| b.0.reason).unwrap_or_default();
+    let mut tx = st.db.begin().await?;
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(&reason)).await?;
     let old: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
         "UPDATE rides SET status='cancelled', needs_attention=0, attention_reason=$2, updated_at=$3
          FROM (SELECT id, status AS old_status, driver_id AS old_driver_id, trip_id AS old_trip_id
@@ -629,11 +671,12 @@ pub(super) async fn cancel_ride(
     .bind(id)
     .bind(&reason)
     .bind(now())
-    .fetch_optional(&st.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((old_status, old_driver_id, old_trip_id)) = old else {
         return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
     };
+    tx.commit().await?;
     if let (Some(d), Some(t)) = (old_driver_id, old_trip_id) {
         st.routing.invalidate(d, t).await;
     }
@@ -726,6 +769,7 @@ pub(super) async fn passenger_respond(
                 return Err(bad(u.lang, ErrorKey::EventNotOpen));
             }
         }
+        crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
         let accepted = sqlx::query(
             "UPDATE rides SET status='pending_approval', updated_at=$1
              WHERE id=$2 AND driver_id IS NOT DISTINCT FROM $3 AND status='pending_passenger'",
@@ -769,6 +813,8 @@ pub(super) async fn passenger_respond(
         }
     } else {
         // Reopen and let the driver go in one statement (see `driver_withdraw`).
+        let mut tx = st.db.begin().await?;
+        crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
         let declined = sqlx::query(
             "UPDATE rides SET status='pending_driver', driver_id=NULL, updated_at=$1
              WHERE id=$2 AND driver_id IS NOT DISTINCT FROM $3 AND status='pending_passenger'",
@@ -776,11 +822,12 @@ pub(super) async fn passenger_respond(
         .bind(now())
         .bind(id)
         .bind(r.driver_id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?;
         if declined.rows_affected() == 0 {
             return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
         }
+        tx.commit().await?;
         if let Some(d) = r.driver_id {
             let line = format!("{} · {}", r.p_name, r.pickup_at.replace('T', " "));
             notify(

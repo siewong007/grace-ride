@@ -94,6 +94,7 @@ public protocol GraceRideAPIProtocol: Sendable {
     // Events
     func events(scope: String?, hideDrafts: Bool?, passive: Bool) async throws -> [EventItem]
     func event(id: Int64) async throws -> EventItem
+    func eventSignups(id: Int64) async throws -> [EventSignupDto]
     func signup(id: Int64, _ body: SignupReq) async throws -> OkResponse
     func withdraw(id: Int64) async throws -> OkResponse
     func publishEvent(id: Int64) async throws -> OkResponse
@@ -162,6 +163,44 @@ public protocol GraceRideAPIProtocol: Sendable {
     func approveRecovery(id: Int64) async throws -> ApproveRecoveryResDto
     func rejectRecovery(id: Int64) async throws -> OkResponse
     func issuePasskeyReset(userId: Int64) async throws -> ApproveRecoveryResDto
+
+    // Codes, Feature Flags, Apple Auth, TOTP/Password, Erasure, Push & Staff
+    func codes() async throws -> PublicCodesResp
+    func features() async throws -> PublicFeaturesResp
+    func appleConfig() async throws -> AppleAuthConfig
+    func appleNative(_ body: AppleNativeReq) async throws -> AppleNativeResp
+    func totpSetup() async throws -> TotpSetupResp
+    func totpEnable(_ body: TotpCodeReq) async throws -> TotpEnableResp
+    func totpVerify(_ body: TotpCodeReq) async throws -> OkResponse
+    func totpReauth(_ body: TotpCodeReq) async throws -> OkResponse
+    func regenerateBackupCodes() async throws -> BackupCodesResp
+    func setPassword(_ body: SetPasswordReq) async throws -> OkResponse
+    func pushSubscriptions() async throws -> PushSubscriptionsResp
+    func deleteMobilePushToken(id: Int64) async throws -> OkResponse
+    func deletePushSubscription(id: Int64) async throws -> OkResponse
+    func sendTestPush() async throws -> PushTestResp
+    func requestErasure(_ body: ErasureRequestReq) async throws -> ErasureRequestResp
+    func thirdPartyLicenses() async throws -> [LicensePackageDto]
+    func eventVisitors(id: Int64) async throws -> [VisitorPassDto]
+    func createEventVisitor(id: Int64, _ body: CreateVisitorPassReq) async throws -> CreateVisitorPassResp
+    func reissueVisitorPass(id: Int64) async throws -> VisitorUrlResp
+    func revokeVisitorPass(id: Int64) async throws -> OkResponse
+    func createEvent(_ body: EventUpsertReq) async throws -> EventCreateResp
+    func updateEvent(id: Int64, _ body: EventUpsertReq) async throws -> OkResponse
+    func duplicateEvent(id: Int64, _ body: EventDuplicateReq) async throws -> EventCreateResp
+    func adminDashboard() async throws -> AdminDashboardSummary
+    func trafficUnmatched24h() async throws -> Unmatched24hDto
+    func adminRides(status: String?, page: Int, limit: Int) async throws -> AdminRidesPageDto
+    func adminLive() async throws -> AdminLiveDriversDto
+    func adminDrivers() async throws -> [AdminDriverDto]
+    func trafficPlans() async throws -> [TrafficEventPlanItemDto]
+    func eventPlan(id: Int64) async throws -> AdminPlanData
+    func arrangeEventPlan(id: Int64, _ body: ArrangePlanReq) async throws -> AdminPlanArrangeResp
+    func applyEventPlan(id: Int64, _ body: AdminPlanApplyReq) async throws -> OkResponse
+    func staffApproveRide(id: Int64) async throws -> OkResponse
+    func staffReturnRide(id: Int64, _ body: CancelReq) async throws -> OkResponse
+    func staffReassignRide(id: Int64, _ body: StaffReassignReq) async throws -> OkResponse
+    func staffAltTransportRide(id: Int64, _ body: CancelReq) async throws -> OkResponse
 }
 
 public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
@@ -199,7 +238,7 @@ public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
         try await client.post("api/auth/google/totp/complete", body: body)
     }
     public func googleUnlink() async throws -> OkResponse {
-        try await client.delete("api/auth/google/link")
+        try await client.delete("api/auth/google")
     }
     public func invitePreview(token: String) async throws -> InvitePreviewDto {
         try await client.get(Self.invitePath(token))
@@ -403,6 +442,9 @@ public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
         return try await client.get("api/events", query: q, headers: passive ? ["X-Passive-Poll": "1"] : [:])
     }
     public func event(id: Int64) async throws -> EventItem { try await client.get("api/events/\(id)") }
+    public func eventSignups(id: Int64) async throws -> [EventSignupDto] {
+        try await client.get("api/events/\(id)/signups")
+    }
     public func signup(id: Int64, _ body: SignupReq) async throws -> OkResponse {
         try await client.post("api/events/\(id)/signup", body: body)
     }
@@ -592,10 +634,174 @@ public final class GraceRideAPI: GraceRideAPIProtocol, @unchecked Sendable {
     public func issuePasskeyReset(userId: Int64) async throws -> ApproveRecoveryResDto {
         try await client.post("api/admin/users/\(userId)/passkey-reset")
     }
+
+    // MARK: Codes, Feature Flags, Apple Auth, TOTP/Password, Erasure, Push & Staff
+    public func codes() async throws -> PublicCodesResp {
+        try await client.get("api/codes")
+    }
+    public func features() async throws -> PublicFeaturesResp {
+        try await client.get("api/features")
+    }
+    public func appleConfig() async throws -> AppleAuthConfig {
+        try await client.get("api/auth/apple/config")
+    }
+    public func appleNative(_ body: AppleNativeReq) async throws -> AppleNativeResp {
+        try await client.post("api/auth/apple/native", body: body)
+    }
+    public func totpSetup() async throws -> TotpSetupResp {
+        try await client.post("api/auth/totp/setup")
+    }
+    public func totpEnable(_ body: TotpCodeReq) async throws -> TotpEnableResp {
+        try await client.post("api/auth/totp/enable", body: body)
+    }
+    public func totpVerify(_ body: TotpCodeReq) async throws -> OkResponse {
+        try await client.post("api/auth/totp/verify", body: body)
+    }
+    public func totpReauth(_ body: TotpCodeReq) async throws -> OkResponse {
+        try await client.post("api/auth/totp/reauth", body: body)
+    }
+    public func regenerateBackupCodes() async throws -> BackupCodesResp {
+        try await client.post("api/auth/totp/backup-codes/regenerate")
+    }
+    public func setPassword(_ body: SetPasswordReq) async throws -> OkResponse {
+        try await client.post("api/auth/password", body: body)
+    }
+    public func pushSubscriptions() async throws -> PushSubscriptionsResp {
+        try await client.get("api/push/subscriptions")
+    }
+    public func deleteMobilePushToken(id: Int64) async throws -> OkResponse {
+        try await client.delete("api/push/mobile-tokens/\(id)")
+    }
+    public func deletePushSubscription(id: Int64) async throws -> OkResponse {
+        try await client.delete("api/push/subscriptions/\(id)")
+    }
+    public func sendTestPush() async throws -> PushTestResp {
+        try await client.post("api/push/test")
+    }
+    public func requestErasure(_ body: ErasureRequestReq) async throws -> ErasureRequestResp {
+        try await client.post("api/me/erasure-request", body: body)
+    }
+    public func thirdPartyLicenses() async throws -> [LicensePackageDto] {
+        try await client.get("third-party-licenses.json")
+    }
+    public func eventVisitors(id: Int64) async throws -> [VisitorPassDto] {
+        try await client.get("api/events/\(id)/visitors")
+    }
+    public func createEventVisitor(id: Int64, _ body: CreateVisitorPassReq) async throws -> CreateVisitorPassResp {
+        try await client.post("api/events/\(id)/visitors", body: body)
+    }
+    public func reissueVisitorPass(id: Int64) async throws -> VisitorUrlResp {
+        try await client.post("api/visitor-passes/\(id)/reissue")
+    }
+    public func revokeVisitorPass(id: Int64) async throws -> OkResponse {
+        try await client.post("api/visitor-passes/\(id)/revoke")
+    }
+    public func createEvent(_ body: EventUpsertReq) async throws -> EventCreateResp {
+        try await client.post("api/events", body: body)
+    }
+    public func updateEvent(id: Int64, _ body: EventUpsertReq) async throws -> OkResponse {
+        try await client.put("api/events/\(id)", body: body)
+    }
+    public func duplicateEvent(id: Int64, _ body: EventDuplicateReq) async throws -> EventCreateResp {
+        try await client.post("api/events/\(id)/duplicate", body: body)
+    }
+    public func adminDashboard() async throws -> AdminDashboardSummary {
+        try await client.get("api/admin/dashboard")
+    }
+    public func trafficUnmatched24h() async throws -> Unmatched24hDto {
+        try await client.get("api/admin/traffic/unmatched-24h")
+    }
+    public func adminRides(status: String?, page: Int, limit: Int) async throws -> AdminRidesPageDto {
+        var q: [URLQueryItem] = [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        if let status, !status.isEmpty {
+            q.append(URLQueryItem(name: "status", value: status))
+        }
+        return try await client.get("api/admin/rides", query: q)
+    }
+    public func adminLive() async throws -> AdminLiveDriversDto {
+        try await client.get("api/admin/live")
+    }
+    public func adminDrivers() async throws -> [AdminDriverDto] {
+        try await client.get("api/admin/drivers")
+    }
+    public func trafficPlans() async throws -> [TrafficEventPlanItemDto] {
+        try await client.get("api/admin/traffic/plans")
+    }
+    public func eventPlan(id: Int64) async throws -> AdminPlanData {
+        try await client.get("api/admin/events/\(id)/plan")
+    }
+    public func arrangeEventPlan(id: Int64, _ body: ArrangePlanReq) async throws -> AdminPlanArrangeResp {
+        try await client.post("api/admin/events/\(id)/plan/arrange", body: body)
+    }
+    public func applyEventPlan(id: Int64, _ body: AdminPlanApplyReq) async throws -> OkResponse {
+        try await client.post("api/admin/events/\(id)/plan/approve", body: body)
+    }
+    public func staffApproveRide(id: Int64) async throws -> OkResponse {
+        try await client.post("api/rides/\(id)/approve")
+    }
+    public func staffReturnRide(id: Int64, _ body: CancelReq) async throws -> OkResponse {
+        try await client.post("api/rides/\(id)/return", body: body)
+    }
+    public func staffReassignRide(id: Int64, _ body: StaffReassignReq) async throws -> OkResponse {
+        try await client.post("api/rides/\(id)/reassign", body: body)
+    }
+    public func staffAltTransportRide(id: Int64, _ body: CancelReq) async throws -> OkResponse {
+        try await client.post("api/rides/\(id)/alt-transport", body: body)
+    }
 }
 
 public extension GraceRideAPIProtocol {
     func getTheme() async throws -> ThemeConfigDto {
         ThemeConfigDto(seasonalTheme: "normal", available: nil)
     }
+    func eventSignups(id: Int64) async throws -> [EventSignupDto] { [] }
+    func codes() async throws -> PublicCodesResp { PublicCodesResp() }
+    func features() async throws -> PublicFeaturesResp { PublicFeaturesResp() }
+    func appleConfig() async throws -> AppleAuthConfig { AppleAuthConfig() }
+    func appleNative(_ body: AppleNativeReq) async throws -> AppleNativeResp { AppleNativeResp() }
+    func totpSetup() async throws -> TotpSetupResp { TotpSetupResp() }
+    func totpEnable(_ body: TotpCodeReq) async throws -> TotpEnableResp { TotpEnableResp() }
+    func totpVerify(_ body: TotpCodeReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func totpReauth(_ body: TotpCodeReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func regenerateBackupCodes() async throws -> BackupCodesResp { BackupCodesResp() }
+    func setPassword(_ body: SetPasswordReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func pushSubscriptions() async throws -> PushSubscriptionsResp { PushSubscriptionsResp() }
+    func deleteMobilePushToken(id: Int64) async throws -> OkResponse { OkResponse(ok: true) }
+    func deletePushSubscription(id: Int64) async throws -> OkResponse { OkResponse(ok: true) }
+    func sendTestPush() async throws -> PushTestResp { PushTestResp() }
+    func requestErasure(_ body: ErasureRequestReq) async throws -> ErasureRequestResp { ErasureRequestResp() }
+    func thirdPartyLicenses() async throws -> [LicensePackageDto] { [] }
+    func eventVisitors(id: Int64) async throws -> [VisitorPassDto] { [] }
+    func createEventVisitor(id: Int64, _ body: CreateVisitorPassReq) async throws -> CreateVisitorPassResp {
+        CreateVisitorPassResp(id: 0, url: "", rideId: 0, validFrom: "", validUntil: "")
+    }
+    func reissueVisitorPass(id: Int64) async throws -> VisitorUrlResp { VisitorUrlResp(url: "") }
+    func revokeVisitorPass(id: Int64) async throws -> OkResponse { OkResponse(ok: true) }
+    func createEvent(_ body: EventUpsertReq) async throws -> EventCreateResp { EventCreateResp(id: 0) }
+    func updateEvent(id: Int64, _ body: EventUpsertReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func duplicateEvent(id: Int64, _ body: EventDuplicateReq) async throws -> EventCreateResp { EventCreateResp(id: 0) }
+    func adminDashboard() async throws -> AdminDashboardSummary { AdminDashboardSummary() }
+    func trafficUnmatched24h() async throws -> Unmatched24hDto { Unmatched24hDto() }
+    func adminRides(status: String?, page: Int, limit: Int) async throws -> AdminRidesPageDto { AdminRidesPageDto() }
+    func adminLive() async throws -> AdminLiveDriversDto { AdminLiveDriversDto() }
+    func adminDrivers() async throws -> [AdminDriverDto] { [] }
+    func trafficPlans() async throws -> [TrafficEventPlanItemDto] { [] }
+    func eventPlan(id: Int64) async throws -> AdminPlanData {
+        AdminPlanData(
+            event: PlanEventDto(id: id, title: "", startsAt: "", location: "", status: "published"),
+            canApprove: false,
+            visitors: [],
+            rides: [],
+            drivers: []
+        )
+    }
+    func arrangeEventPlan(id: Int64, _ body: ArrangePlanReq) async throws -> AdminPlanArrangeResp { AdminPlanArrangeResp() }
+    func applyEventPlan(id: Int64, _ body: AdminPlanApplyReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func staffApproveRide(id: Int64) async throws -> OkResponse { OkResponse(ok: true) }
+    func staffReturnRide(id: Int64, _ body: CancelReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func staffReassignRide(id: Int64, _ body: StaffReassignReq) async throws -> OkResponse { OkResponse(ok: true) }
+    func staffAltTransportRide(id: Int64, _ body: CancelReq) async throws -> OkResponse { OkResponse(ok: true) }
 }

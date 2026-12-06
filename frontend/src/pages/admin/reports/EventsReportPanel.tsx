@@ -15,6 +15,7 @@ import {
   Stat,
 } from '../../../components/ui';
 import { EVENT_KIND, fmtDateTime, useFormatT } from '../../../format';
+import { useCodes } from '../../../codes';
 import { downloadCsv, escapeCsv, exportReportPdf } from '../../../reportExport';
 import type { EventsReportData } from '../../../types/domain';
 import {
@@ -36,8 +37,17 @@ export default function EventsReportPanel({
   groupId?: string;
   onGroupChange?: (next: string) => void;
 }) {
-  const { t } = useTranslation('admin');
+  const { t, i18n } = useTranslation('admin');
   const ft = useFormatT();
+  const { activeItems } = useCodes();
+  const dynamicKinds = activeItems('event_kind');
+  const kindOptions =
+    dynamicKinds.length > 0
+      ? dynamicKinds.map((item) => ({
+          code: item.code,
+          label: i18n.language.startsWith('zh') ? item.label_zh : item.label_en,
+        }))
+      : KIND_OPTIONS.map((k) => ({ code: k, label: ft(EVENT_KIND[k]?.label ?? k) }));
   const [kind, setKind] = useState('');
   const [localGroupId, setLocalGroupId] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -185,9 +195,9 @@ export default function EventsReportPanel({
                 onChange={(e) => setKind(e.target.value)}
               >
                 <option value="">{t('reports.allKinds')}</option>
-                {KIND_OPTIONS.map((k) => (
-                  <option key={k} value={k}>
-                    {ft(EVENT_KIND[k]?.label ?? k)}
+                {kindOptions.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
                   </option>
                 ))}
               </select>

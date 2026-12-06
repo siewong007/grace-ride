@@ -4,6 +4,7 @@ import { Check, Edit2, Minus, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { del, post, put, useApi } from '../../api';
 import { useAuth } from '../../auth';
+import { useCodes } from '../../codes';
 import {
   Button,
   Card,
@@ -25,7 +26,19 @@ interface VehicleModalProps {
 }
 
 function VehicleModal({ vehicle, onClose, onSave }: VehicleModalProps) {
-  const { t } = useTranslation('drive');
+  const { t, i18n } = useTranslation('drive');
+  const { activeItems } = useCodes();
+  const dynamicVehicleTypes = activeItems('vehicle_type');
+  const vehicleTypeOptions =
+    dynamicVehicleTypes.length > 0
+      ? dynamicVehicleTypes.map((item) => ({
+          code: item.code,
+          label: i18n.language.startsWith('zh') ? item.label_zh : item.label_en,
+        }))
+      : [
+          { code: 'standard', label: t('vehicleTypeStandard') },
+          { code: 'other', label: t('vehicleTypeOther') },
+        ];
   const [form, setForm] = useState<Vehicle>({
     id: vehicle?.id,
     model: vehicle?.model ?? '',
@@ -131,8 +144,11 @@ function VehicleModal({ vehicle, onClose, onSave }: VehicleModalProps) {
               value={form.vehicle_type}
               onChange={(e) => setF('vehicle_type', e.target.value)}
             >
-              <option value="standard">{t('vehicleTypeStandard')}</option>
-              <option value="other">{t('vehicleTypeOther')}</option>
+              {vehicleTypeOptions.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </Field>
         </div>

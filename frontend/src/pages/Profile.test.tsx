@@ -643,7 +643,7 @@ describe('Profile compact layout', () => {
     fireEvent.click(screen.getByRole('button', { name: /Account security/i }));
     fireEvent.click(screen.getByRole('button', { name: 'setupTotp' }));
     const qr = await screen.findByAltText('totpQrAlt');
-    expect(qr.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
+    expect(qr.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
     expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
   });
 

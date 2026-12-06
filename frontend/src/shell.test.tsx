@@ -204,7 +204,7 @@ describe('Layout and Navigation', () => {
     expect(bottomNav).toHaveAttribute('data-has-active', 'true');
     expect(bottomNav.style.getPropertyValue('--tab-count')).toBe('3');
     expect(bottomNav.style.getPropertyValue('--active-index')).toBe('0');
-    expect(bottomNav.querySelectorAll('.bottom-tab-label.sr-only')).toHaveLength(3);
+    expect(bottomNav.querySelectorAll('.bottom-tab-label')).toHaveLength(3);
     expect(bottomNav.querySelector('.bottom-tab-avatar .avatar')).toBeInTheDocument();
 
     expect(screen.getAllByRole('button', { name: /Search/i }).length).toBeGreaterThanOrEqual(2);

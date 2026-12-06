@@ -1,6 +1,7 @@
 package org.pjstatecm.graceride.platform
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
@@ -32,12 +33,14 @@ object ExportShare {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, safeName)
+            clipData = ClipData.newRawUri(safeName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (context !is android.app.Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
         val chooser = Intent.createChooser(send, chooserTitle ?: safeName).apply {
+            clipData = ClipData.newRawUri(safeName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (context !is android.app.Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -47,6 +50,8 @@ object ExportShare {
             context.startActivity(chooser)
             true
         } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
             false
         }
     }

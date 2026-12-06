@@ -551,6 +551,7 @@ pub(super) async fn passkey_register_finish(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    st.session_cache.invalidate_user(u.id);
     // Registering a passkey upgrades and rotates the current session.
     let jar = rotate_session(&st, jar, &u, true, true, false).await?;
     audit(
@@ -598,12 +599,17 @@ pub(super) async fn delete_passkey(
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
     require_recent_sign_in(&st, &u).await?;
+    let mut tx = st.db.begin().await?;
+    super::ensure_other_sign_in_method(&mut tx, u.id, u.lang, super::RemovingFactor::Passkey(id))
+        .await?;
     let gone: Option<(String,)> =
         sqlx::query_as("DELETE FROM passkeys WHERE id=$1 AND user_id=$2 RETURNING label")
             .bind(id)
             .bind(u.id)
-            .fetch_optional(&st.db)
+            .fetch_optional(&mut *tx)
             .await?;
+    tx.commit().await?;
+    st.session_cache.invalidate_user(u.id);
     if let Some((label,)) = gone {
         revoke_other_sessions(&st.db, u.id, &u.session_id).await?;
         audit(

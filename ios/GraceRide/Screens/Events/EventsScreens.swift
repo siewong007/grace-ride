@@ -110,7 +110,7 @@ public struct EventsScreen: View {
             if me?.can("events", act: "create") == true {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        onOpenWeb("/events/new")
+                        onNavigate(.eventForm(editId: nil, duplicateFromId: nil))
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -257,6 +257,13 @@ public struct EventDetailScreen: View {
     @State private var selectedGroupId: Int64?
     @State private var showCheckinScanner = false
     @State private var showMemberScanner = false
+    @State private var showKioskQR = false
+    @State private var showNewVisitor = false
+    @State private var visitorName = ""
+    @State private var visitorPhone = ""
+    @State private var visitorAddress = ""
+    @State private var visitorAreaId: Int64?
+    @State private var areas: [Area] = []
     @State private var manualCheckinCode = ""
     @State private var calendarBanner: String?
 
@@ -371,6 +378,14 @@ public struct EventDetailScreen: View {
                         checkinSection(ev: ev, lang: lang)
                     }
 
+                    if container.isFeatureEnabled("feature.visitor_passes") && (ev.mySignup != nil || ev.canManage) {
+                        visitorPassesSection(ev: ev, lang: lang)
+                    }
+
+                    if ev.attendanceEnabled && (ev.canSeeSignups || ev.canManage) && !vm.signups.isEmpty {
+                        attendanceRosterSection(ev: ev, lang: lang)
+                    }
+
                     if ev.canManage || ev.canPublish || ev.canUnpublish {
                         manageSection(ev: ev, lang: lang)
                     }
@@ -386,8 +401,75 @@ public struct EventDetailScreen: View {
         }
         .task {
             await vm.load()
+            if let ev = vm.event {
+                await vm.loadOrganizerExtras(event: ev)
+            }
             if let code = checkinCode, !code.isEmpty {
                 manualCheckinCode = code
+            }
+        }
+        .sheet(isPresented: $showKioskQR) {
+            NavigationStack {
+                VStack(spacing: 16) {
+                    let qrPayload = vm.checkinInfo.flatMap { info -> String? in
+                        let c = evCodeOrEmpty()
+                        return c.isEmpty ? nil : "grcheckin:\(info.id):\(c)"
+                    } ?? "grcheckin:\(eventId):\(vm.event?.checkinCode ?? "")"
+                    QrCodeView(payload: qrPayload, size: 220, boostBrightness: true)
+                    Text(L10n.tr("event_kiosk_qr_hint", lang: lang))
+                        .font(GrTypography.caption)
+                        .foregroundStyle(GrColors.muted)
+                        .multilineTextAlignment(.center)
+                    Spacer()
+                }
+                .padding()
+                .navigationTitle(L10n.tr("event_kiosk_qr_title", lang: lang))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.tr("common_close", lang: lang)) { showKioskQR = false }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showNewVisitor) {
+            NavigationStack {
+                Form {
+                    TextField(L10n.tr("visitor_name_hint", lang: lang), text: $visitorName)
+                    TextField(L10n.tr("profile_phone", lang: lang), text: $visitorPhone).keyboardType(.phonePad)
+                    if !areas.isEmpty {
+                        Picker(L10n.tr("ride_new_area", lang: lang), selection: $visitorAreaId) {
+                            ForEach(areas.filter(\.active)) { a in Text(a.name).tag(Int64?.some(a.id)) }
+                        }
+                    }
+                    TextField(L10n.tr("ride_new_address", lang: lang), text: $visitorAddress)
+                }
+                .navigationTitle(L10n.tr("visitor_invite_new", lang: lang))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.tr("common_cancel", lang: lang)) { showNewVisitor = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.tr("common_submit", lang: lang)) {
+                            guard let ev = vm.event, let aid = visitorAreaId ?? areas.first?.id else { return }
+                            Task {
+                                let ok = await vm.createVisitor(CreateVisitorPassReq(
+                                    name: visitorName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    phone: visitorPhone.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    pickupAt: ev.startsAt,
+                                    pickupAreaId: aid,
+                                    pickupAddress: visitorAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                                ))
+                                if ok {
+                                    visitorName = ""; visitorPhone = ""; visitorAddress = ""
+                                    showNewVisitor = false
+                                }
+                            }
+                        }
+                        .disabled(vm.busy || visitorName.trimmingCharacters(in: .whitespaces).isEmpty || visitorAddress.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
             }
         }
         .sheet(isPresented: $showSignupSheet) {
@@ -457,7 +539,8 @@ public struct EventDetailScreen: View {
                     .buttonStyle(GrPrimaryButtonStyle())
                 }
 
-                if container.auth.me?.can("rides", act: "create") == true {
+                if container.auth.me?.can("rides", act: "create") == true
+                    && container.isFeatureEnabled("feature.proxy_riders") {
                     Button(L10n.tr("event_book_for_family", lang: lang)) {
                         onNavigate(.rideNew(eventId: ev.id, proxy: true))
                     }
@@ -575,11 +658,120 @@ public struct EventDetailScreen: View {
                 )
             }
 
-            Button(L10n.tr("event_open_web_full", lang: lang)) {
-                onOpenWeb("/events/\(ev.id)/edit")
+            if ev.canManage {
+                HStack(spacing: 8) {
+                    Button(L10n.tr("event_edit_btn", lang: lang)) {
+                        onNavigate(.eventForm(editId: ev.id, duplicateFromId: nil))
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
+
+                    Button(L10n.tr("event_duplicate_btn", lang: lang)) {
+                        onNavigate(.eventForm(editId: nil, duplicateFromId: ev.id))
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
+                }
+
+                if ev.attendanceEnabled {
+                    Button {
+                        showKioskQR = true
+                    } label: {
+                        Label(L10n.tr("event_kiosk_qr_btn", lang: lang), systemImage: "qrcode")
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
+                }
+
+                if ev.mileageClaimable && container.isFeatureEnabled("feature.post_event_reimb") {
+                    Button(L10n.tr("event_post_event_reimb_btn", lang: lang)) {
+                        onOpenWeb("/events/\(ev.id)/edit")
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
+                }
             }
-            .font(GrTypography.caption)
-            .foregroundStyle(GrColors.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .grCard()
+    }
+
+    private func evCodeOrEmpty() -> String {
+        vm.event?.checkinCode ?? ""
+    }
+
+    @ViewBuilder
+    private func visitorPassesSection(ev: EventItem, lang: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.tr("visitor_passes_title", lang: lang))
+                    .font(GrTypography.label)
+                    .foregroundStyle(GrColors.muted)
+                Spacer()
+                Button(L10n.tr("visitor_invite_new", lang: lang)) {
+                    Task {
+                        if areas.isEmpty {
+                            areas = (try? await container.api.areas()) ?? []
+                            visitorAreaId = areas.first?.id
+                        }
+                        showNewVisitor = true
+                    }
+                }
+                .font(GrTypography.caption.weight(.semibold))
+            }
+
+            if let shareURL = vm.lastVisitorURL, let url = URL(string: shareURL) {
+                ShareLink(item: url) {
+                    Label(L10n.tr("visitor_share_link", lang: lang), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(GrOutlineButtonStyle())
+            }
+
+            ForEach(vm.visitors) { v in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(v.name).font(GrTypography.bodyMedium)
+                        Text(v.state).font(GrTypography.caption).foregroundStyle(GrColors.muted)
+                    }
+                    Spacer()
+                    Button(L10n.tr("visitor_reissue", lang: lang)) {
+                        Task { await vm.reissueVisitor(id: v.id) }
+                    }
+                    .font(GrTypography.caption)
+                    Button(L10n.tr("visitor_revoke", lang: lang), role: .destructive) {
+                        Task { await vm.revokeVisitor(id: v.id) }
+                    }
+                    .font(GrTypography.caption)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .grCard()
+    }
+
+    @ViewBuilder
+    private func attendanceRosterSection(ev: EventItem, lang: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.tr("event_attendance_roster", lang: lang))
+                .font(GrTypography.label)
+                .foregroundStyle(GrColors.muted)
+            ForEach(vm.signups) { row in
+                let marked = (row.attended ?? 0) == 1
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.name).font(GrTypography.bodyMedium)
+                        Text(row.status).font(GrTypography.caption).foregroundStyle(GrColors.muted)
+                    }
+                    Spacer()
+                    if ev.canManage {
+                        Button {
+                            Task { await vm.toggleAttendance(userId: row.userId, attended: !marked) }
+                        } label: {
+                            Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(marked ? GrColors.success : GrColors.muted)
+                        }
+                        .grMinTouchTarget()
+                    } else if marked {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(GrColors.success)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .grCard()

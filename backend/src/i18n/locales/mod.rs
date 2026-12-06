@@ -41,6 +41,7 @@ pub fn render(lang: Lang, key: &ErrorKey) -> String {
         ErrorKey::NoPermission => common::render(lang, CommonError::NoPermission),
         ErrorKey::MfaRequired => common::render(lang, CommonError::MfaRequired),
         ErrorKey::RateLimited => common::render(lang, CommonError::RateLimited),
+        ErrorKey::FeatureDisabled => common::render(lang, CommonError::FeatureDisabled),
 
         ErrorKey::CannotDisableSelf => admin::render(lang, AdminError::CannotDisableSelf),
         ErrorKey::CannotGrantSelfFinance => admin::render(lang, AdminError::CannotGrantSelfFinance),
@@ -71,6 +72,7 @@ pub fn render(lang: Lang, key: &ErrorKey) -> String {
         }
         ErrorKey::SuperadminOnly => admin::render(lang, AdminError::SuperadminOnly),
         ErrorKey::LastSuperadmin => admin::render(lang, AdminError::LastSuperadmin),
+        ErrorKey::LastActiveAdmin => admin::render(lang, AdminError::LastActiveAdmin),
         ErrorKey::AdminAppointmentRestricted => {
             admin::render(lang, AdminError::AdminAppointmentRestricted)
         }
@@ -129,6 +131,9 @@ pub fn render(lang: Lang, key: &ErrorKey) -> String {
         ErrorKey::TermsRequired => auth::render(lang, AuthError::TermsRequired),
         ErrorKey::SessionLocked => auth::render(lang, AuthError::SessionLocked),
         ErrorKey::UnlockMethodRequired => auth::render(lang, AuthError::UnlockMethodRequired),
+        ErrorKey::CannotDeleteLastSignInMethod => {
+            auth::render(lang, AuthError::CannotDeleteLastSignInMethod)
+        }
         ErrorKey::TurnstileRequired => auth::render(lang, AuthError::TurnstileRequired),
         ErrorKey::TurnstileFailed => auth::render(lang, AuthError::TurnstileFailed),
         ErrorKey::GoogleNotConfigured => auth::render(lang, AuthError::GoogleNotConfigured),
@@ -237,6 +242,7 @@ pub fn render(lang: Lang, key: &ErrorKey) -> String {
             rides::render(lang, RidesError::PassengerAlreadyPickedUp)
         }
         ErrorKey::NoShowTooEarly => rides::render(lang, RidesError::NoShowTooEarly),
+        ErrorKey::RideStartTooEarly => rides::render(lang, RidesError::RideStartTooEarly),
         ErrorKey::InvalidLocation => rides::render(lang, RidesError::InvalidLocation),
         ErrorKey::MaxLiveDriversReached { live, limit } => rides::render(
             lang,
@@ -538,6 +544,7 @@ mod tests {
             ErrorKey::NoPermission => ErrorKey::NoPermission,
             ErrorKey::MfaRequired => ErrorKey::MfaRequired,
             ErrorKey::RateLimited => ErrorKey::RateLimited,
+            ErrorKey::FeatureDisabled => ErrorKey::FeatureDisabled,
 
             ErrorKey::CannotDisableSelf => ErrorKey::CannotDisableSelf,
             ErrorKey::CannotGrantSelfFinance => ErrorKey::CannotGrantSelfFinance,
@@ -560,6 +567,7 @@ mod tests {
             ErrorKey::CannotRemoveOwnRoleAccess => ErrorKey::CannotRemoveOwnRoleAccess,
             ErrorKey::SuperadminOnly => ErrorKey::SuperadminOnly,
             ErrorKey::LastSuperadmin => ErrorKey::LastSuperadmin,
+            ErrorKey::LastActiveAdmin => ErrorKey::LastActiveAdmin,
             ErrorKey::AdminAppointmentRestricted => ErrorKey::AdminAppointmentRestricted,
             ErrorKey::RankTooLow => ErrorKey::RankTooLow,
             ErrorKey::CannotGrantUnheldPermission => ErrorKey::CannotGrantUnheldPermission,
@@ -604,6 +612,7 @@ mod tests {
             ErrorKey::TermsRequired => ErrorKey::TermsRequired,
             ErrorKey::SessionLocked => ErrorKey::SessionLocked,
             ErrorKey::UnlockMethodRequired => ErrorKey::UnlockMethodRequired,
+            ErrorKey::CannotDeleteLastSignInMethod => ErrorKey::CannotDeleteLastSignInMethod,
             ErrorKey::TurnstileRequired => ErrorKey::TurnstileRequired,
             ErrorKey::TurnstileFailed => ErrorKey::TurnstileFailed,
             ErrorKey::GoogleNotConfigured => ErrorKey::GoogleNotConfigured,
@@ -674,6 +683,7 @@ mod tests {
             ErrorKey::StartTripFirst => ErrorKey::StartTripFirst,
             ErrorKey::PassengerAlreadyPickedUp => ErrorKey::PassengerAlreadyPickedUp,
             ErrorKey::NoShowTooEarly => ErrorKey::NoShowTooEarly,
+            ErrorKey::RideStartTooEarly => ErrorKey::RideStartTooEarly,
             ErrorKey::InvalidLocation => ErrorKey::InvalidLocation,
             ErrorKey::MaxLiveDriversReached { .. } => ErrorKey::MaxLiveDriversReached { live: 1, limit: 1 },
             ErrorKey::RideStatusChanged => ErrorKey::RideStatusChanged,

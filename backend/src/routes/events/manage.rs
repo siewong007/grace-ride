@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::signups::{notify_promoted, promote_waitlist};
-use super::{can_manage, load_event, load_visible_event, KINDS};
+use super::{can_manage, load_event, load_visible_event};
 use crate::audience::audience_users_sql;
 use crate::auth::CurrentUser;
 use crate::error::{bad, conflict, forbidden, AppResult};
@@ -157,7 +157,7 @@ fn validate(req: &EventIn, lang: Lang) -> AppResult<(String, Option<String>)> {
     if req.cost_note.as_deref().unwrap_or("").chars().count() > 100 {
         return Err(bad(lang, ErrorKey::InvalidAction));
     }
-    if !KINDS.contains(&req.kind.as_str()) {
+    if req.kind.trim().is_empty() {
         return Err(bad(lang, ErrorKey::InvalidEventType));
     }
     if req.group_ids.is_empty() {
@@ -208,6 +208,9 @@ pub(super) async fn create_event(
         return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanCreate));
     }
     let status = parse_create_status(req.status.as_deref(), u.lang)?;
+    if !st.codes.is_active_code("event_kind", req.kind.trim()).await {
+        return Err(bad(u.lang, ErrorKey::InvalidEventType));
+    }
     let (at, dl) = validate(&req, u.lang)?;
     let icon = normalize_icon(req.icon.as_deref(), u.lang)?;
     check_area(&st, &u, req.area_id).await?;
@@ -507,6 +510,9 @@ pub(super) async fn update_event(
     if !can_manage(&u, e.created_by, Act::Update) {
         return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanEdit));
     }
+    if !st.codes.is_active_code("event_kind", req.kind.trim()).await {
+        return Err(bad(u.lang, ErrorKey::InvalidEventType));
+    }
     let (at, dl) = validate(&req, u.lang)?;
     let icon = normalize_icon(req.icon.as_deref(), u.lang)?;
     check_area(&st, &u, req.area_id).await?;
@@ -662,6 +668,7 @@ pub(super) async fn publish_event(
     if status != "draft" {
         return Err(bad(u.lang, ErrorKey::EventNotDraft));
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     sqlx::query("UPDATE events SET status='published' WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
@@ -747,6 +754,7 @@ pub(super) async fn unpublish_event(
     if active_signups > 0 || active_rides > 0 || settlements > 0 || extra_refs > 0 {
         return Err(conflict(u.lang, ErrorKey::EventCannotHideWithSignups));
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     sqlx::query("UPDATE events SET status='draft' WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
@@ -784,6 +792,12 @@ pub(super) async fn cancel_event(
     if !matches!(prev_status.as_deref(), Some("published" | "draft")) {
         return Err(bad(u.lang, ErrorKey::EventNotOpen));
     }
+    crate::workflow::set_tx_actor_context(
+        &mut tx,
+        Some(u.id),
+        Some(&format!("event {id} cancelled")),
+    )
+    .await?;
     sqlx::query("UPDATE events SET status='cancelled' WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
@@ -922,14 +936,17 @@ pub(super) async fn finish_event(
     if !can_manage(&u, e.created_by, Act::Update) {
         return Err(forbidden(u.lang, ErrorKey::OnlyOrganiserCanPerformAction));
     }
+    let mut tx = st.db.begin().await?;
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     let finished =
         sqlx::query("UPDATE events SET status='finished' WHERE id=$1 AND status='published'")
             .bind(id)
-            .execute(&st.db)
+            .execute(&mut *tx)
             .await?;
     if finished.rows_affected() == 0 {
         return Err(bad(u.lang, ErrorKey::EventNotOpen));
     }
+    tx.commit().await?;
     audit(&st.db, Some(u.id), "event.finish", "event", Some(id), "").await;
     Ok(Json(json!({"ok": true})))
 }

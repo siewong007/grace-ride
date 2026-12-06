@@ -25,6 +25,7 @@ pub enum AdminError {
     CannotRemoveOwnRoleAccess,
     SuperadminOnly,
     LastSuperadmin,
+    LastActiveAdmin,
     AdminAppointmentRestricted,
     RankTooLow,
     CannotGrantUnheldPermission,
@@ -89,6 +90,11 @@ pub fn render(lang: Lang, key: AdminError) -> String {
             lang,
             "必须保留至少一位启用中的超级管理员",
             "There must always be one active super admin",
+        ),
+        AdminError::LastActiveAdmin => pair(
+            lang,
+            "不能停用最后一位活跃管理员账号，请先指派另一位管理员",
+            "Cannot deactivate the last active admin account; assign another admin first",
         ),
         AdminError::AdminAppointmentRestricted => pair(
             lang,

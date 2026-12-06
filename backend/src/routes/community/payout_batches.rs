@@ -16,9 +16,9 @@ use crate::i18n::ErrorKey;
 use crate::notifications::{notify_batch, BatchNotifItem, NotifMeta};
 use crate::perms::{Act, Page};
 use crate::state::AppState;
-use crate::util::{audit, fmt_rm, now, require};
+use crate::util::{audit, fmt_rm, now, require, require_one};
 
-use super::reimbursements::PayIn;
+use super::reimbursements::{has_duplicate_paid_ref_on, validate_paid_proof_on, PayIn};
 use super::reports::parse_report_month;
 
 // ---------------- Monthly Finance Payout Batches ----------------
@@ -96,6 +96,104 @@ pub(super) async fn list_payout_batches(
             "can_pay": b.can_pay,
         }))
         .collect::<Vec<_>>())))
+}
+
+/// Inspect a payout batch together with all claims attached to it.
+pub(super) async fn get_payout_batch(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Value>> {
+    require_one(
+        &u,
+        &[
+            (Page::AdminReimbPay, Act::View),
+            (Page::AdminReimbReview, Act::View),
+        ],
+    )?;
+    let finance = u.can(Page::AdminReimbPay, Act::View);
+    let batch: Option<PayoutBatchRow> = sqlx::query_as(
+        "SELECT b.id, b.month, b.title, b.total_cents, b.claim_count, b.status, b.paid_ref,
+                b.created_by AS created_by_id, c.name AS created_by, p.name AS paid_by, b.paid_at, b.created_at,
+                ($2 AND b.status = 'open' AND b.created_by <> $3 AND b.claim_count > 0
+                 AND eligibility.claim_count = b.claim_count
+                 AND eligibility.approved_count = b.claim_count
+                 AND eligibility.approved_total = b.total_cents
+                 AND NOT COALESCE(eligibility.has_payer_conflict, false)
+                 AND NOT COALESCE(eligibility.has_cancelled_claim, false)
+                ) AS can_pay
+         FROM payout_batches b
+         JOIN users c ON c.id = b.created_by
+         LEFT JOIN users p ON p.id = b.paid_by
+         LEFT JOIN LATERAL (
+             SELECT COUNT(*)::BIGINT AS claim_count,
+                    COUNT(*) FILTER (WHERE r.status='approved')::BIGINT AS approved_count,
+                    COALESCE(SUM(r.amount_cents) FILTER (WHERE r.status='approved'), 0)::BIGINT AS approved_total,
+                    BOOL_OR(r.user_id=$3 OR r.requested_by=$3 OR r.reviewed_by=$3) AS has_payer_conflict,
+                    BOOL_OR(r.kind IN ('mileage', 'visitor_special') AND ev.status='cancelled') AS has_cancelled_claim
+             FROM reimbursements r
+             LEFT JOIN rides rd ON rd.id=r.ride_id
+             LEFT JOIN events ev ON ev.id=COALESCE(r.event_id, rd.event_id)
+             WHERE r.batch_id=b.id
+         ) eligibility ON true
+         WHERE b.id = $1",
+    )
+    .bind(id)
+    .bind(u.can(Page::AdminReimbPay, Act::Update))
+    .bind(u.id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some(b) = batch else {
+        return Err(not_found(u.lang));
+    };
+    let claims: Vec<(
+        i64,
+        i64,
+        String,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+    )> = sqlx::query_as(
+        "SELECT r.id, r.user_id, u.name, r.kind, r.amount_cents, r.status, r.description,
+                    r.payee_name, r.payee_phone, r.paid_proof_file_id
+             FROM reimbursements r
+             JOIN users u ON u.id = r.user_id
+             WHERE r.batch_id = $1
+             ORDER BY r.id",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!({
+        "id": b.id,
+        "month": b.month,
+        "title": b.title,
+        "total_cents": b.total_cents,
+        "claim_count": b.claim_count,
+        "status": b.status,
+        "paid_ref": if finance { Some(b.paid_ref) } else { None },
+        "created_by_id": b.created_by_id,
+        "created_by": b.created_by,
+        "paid_by": b.paid_by,
+        "paid_at": b.paid_at,
+        "created_at": b.created_at,
+        "can_pay": b.can_pay,
+        "claims": claims.into_iter().map(|(cid, uid, uname, kind, amt, status, desc, pname, pphone, proof)| json!({
+            "id": cid,
+            "user": { "id": uid, "name": uname },
+            "kind": kind,
+            "amount_cents": amt,
+            "status": status,
+            "description": desc,
+            "payee_name": if finance { Some(pname) } else { None },
+            "payee_phone": if finance { Some(pphone) } else { None },
+            "paid_proof_file_id": if finance { proof } else { None },
+        })).collect::<Vec<_>>(),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -335,6 +433,7 @@ pub(super) async fn cancel_payout_batch(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+
     audit(
         &st.db,
         Some(u.id),
@@ -363,6 +462,8 @@ pub(super) async fn pay_payout_batch(
     }
 
     let mut tx = st.db.begin().await?;
+    let paid_proof_file_id = validate_paid_proof_on(&mut tx, &u, req.paid_proof_file_id).await?;
+    let dup = has_duplicate_paid_ref_on(&mut tx, paid_ref, None, Some(id)).await?;
     let batch: Option<(String, i64, i64, i64)> = sqlx::query_as(
         "SELECT status, created_by, total_cents, claim_count FROM payout_batches WHERE id=$1 FOR UPDATE",
     )
@@ -432,13 +533,16 @@ pub(super) async fn pay_payout_batch(
     let ts_now = now();
     let claim_ids: Vec<i64> = claims.iter().map(|(cid, ..)| *cid).collect();
     sqlx::query(
-        "UPDATE reimbursements SET status='paid', payee_verified=1, paid_ref=$1, paid_by=$2, paid_at=$3, updated_at=$3
+        "UPDATE reimbursements
+         SET status='paid', payee_verified=1, paid_ref=$1, paid_by=$2, paid_at=$3, updated_at=$3,
+             paid_proof_file_id=COALESCE($5, paid_proof_file_id)
          WHERE id = ANY($4)",
     )
     .bind(paid_ref)
     .bind(u.id)
     .bind(&ts_now)
     .bind(&claim_ids)
+    .bind(paid_proof_file_id)
     .execute(&mut *tx)
     .await?;
     let updated = sqlx::query(
@@ -455,6 +559,22 @@ pub(super) async fn pay_payout_batch(
         return Err(conflict(u.lang, ErrorKey::BatchAlreadyPaid));
     }
     tx.commit().await?;
+
+    let notif_max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM notifications")
+        .fetch_one(&st.db)
+        .await
+        .unwrap_or(0);
+    for cid in &claim_ids {
+        crate::notifications::resolve::mark_entity_read(
+            &st.db,
+            u.id,
+            "reimbursement",
+            *cid,
+            true,
+            notif_max_id,
+        )
+        .await;
+    }
 
     let batch: Vec<BatchNotifItem> = claims
         .into_iter()
@@ -485,5 +605,7 @@ pub(super) async fn pay_payout_batch(
         paid_ref,
     )
     .await;
-    Ok(Json(json!({ "ok": true, "paid_count": claim_ids.len() })))
+    Ok(Json(
+        json!({ "ok": true, "paid_count": claim_ids.len(), "duplicate_paid_ref": dup }),
+    ))
 }

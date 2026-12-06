@@ -1,0 +1,141 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT group_key, name_en, name_zh, name_ms, description_en, description_zh,\n                  is_system, allow_custom, allow_deactivate,\n                  meta_schema::text AS \"meta_schema!\", updated_at\n           FROM code_groups\n           ORDER BY is_system ASC, group_key ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "group_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name_en",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "name_en"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name_zh",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "name_zh"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name_ms",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "name_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "description_en",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "description_en"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "description_zh",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "description_zh"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "is_system",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "is_system"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "allow_custom",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "allow_custom"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "allow_deactivate",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "allow_deactivate"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "meta_schema!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "updated_at",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "9262282969ff28b001eaf8aadf86d08c4830cfa7384bcd5e3255e9da340d397f"
+}

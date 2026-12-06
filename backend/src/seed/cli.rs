@@ -3,7 +3,7 @@ use sqlx::PgPool;
 
 use super::bootstrap::insert_reference_data;
 use super::core::seed_core;
-use super::edge::seed_edge;
+use super::edge::seed_edge_with_uploads;
 use super::helpers::ensure_demo_batches;
 use super::scale::{seed_full, seed_reset, seed_scale};
 use super::scenarios::seed_scenarios_with_uploads;
@@ -31,7 +31,7 @@ pub async fn run_cli(
         }
         "edge" => {
             crate::perms::sync(db).await?;
-            seed_edge(db).await?;
+            seed_edge_with_uploads(db, Some(&cfg.upload_dir)).await?;
             let report = seed_verify(db).await?;
             Ok(json!({ "command": "edge", "report": report }))
         }

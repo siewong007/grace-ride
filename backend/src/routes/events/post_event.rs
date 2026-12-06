@@ -67,6 +67,13 @@ async fn check_post_event_auth(
     u: &CurrentUser,
     event_id: i64,
 ) -> AppResult<(i64, String, Option<i64>, bool)> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.post_event_reimb", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     let row: Option<(i64, String, Option<i64>, String, i64)> = sqlx::query_as(
         "SELECT created_by, title, area_id, status, mileage_claimable FROM events WHERE id = $1",
     )

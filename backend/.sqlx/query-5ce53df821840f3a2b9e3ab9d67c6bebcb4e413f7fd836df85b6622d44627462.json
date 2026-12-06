@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT allow_custom FROM code_groups WHERE group_key = $1 FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "allow_custom",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "allow_custom"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5ce53df821840f3a2b9e3ab9d67c6bebcb4e413f7fd836df85b6622d44627462"
+}

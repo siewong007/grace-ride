@@ -667,4 +667,49 @@ describe('PlanTransport draft & traffic lead approval', () => {
     expect(currentPlan.rides[0].status).toBe('confirmed');
     expect(currentPlan.rides[0].driver_id).toBe(7004);
   });
+
+  it('runs WASM auto-arrange scenarios and lets planners apply a scenario from DiagnosisDrawerModal', async () => {
+    (authMod.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      can: () => true,
+      me: { id: 1, name: 'Admin', roles: ['admin'] },
+    });
+
+    vi.spyOn(apiMod, 'useApi').mockReturnValue({
+      data: {
+        ...planFixture,
+        can_approve: true,
+        draft: null,
+        visitors: [],
+      },
+      error: null,
+      loading: false,
+      refreshing: false,
+      reload: vi.fn(),
+      setData: vi.fn(),
+    });
+
+    render(
+      <ConfirmProvider>
+        <MemoryRouter initialEntries={['/admin/events/5/plan']}>
+          <Routes>
+            <Route path="/admin/events/:id/plan" element={<PlanTransport />} />
+          </Routes>
+        </MemoryRouter>
+      </ConfirmProvider>,
+    );
+
+    const strategySelect = screen.getByLabelText(/arrange mode/i);
+    await userEvent.selectOptions(strategySelect, 'min_cars');
+    expect((strategySelect as HTMLSelectElement).value).toBe('min_cars');
+
+    await userEvent.click(screen.getByRole('button', { name: /auto-arrange/i }));
+
+    const diagDialog = await screen.findByRole('dialog', { name: /auto-arrange insights/i });
+    const scenarioBtn = await within(diagDialog).findByRole('button', { name: /shortest detour/i });
+    await userEvent.click(scenarioBtn);
+
+    await waitFor(() =>
+      expect((strategySelect as HTMLSelectElement).value).toBe('min_detour'),
+    );
+  });
 });

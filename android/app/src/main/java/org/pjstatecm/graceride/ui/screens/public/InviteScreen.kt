@@ -44,6 +44,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -148,7 +152,7 @@ fun InviteScreen(
             else -> {
                 val errText = state.error ?: state.errorRes?.let { resId ->
                     if (resId == R.string.invite_name_too_long) {
-                        stringResource(resId, 80)
+                        stringResource(resId, 60)
                     } else {
                         stringResource(resId)
                     }
@@ -294,10 +298,23 @@ fun InviteScreen(
                                         )
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                         listOf(
+                                            R.string.terms_service_title to R.string.terms_service_body,
+                                            R.string.terms_who_title to R.string.terms_who_body,
+                                            R.string.terms_controller_title to R.string.terms_controller_body,
                                             R.string.terms_info_title to R.string.terms_info_body,
+                                            R.string.terms_sensitive_title to R.string.terms_sensitive_body,
                                             R.string.terms_purpose_title to R.string.terms_purpose_body,
                                             R.string.terms_location_title to R.string.terms_location_body,
+                                            R.string.terms_see_title to R.string.terms_see_body,
+                                            R.string.terms_third_title to R.string.terms_third_body,
+                                            R.string.terms_external_title to R.string.terms_external_body,
+                                            R.string.terms_security_title to R.string.terms_security_body,
+                                            R.string.terms_retention_title to R.string.terms_retention_body,
+                                            R.string.terms_rights_title to R.string.terms_rights_body,
+                                            R.string.terms_drivers_title to R.string.terms_drivers_body,
                                             R.string.terms_conduct_title to R.string.terms_conduct_body,
+                                            R.string.terms_ownership_title to R.string.terms_ownership_body,
+                                            R.string.terms_changes_title to R.string.terms_changes_body,
                                             R.string.terms_accept_title to R.string.terms_accept_body,
                                         ).forEach { (titleRes, bodyRes) ->
                                             Text(
@@ -432,6 +449,71 @@ fun InviteScreen(
                                         modifier = Modifier.fillMaxWidth().height(48.dp),
                                     ) {
                                         Text(stringResource(R.string.invite_skip_passkey))
+                                    }
+                                    if (!isRecovery) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        if (state.passwordSaved) {
+                                            Text(
+                                                stringResource(R.string.invite_password_saved),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        } else if (!state.passwordOpen) {
+                                            TextButton(
+                                                onClick = { vm.togglePasswordOpen(true) },
+                                                enabled = !state.registeringPasskey,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(stringResource(R.string.invite_set_password_btn))
+                                            }
+                                        } else {
+                                            var pw1 by remember { mutableStateOf("") }
+                                            var pw2 by remember { mutableStateOf("") }
+                                            var localPwErr by remember { mutableStateOf<Int?>(null) }
+                                            OutlinedTextField(
+                                                value = pw1,
+                                                onValueChange = { pw1 = it; localPwErr = null },
+                                                label = { Text(stringResource(R.string.profile_new_password_label)) },
+                                                supportingText = { Text(stringResource(R.string.password_min_length_hint)) },
+                                                visualTransformation = PasswordVisualTransformation(),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                            OutlinedTextField(
+                                                value = pw2,
+                                                onValueChange = { pw2 = it; localPwErr = null },
+                                                label = { Text(stringResource(R.string.profile_confirm_password_label)) },
+                                                visualTransformation = PasswordVisualTransformation(),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                            val showErr = localPwErr?.let { stringResource(it) } ?: state.passwordError
+                                            showErr?.let { msg ->
+                                                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                            }
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                                Button(
+                                                    onClick = {
+                                                        when {
+                                                            pw1.codePointCount(0, pw1.length) < 15 -> localPwErr = R.string.password_too_short_local
+                                                            pw1 != pw2 -> localPwErr = R.string.password_mismatch_local
+                                                            else -> vm.saveInitialPassword(pw1)
+                                                        }
+                                                    },
+                                                    enabled = !state.passwordSaving,
+                                                    colors = graceRidePrimaryButtonColors(),
+                                                    modifier = Modifier.weight(1f),
+                                                ) {
+                                                    if (state.passwordSaving) InlineButtonSpinner() else Text(stringResource(R.string.invite_save_password_btn))
+                                                }
+                                                TextButton(
+                                                    onClick = { vm.togglePasswordOpen(false) },
+                                                    enabled = !state.passwordSaving,
+                                                ) {
+                                                    Text(stringResource(R.string.common_cancel))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

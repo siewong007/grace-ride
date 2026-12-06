@@ -104,4 +104,6 @@ export default {
     retry: 'Retry verification',
     required: 'Please complete the verification check first.',
   },
+  statusHistory: 'Status History',
+  noStatusHistory: 'No status changes recorded yet',
 };

@@ -26,6 +26,24 @@ public struct ProfileScreen: View {
     @State private var exportedShareURL: URL?
     @State private var showExportShare = false
 
+    @State private var showTotpSheet = false
+    @State private var totpSetup: TotpSetupResp?
+    @State private var totpVerifyCode = ""
+    @State private var backupCodes: [String] = []
+    @State private var showPasswordSheet = false
+    @State private var curPwd = ""
+    @State private var newPwd = ""
+    @State private var confirmPwd = ""
+    @State private var showTotpReauth = false
+    @State private var totpReauthCode = ""
+    @State private var pendingReauthRetry: (@MainActor () async -> Void)?
+    @State private var showErasureSheet = false
+    @State private var erasureReason = ""
+    @State private var erasureDeactivate = false
+    @State private var confirmErasure = false
+    @State private var securityError: String?
+    @State private var securityNotice: String?
+
     public init(
         container: AppContainer,
         onNavigate: @escaping (AppRoute) -> Void,
@@ -135,7 +153,8 @@ public struct ProfileScreen: View {
                 },
                 onSave: { req in
                     await vm.saveNotificationPrefs(req)
-                }
+                },
+                container: container
             )
         }
         .alert(L10n.tr("profile_passkey_delete_title", lang: lang), isPresented: Binding(
@@ -176,6 +195,135 @@ public struct ProfileScreen: View {
         .sheet(isPresented: $showExportShare) {
             if let exportedShareURL {
                 ShareSheet(items: [exportedShareURL])
+            }
+        }
+        .sheet(isPresented: $showTotpSheet) {
+            NavigationStack {
+                Form {
+                    if let setup = totpSetup {
+                        Section(L10n.tr("totp_scan_qr", lang: lang)) {
+                            HStack {
+                                Spacer()
+                                QrCodeView(payload: setup.url, size: 190, boostBrightness: true)
+                                Spacer()
+                            }
+                            Text(setup.secret)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                            Button(L10n.tr("totp_copy_secret", lang: lang)) {
+                                DeviceActions.copyToClipboard(setup.secret, sensitive: true)
+                            }
+                        }
+                        Section(L10n.tr("totp_verify_title", lang: lang)) {
+                            TextField(L10n.tr("login_totp_hint", lang: lang), text: $totpVerifyCode)
+                                .keyboardType(.asciiCapable)
+                                .textInputAutocapitalization(.never)
+                            Button(L10n.tr("totp_enable_btn", lang: lang)) {
+                                Task { await enableTotp() }
+                            }
+                            .disabled(totpVerifyCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    if !backupCodes.isEmpty {
+                        Section(L10n.tr("totp_backup_codes_title", lang: lang)) {
+                            ForEach(backupCodes, id: \.self) { code in
+                                Text(code).font(.system(.body, design: .monospaced))
+                            }
+                            Button(L10n.tr("totp_copy_backup", lang: lang)) {
+                                DeviceActions.copyToClipboard(backupCodes.joined(separator: "\n"), sensitive: true)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle(L10n.tr("totp_title", lang: lang))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.tr("common_close", lang: lang)) { showTotpSheet = false }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showPasswordSheet) {
+            NavigationStack {
+                Form {
+                    if me?.hasPassword == true {
+                        SecureField(L10n.tr("password_current_hint", lang: lang), text: $curPwd)
+                    }
+                    SecureField(L10n.tr("password_new_hint", lang: lang), text: $newPwd)
+                    SecureField(L10n.tr("password_confirm_hint", lang: lang), text: $confirmPwd)
+                    Button(L10n.tr("common_save", lang: lang)) {
+                        Task { await savePassword() }
+                    }
+                    .disabled(newPwd.count < 8 || newPwd != confirmPwd)
+                }
+                .navigationTitle(L10n.tr(me?.hasPassword == true ? "password_change_title" : "password_set_title", lang: lang))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.tr("common_cancel", lang: lang)) { showPasswordSheet = false }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showTotpReauth) {
+            NavigationStack {
+                Form {
+                    Text(L10n.tr("totp_reauth_desc", lang: lang))
+                        .font(GrTypography.caption)
+                        .foregroundStyle(GrColors.muted)
+                    TextField(L10n.tr("login_totp_hint", lang: lang), text: $totpReauthCode)
+                        .keyboardType(.asciiCapable)
+                        .textInputAutocapitalization(.never)
+                    Button(L10n.tr("common_confirm", lang: lang)) {
+                        Task { await submitTotpReauth() }
+                    }
+                    .disabled(totpReauthCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .navigationTitle(L10n.tr("totp_reauth_title", lang: lang))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.tr("common_cancel", lang: lang)) {
+                            showTotpReauth = false
+                            pendingReauthRetry = nil
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showErasureSheet) {
+            NavigationStack {
+                Form {
+                    Section {
+                        Text(L10n.tr("erasure_desc", lang: lang))
+                            .font(GrTypography.caption)
+                            .foregroundStyle(GrColors.muted)
+                        TextField(L10n.tr("erasure_reason_hint", lang: lang), text: $erasureReason, axis: .vertical)
+                            .lineLimit(2...4)
+                        Toggle(L10n.tr("erasure_deactivate_now", lang: lang), isOn: $erasureDeactivate)
+                    }
+                    Section {
+                        Button(L10n.tr("erasure_submit_btn", lang: lang), role: .destructive) {
+                            confirmErasure = true
+                        }
+                    }
+                }
+                .navigationTitle(L10n.tr("erasure_title", lang: lang))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.tr("common_cancel", lang: lang)) { showErasureSheet = false }
+                    }
+                }
+                .alert(L10n.tr("erasure_confirm_title", lang: lang), isPresented: $confirmErasure) {
+                    Button(L10n.tr("common_cancel", lang: lang), role: .cancel) {}
+                    Button(L10n.tr("common_confirm", lang: lang), role: .destructive) {
+                        Task { await submitErasure() }
+                    }
+                } message: {
+                    Text(L10n.tr("erasure_confirm_body", lang: lang))
+                }
             }
         }
     }
@@ -298,7 +446,7 @@ public struct ProfileScreen: View {
     @ViewBuilder
     private func badgesCard(lang: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.tr("profile_admin_reports", lang: lang))
+            Text(L10n.tr("profile_badges", lang: lang))
                 .font(GrTypography.label)
                 .foregroundStyle(GrColors.muted)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 78))], spacing: 10) {
@@ -383,6 +531,20 @@ public struct ProfileScreen: View {
 
             navRow(icon: "bell.badge", title: L10n.tr("profile_notifications", lang: lang)) {
                 showNotifPrefsSheet = true
+            }
+
+            Toggle(L10n.tr("biometric_lock_toggle", lang: lang), isOn: $container.appLockBiometricsEnabled)
+
+            Toggle(isOn: Binding(
+                get: { !me.badgesOptOut },
+                set: { showBadges in
+                    Task {
+                        _ = try? await container.community.updateProfile(ProfileUpdateReq(badgesOptOut: !showBadges))
+                        await vm.refreshMe()
+                    }
+                }
+            )) {
+                Text(L10n.tr("profile_show_badges", lang: lang))
             }
         }
         .grCard()
@@ -475,6 +637,42 @@ public struct ProfileScreen: View {
                     .disabled(vm.busy)
                 }
             }
+
+            Divider()
+            if let securityError {
+                ErrorBannerView(message: securityError) { self.securityError = nil }
+            }
+            if let securityNotice {
+                CalloutBanner(tone: .success, icon: "checkmark.circle.fill", text: securityNotice) {
+                    self.securityNotice = nil
+                }
+            }
+            Button {
+                showPasswordSheet = true
+            } label: {
+                Label(L10n.tr(me.hasPassword ? "password_change_title" : "password_set_title", lang: lang), systemImage: "lock.rotation")
+            }
+            .buttonStyle(GrOutlineButtonStyle())
+
+            if me.totpEnabled {
+                HStack {
+                    Label(L10n.tr("totp_enabled_badge", lang: lang), systemImage: "checkmark.shield.fill")
+                        .font(GrTypography.caption)
+                        .foregroundStyle(GrColors.success)
+                    Spacer()
+                    Button(L10n.tr("totp_regen_backup", lang: lang)) {
+                        Task { await regenerateBackupCodes() }
+                    }
+                    .font(GrTypography.caption.weight(.semibold))
+                }
+            } else {
+                Button {
+                    Task { await startTotpSetup() }
+                } label: {
+                    Label(L10n.tr("totp_setup_btn", lang: lang), systemImage: "qrcode.viewfinder")
+                }
+                .buttonStyle(GrOutlineButtonStyle())
+            }
         }
         .grCard()
     }
@@ -485,6 +683,16 @@ public struct ProfileScreen: View {
             Text(L10n.tr("profile_section_web", lang: lang))
                 .font(GrTypography.label)
                 .foregroundStyle(GrColors.muted)
+            if me.can("admin_rides") || me.can("admin_plan") || me.can("admin_live") {
+                navRow(icon: "car.2.fill", title: L10n.tr("traffic_hub_title", lang: lang)) {
+                    onNavigate(.trafficHub)
+                }
+            }
+            if me.can("events", act: "create") {
+                navRow(icon: "calendar.badge.plus", title: L10n.tr("event_form_new_title", lang: lang)) {
+                    onNavigate(.eventForm(editId: nil, duplicateFromId: nil))
+                }
+            }
             if me.hasStaffAccess {
                 navRow(icon: "map", title: L10n.tr("profile_web_staff", lang: lang)) {
                     onOpenWeb("/admin/traffic")
@@ -522,6 +730,14 @@ public struct ProfileScreen: View {
                     }
                 }
             }
+            navRow(icon: "doc.text", title: L10n.tr("licenses_title", lang: lang)) {
+                onNavigate(.licenses)
+            }
+            navRow(icon: "person.crop.circle.badge.minus", title: L10n.tr("erasure_title", lang: lang)) {
+                erasureReason = ""
+                erasureDeactivate = false
+                showErasureSheet = true
+            }
             Divider()
             Button(L10n.tr("profile_logout", lang: lang)) {
                 Task { await vm.logout() }
@@ -536,6 +752,132 @@ public struct ProfileScreen: View {
             .foregroundStyle(GrColors.danger)
         }
         .grCard()
+    }
+
+    private func startTotpSetup() async {
+        securityError = nil
+        do {
+            let setup = try await container.api.totpSetup()
+            totpSetup = setup
+            totpVerifyCode = ""
+            backupCodes = []
+            showTotpSheet = true
+        } catch let e as ApiException {
+            if e.code == "RECENT_SIGN_IN_REQUIRED" {
+                pendingReauthRetry = { await startTotpSetup() }
+                totpReauthCode = ""
+                showTotpReauth = true
+            } else {
+                securityError = e.message
+            }
+        } catch {
+            securityError = error.localizedDescription
+        }
+    }
+
+    private func enableTotp() async {
+        securityError = nil
+        do {
+            let res = try await container.api.totpEnable(TotpCodeReq(code: totpVerifyCode.trimmingCharacters(in: .whitespacesAndNewlines)))
+            totpSetup = nil
+            backupCodes = res.backupCodes
+            await vm.refreshMe()
+        } catch let e as ApiException {
+            if e.code == "RECENT_SIGN_IN_REQUIRED" {
+                pendingReauthRetry = { await enableTotp() }
+                totpReauthCode = ""
+                showTotpReauth = true
+            } else {
+                securityError = e.message
+            }
+        } catch {
+            securityError = error.localizedDescription
+        }
+    }
+
+    private func regenerateBackupCodes() async {
+        securityError = nil
+        do {
+            let res = try await container.api.regenerateBackupCodes()
+            totpSetup = nil
+            backupCodes = res.backupCodes
+            showTotpSheet = true
+        } catch let e as ApiException {
+            if e.code == "RECENT_SIGN_IN_REQUIRED" {
+                pendingReauthRetry = { await regenerateBackupCodes() }
+                totpReauthCode = ""
+                showTotpReauth = true
+            } else {
+                securityError = e.message
+            }
+        } catch {
+            securityError = error.localizedDescription
+        }
+    }
+
+    private func savePassword() async {
+        securityError = nil
+        do {
+            _ = try await container.api.setPassword(
+                SetPasswordReq(
+                    current: curPwd.isEmpty ? nil : curPwd,
+                    newPassword: newPwd
+                )
+            )
+            curPwd = ""; newPwd = ""; confirmPwd = ""
+            showPasswordSheet = false
+            await vm.refreshMe()
+            securityNotice = L10n.tr("password_saved_notice", lang: container.lang)
+        } catch let e as ApiException {
+            if e.code == "RECENT_SIGN_IN_REQUIRED" {
+                pendingReauthRetry = { await savePassword() }
+                totpReauthCode = ""
+                showTotpReauth = true
+            } else {
+                securityError = e.message
+            }
+        } catch {
+            securityError = error.localizedDescription
+        }
+    }
+
+    private func submitTotpReauth() async {
+        securityError = nil
+        do {
+            _ = try await container.api.totpReauth(TotpCodeReq(code: totpReauthCode.trimmingCharacters(in: .whitespacesAndNewlines)))
+            showTotpReauth = false
+            let retry = pendingReauthRetry
+            pendingReauthRetry = nil
+            await retry?()
+        } catch let e as ApiException {
+            securityError = e.message
+        } catch {
+            securityError = error.localizedDescription
+        }
+    }
+
+    private func submitErasure() async {
+        securityError = nil
+        do {
+            let res = try await container.api.requestErasure(
+                ErasureRequestReq(
+                    reason: erasureReason.trimmingCharacters(in: .whitespacesAndNewlines),
+                    deactivateNow: erasureDeactivate
+                )
+            )
+            showErasureSheet = false
+            if res.deactivated {
+                await vm.logout()
+            } else {
+                securityNotice = L10n.tr("erasure_submitted_notice", lang: container.lang)
+            }
+        } catch let e as ApiException {
+            showErasureSheet = false
+            securityError = e.message
+        } catch {
+            showErasureSheet = false
+            securityError = error.localizedDescription
+        }
     }
 
     private func rowItem(_ label: String, _ value: String) -> some View {
@@ -572,7 +914,10 @@ private struct NotificationPrefsSheet: View {
     let notifAllowed: Bool
     let onRequestPushPermission: () async -> Void
     let onSave: (UpdateNotificationPrefsReq) async -> Void
+    let container: AppContainer
 
+    @State private var subs: PushSubscriptionsResp?
+    @State private var testStatus: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -593,9 +938,75 @@ private struct NotificationPrefsSheet: View {
                 }
 
                 Section(L10n.tr("notif_pref_quiet_hours", lang: lang)) {
-                    TextField(L10n.tr("notif_pref_quiet_start", lang: lang), text: $prefs.quietHoursStart)
-                    TextField(L10n.tr("notif_pref_quiet_end", lang: lang), text: $prefs.quietHoursEnd)
+                    Stepper("\(L10n.tr("notif_pref_readiness_mins", lang: lang)): \(prefs.readinessPromptMins) min", value: $prefs.readinessPromptMins, in: 10...120, step: 5)
+                    DatePicker(
+                        L10n.tr("notif_pref_quiet_start", lang: lang),
+                        selection: hmBinding(get: { prefs.quietHoursStart }, set: { prefs.quietHoursStart = $0 }),
+                        displayedComponents: .hourAndMinute
+                    )
+                    DatePicker(
+                        L10n.tr("notif_pref_quiet_end", lang: lang),
+                        selection: hmBinding(get: { prefs.quietHoursEnd }, set: { prefs.quietHoursEnd = $0 }),
+                        displayedComponents: .hourAndMinute
+                    )
                     Stepper("\(L10n.tr("notif_pref_driver_remind", lang: lang)): \(prefs.driverRemindMins)", value: $prefs.driverRemindMins, in: 5...120, step: 5)
+                }
+
+                Section(L10n.tr("notif_pref_muted_cats", lang: lang)) {
+                    ForEach(["ride", "event", "announcement", "finance"], id: \.self) { cat in
+                        Toggle(cat.capitalized, isOn: Binding(
+                            get: { prefs.mutedCategories.contains(cat) },
+                            set: { muted in
+                                if muted {
+                                    if !prefs.mutedCategories.contains(cat) { prefs.mutedCategories.append(cat) }
+                                } else {
+                                    prefs.mutedCategories.removeAll { $0 == cat }
+                                }
+                            }
+                        ))
+                    }
+                }
+
+                if let subs, (!subs.mobile.isEmpty || !subs.web.isEmpty) {
+                    Section(L10n.tr("notif_pref_push_devices", lang: lang)) {
+                        ForEach(subs.mobile) { m in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(m.deviceLabel.isEmpty ? m.platform : m.deviceLabel)
+                                    Text(m.provider).font(GrTypography.caption).foregroundStyle(GrColors.muted)
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    Task {
+                                        _ = try? await container.api.deleteMobilePushToken(id: m.id)
+                                        self.subs = try? await container.api.pushSubscriptions()
+                                    }
+                                } label: { Image(systemName: "trash") }
+                            }
+                        }
+                        ForEach(subs.web) { w in
+                            HStack {
+                                Text(w.deviceLabel.isEmpty ? w.endpointPreview : w.deviceLabel)
+                                Spacer()
+                                Button(role: .destructive) {
+                                    Task {
+                                        _ = try? await container.api.deletePushSubscription(id: w.id)
+                                        self.subs = try? await container.api.pushSubscriptions()
+                                    }
+                                } label: { Image(systemName: "trash") }
+                            }
+                        }
+                        Button(L10n.tr("notif_pref_push_test", lang: lang)) {
+                            Task {
+                                if let res = try? await container.api.sendTestPush() {
+                                    testStatus = "\(res.delivered)/\(res.total)"
+                                }
+                            }
+                        }
+                        if let testStatus {
+                            Text(testStatus).font(GrTypography.caption).foregroundStyle(GrColors.muted)
+                        }
+                    }
                 }
             }
             .navigationTitle(L10n.tr("notif_prefs_title", lang: lang))
@@ -622,7 +1033,26 @@ private struct NotificationPrefsSheet: View {
                     }
                 }
             }
+            .task {
+                subs = try? await container.api.pushSubscriptions()
+            }
         }
+    }
+
+    private func hmBinding(get: @escaping () -> String, set: @escaping (String) -> Void) -> Binding<Date> {
+        Binding<Date>(
+            get: {
+                let parts = get().split(separator: ":").compactMap { Int($0) }
+                var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+                comps.hour = parts.count >= 2 ? parts[0] : 22
+                comps.minute = parts.count >= 2 ? parts[1] : 0
+                return Calendar.current.date(from: comps) ?? Date()
+            },
+            set: { date in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+                set(String(format: "%02d:%02d", comps.hour ?? 22, comps.minute ?? 0))
+            }
+        )
     }
 }
 
@@ -630,6 +1060,7 @@ public struct DriverSettingsScreen: View {
     public let container: AppContainer
     @State private var vm: DriverSettingsViewModel
     @State private var showVehicleSheet = false
+    @State private var confirmDeleteVehicle: DriverVehicle?
     @State private var editingVehicle: DriverVehicle?
     @State private var vModel = ""
     @State private var vColor = ""
@@ -754,6 +1185,13 @@ public struct DriverSettingsScreen: View {
                                         Image(systemName: "pencil")
                                     }
                                     .grMinTouchTarget()
+
+                                    Button(role: .destructive) {
+                                        confirmDeleteVehicle = vehicle
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .grMinTouchTarget()
                                 }
                                 .padding(.vertical, 4)
                             }
@@ -767,6 +1205,19 @@ public struct DriverSettingsScreen: View {
         .background(GrColors.bg.ignoresSafeArea())
         .navigationTitle(L10n.tr("driver_settings_title", lang: lang))
         .task { await vm.load() }
+        .alert(L10n.tr("driver_vehicle_delete_title", lang: lang), isPresented: Binding(
+            get: { confirmDeleteVehicle != nil },
+            set: { if !$0 { confirmDeleteVehicle = nil } }
+        )) {
+            Button(L10n.tr("common_cancel", lang: lang), role: .cancel) {}
+            Button(L10n.tr("common_delete", lang: lang), role: .destructive) {
+                guard let vid = confirmDeleteVehicle?.id else { return }
+                confirmDeleteVehicle = nil
+                Task { _ = await vm.deleteVehicle(vid) }
+            }
+        } message: {
+            Text(confirmDeleteVehicle?.plate ?? "")
+        }
         .sheet(isPresented: $showVehicleSheet) {
             NavigationStack {
                 Form {
@@ -774,6 +1225,19 @@ public struct DriverSettingsScreen: View {
                     TextField(L10n.tr("driver_vehicle_color", lang: lang), text: $vColor)
                     TextField(L10n.tr("driver_vehicle_plate", lang: lang), text: $vPlate)
                         .textInputAutocapitalization(.characters)
+                    let vehicleTypes = container.activeCodeItems("vehicle_type")
+                    Picker(L10n.tr("driver_vehicle_type", lang: lang), selection: $vType) {
+                        if vehicleTypes.isEmpty {
+                            Text("Standard").tag("standard")
+                            Text("MPV").tag("mpv")
+                            Text("SUV").tag("suv")
+                            Text("Van").tag("van")
+                        } else {
+                            ForEach(vehicleTypes) { item in
+                                Text(item.localizedLabel(lang: lang)).tag(item.code)
+                            }
+                        }
+                    }
                     Stepper("\(L10n.tr("driver_vehicle_seats", lang: lang)): \(vSeats)", value: $vSeats, in: 2...9)
                     Toggle(L10n.tr("driver_wheelchair_ok", lang: lang), isOn: $vWheelchair)
                     Toggle(L10n.tr("driver_low_step", lang: lang), isOn: $vLowStep)

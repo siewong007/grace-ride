@@ -562,6 +562,7 @@ async fn update(
         }
     }
     tx.commit().await?;
+    st.session_cache.clear();
 
     let (old, new) = (before.keys(), set.keys());
     let added: Vec<&str> = new
@@ -652,6 +653,7 @@ async fn remove(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    st.session_cache.clear();
     audit(
         &st.db,
         Some(u.id),

@@ -1,0 +1,23 @@
+[package]
+name = "graceride-wasm-studio"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE"
+publish = false
+description = "WebAssembly Bezier geometry and motion engine for Grace Ride Grok Bot Studio"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+graceride-core = { path = "../graceride-core", default-features = false, features = ["grokbot"] }
+wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+  "-Oz",
+  "--enable-bulk-memory",
+  "--enable-nontrapping-float-to-int",
+  "--enable-sign-ext",
+  "--enable-mutable-globals",
+]

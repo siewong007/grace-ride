@@ -407,7 +407,7 @@ pub(in crate::routes::admin) async fn overview_report(
                            COALESCE((SELECT SUM(sh.amount_cents) FROM settlement_shares sh WHERE sh.settlement_id = s.id AND sh.status = 'confirmed'), 0)::BIGINT AS collected_cents
                     FROM settlements s
                     JOIN events e ON e.id = s.event_id
-                    WHERE s.status <> 'draft' AND e.status <> 'draft'
+                    WHERE s.status <> 'draft' AND e.status NOT IN ('draft', 'cancelled')
                       AND e.starts_at >= $1 AND e.starts_at < $2
                 )
                 SELECT
@@ -645,7 +645,7 @@ pub(in crate::routes::admin) async fn overview_report(
                            COALESCE((SELECT SUM(sh.amount_cents) FROM settlement_shares sh WHERE sh.settlement_id = s.id AND sh.status = 'confirmed'), 0)::BIGINT AS collected_cents
                     FROM settlements s
                     JOIN events e ON e.id = s.event_id
-                    WHERE s.status <> 'draft' AND e.status <> 'draft'
+                    WHERE s.status <> 'draft' AND e.status NOT IN ('draft', 'cancelled')
                       AND e.starts_at >= $1 AND e.starts_at < $2
                  )
                  SELECT COALESCE(SUM(GREATEST(0, gross_cents - subsidy_cents)), 0)::BIGINT,

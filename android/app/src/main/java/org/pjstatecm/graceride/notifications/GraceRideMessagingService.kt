@@ -13,7 +13,12 @@ class GraceRideMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         val container = (applicationContext as? GraceRideApp)?.container ?: return
-        if (container.auth.state.value !is AuthState.SignedIn) return
+        if (container.auth.state.value !is AuthState.SignedIn) {
+            container.appScope.launch(Dispatchers.IO) {
+                PushTokenRegistrar.savePendingToken(container.secureStore, token, "fcm")
+            }
+            return
+        }
         container.appScope.launch(Dispatchers.IO) {
             PushTokenRegistrar.onNewToken(
                 token = token,
@@ -48,9 +53,15 @@ class GraceRideMessagingService : FirebaseMessagingService() {
             read = false,
             createdAt = "",
         )
+        val me = (container.auth.state.value as? AuthState.SignedIn)?.me ?: return
+        if (!me.termsAccepted) return
+        container.biometric.ensureLoaded()
+        val bioLocked = container.biometric.requiresAppGate(me.id)
+        if (bioLocked) return
         val prefs = RealtimeStreamClient.readCachedPrefs(container.secureStore)
         if (!RealtimeStreamClient.shouldSurfaceNotification(item, prefs)) return
-        val hideDetails = prefs?.hideLockDetails == true
+        val hideDetails = prefs?.hideLockDetails == true ||
+            container.secureStore.getString("notif_hide_lock_details") == "1"
         NotificationHelper.showNotification(
             context = applicationContext,
             item = item,

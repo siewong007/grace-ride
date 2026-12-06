@@ -7,6 +7,7 @@ public struct GraceRideBrandMark: View {
     public let animated: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(size: CGFloat = 56, animated: Bool = true) {
         self.size = size
@@ -14,9 +15,12 @@ public struct GraceRideBrandMark: View {
     }
 
     public var body: some View {
+        let motionAllowed = animated
+            && MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion)
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
         ZStack {
-            if animated && MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion) {
-                TimelineView(.animation) { context in
+            if motionAllowed {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     Canvas { gc, canvasSize in
                         drawMark(in: &gc, size: canvasSize, phase: t)

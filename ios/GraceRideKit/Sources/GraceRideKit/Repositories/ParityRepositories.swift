@@ -1,6 +1,6 @@
 import Foundation
 
-public final class PublicFlowsRepository: @unchecked Sendable {
+public final class PublicFlowsRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 
@@ -27,7 +27,7 @@ public final class PublicFlowsRepository: @unchecked Sendable {
     }
 }
 
-public final class FamilyRepository: @unchecked Sendable {
+public final class FamilyRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 
@@ -56,7 +56,7 @@ public final class FamilyRepository: @unchecked Sendable {
     public func revokeInvite(id: Int64) async throws -> OkResponse { try await api.revokeFamilyInvite(id: id) }
 }
 
-public final class FinanceRepository: @unchecked Sendable {
+public final class FinanceRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 
@@ -108,7 +108,7 @@ public final class FinanceRepository: @unchecked Sendable {
     }
 }
 
-public final class HelpAndReportsRepository: @unchecked Sendable {
+public final class HelpAndReportsRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 
@@ -144,7 +144,7 @@ public final class HelpAndReportsRepository: @unchecked Sendable {
     }
 }
 
-public final class RecoveryRepository: @unchecked Sendable {
+public final class RecoveryRepository: Sendable {
     private let apiProvider: ApiProvider
     private var api: any GraceRideAPIProtocol { apiProvider.get() }
 

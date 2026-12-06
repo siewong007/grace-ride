@@ -6,8 +6,9 @@ import Observation
 public final class RideDetailViewModel {
     private let container: AppContainer
     public let rideId: Int64
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
+    private let locationPollTask = ManagedTask()
 
     public private(set) var loading: Bool = true
     public private(set) var refreshing: Bool = false
@@ -27,24 +28,26 @@ public final class RideDetailViewModel {
         self.container = container
         self.rideId = rideId
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.load()
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
+            locationPollTask.replace(Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(12))
+                    guard !Task.isCancelled else { break }
+                    await self?.refreshLiveLocation()
+                }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func load() async {

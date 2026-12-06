@@ -21,6 +21,8 @@ pub const GOOGLE_ATTESTATION_ROOT_SPKI_SHA256: &[&str] = &[
 // OID 1.3.6.1.4.1.11129.2.1.17 (Android Key Attestation KeyDescription)
 const OID_ANDROID_ATTESTATION: &[u8] =
     &[0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x79, 0x02, 0x01, 0x11];
+// OID 2.5.29.15 (KeyUsage)
+const OID_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x0f];
 // OID 2.5.29.19 (BasicConstraints)
 const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
 // OID 1.2.840.10045.2.1 (ecPublicKey)
@@ -188,6 +190,7 @@ struct ParsedCert<'a> {
     spki_param_oid: Option<&'a [u8]>,
     spki_pubkey: &'a [u8],
     is_ca: bool,
+    key_usage_cert_sign: Option<bool>,
     attestation_ext: Option<&'a [u8]>,
 }
 
@@ -246,6 +249,7 @@ fn parse_cert(der: &[u8]) -> anyhow::Result<ParsedCert<'_>> {
     let spki_pubkey = &pk_bits[1..];
 
     let mut is_ca = false;
+    let mut key_usage_cert_sign = None;
     let mut attestation_ext = None;
 
     while !cur.is_empty() {
@@ -283,6 +287,15 @@ fn parse_cert(der: &[u8]) -> anyhow::Result<ParsedCert<'_>> {
                             }
                         }
                     }
+                } else if oid == OID_KEY_USAGE {
+                    let (_wk, ku_bits, _) = expect_universal(extn_value, 3)?;
+                    if !ku_bits.is_empty() && ku_bits[0] <= 7 {
+                        // In X.509 KeyUsage BIT STRING, bit 5 (keyCertSign) is bitmask 0x04 in octet 1.
+                        let cert_sign = ku_bits.len() >= 2 && (ku_bits[1] & 0x04) != 0;
+                        key_usage_cert_sign = Some(cert_sign);
+                    } else {
+                        anyhow::bail!("invalid KeyUsage BIT STRING");
+                    }
                 } else if oid == OID_ANDROID_ATTESTATION {
                     attestation_ext = Some(extn_value);
                 }
@@ -304,6 +317,7 @@ fn parse_cert(der: &[u8]) -> anyhow::Result<ParsedCert<'_>> {
         spki_param_oid,
         spki_pubkey,
         is_ca,
+        key_usage_cert_sign,
         attestation_ext,
     })
 }
@@ -497,9 +511,15 @@ pub fn trusted_root_spki_hashes() -> Vec<String> {
 
 static REVOKED_SERIALS: std::sync::OnceLock<std::sync::RwLock<std::collections::HashSet<String>>> =
     std::sync::OnceLock::new();
+static CRL_UPDATED_AT: std::sync::OnceLock<std::sync::RwLock<Option<std::time::Instant>>> =
+    std::sync::OnceLock::new();
 
 fn revoked_cache() -> &'static std::sync::RwLock<std::collections::HashSet<String>> {
     REVOKED_SERIALS.get_or_init(|| std::sync::RwLock::new(std::collections::HashSet::new()))
+}
+
+fn crl_updated_cache() -> &'static std::sync::RwLock<Option<std::time::Instant>> {
+    CRL_UPDATED_AT.get_or_init(|| std::sync::RwLock::new(None))
 }
 
 fn normalize_serial_str(raw: &str) -> String {
@@ -532,6 +552,20 @@ pub fn update_revoked_serials(serials: std::collections::HashSet<String>) {
     if let Ok(mut guard) = revoked_cache().write() {
         *guard = normalized;
     }
+    if let Ok(mut guard) = crl_updated_cache().write() {
+        *guard = Some(std::time::Instant::now());
+    }
+}
+
+pub fn crl_entry_count() -> usize {
+    revoked_cache().read().map(|g| g.len()).unwrap_or(0)
+}
+
+pub fn crl_age_secs() -> Option<u64> {
+    crl_updated_cache()
+        .read()
+        .ok()
+        .and_then(|g| g.map(|t| t.elapsed().as_secs()))
 }
 
 pub fn is_serial_revoked(serial_hex: &str) -> bool {
@@ -640,6 +674,9 @@ pub fn verify_android_key_attestation_with_revoked(
             anyhow::bail!(
                 "attestation intermediate/root certificate lacks BasicConstraints CA=TRUE"
             );
+        }
+        if certs[i + 1].key_usage_cert_sign == Some(false) {
+            anyhow::bail!("attestation CA certificate KeyUsage omits keyCertSign");
         }
         verify_cert_sig(&certs[i], &certs[i + 1])?;
     }
@@ -1086,5 +1123,63 @@ mod tests {
                 "{label} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn key_usage_cert_sign_check() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+
+        let rng = SystemRandom::new();
+        let kp = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let kp =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, kp.as_ref(), &rng).unwrap();
+        let ec_alg = der_seq(&[
+            &der_tlv(0x06, OID_EC_PUBLIC_KEY),
+            &der_tlv(0x06, OID_PRIME256V1),
+        ]);
+        let sig_alg = der_seq(&[&der_tlv(0x06, OID_ECDSA_WITH_SHA256)]);
+        let spki = der_seq(&[&ec_alg, &der_bitstring(kp.public_key().as_ref())]);
+        let validity = der_seq(&[
+            &der_tlv(0x17, b"250101000000Z"),
+            &der_tlv(0x17, b"350101000000Z"),
+        ]);
+        let atv = der_seq(&[&der_tlv(0x06, &[0x55, 0x04, 0x03]), &der_tlv(0x0c, b"KU")]);
+        let name = der_seq(&[&der_set(&[&atv])]);
+        let bc = der_seq(&[
+            &der_tlv(0x06, OID_BASIC_CONSTRAINTS),
+            &der_tlv(0x04, &der_seq(&[&[0x01, 0x01, 0xff]])),
+        ]);
+        // KeyUsage without keyCertSign (digitalSignature 0x80 only)
+        let ku_no_sign = der_seq(&[
+            &der_tlv(0x06, OID_KEY_USAGE),
+            &der_tlv(0x04, &der_bitstring(&[0x80])),
+        ]);
+        let ku_with_sign = der_seq(&[
+            &der_tlv(0x06, OID_KEY_USAGE),
+            &der_tlv(0x04, &der_bitstring(&[0x04])),
+        ]);
+
+        let make_cert = |ku: &[u8]| {
+            let tbs = der_seq(&[
+                &der_ctx_explicit(0, &der_int(2)),
+                &der_int(1),
+                &sig_alg,
+                &name,
+                &validity,
+                &name,
+                &spki,
+                &der_ctx_explicit(3, &der_seq(&[&bc, ku])),
+            ]);
+            let sig = kp.sign(&rng, &tbs).unwrap();
+            der_seq(&[&tbs, &sig_alg, &der_bitstring(sig.as_ref())])
+        };
+
+        let der_no = make_cert(&ku_no_sign);
+        let parsed_no = parse_cert(&der_no).unwrap();
+        assert_eq!(parsed_no.key_usage_cert_sign, Some(false));
+        let der_yes = make_cert(&ku_with_sign);
+        let parsed_yes = parse_cert(&der_yes).unwrap();
+        assert_eq!(parsed_yes.key_usage_cert_sign, Some(true));
     }
 }

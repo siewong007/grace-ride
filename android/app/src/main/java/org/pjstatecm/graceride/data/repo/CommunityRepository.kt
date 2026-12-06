@@ -132,6 +132,7 @@ class CommunityRepository(private val apiProvider: ApiProvider, private val bus:
     suspend fun pushConfig(): PushConfigDto = apiCall(bus) { api.pushConfig() }
     suspend fun pushSubscriptions(): PushSubscriptionsDto = apiCall(bus) { api.pushSubscriptions() }
     suspend fun deletePushSubscription(id: Long): OkResponse = apiCall(bus) { api.deletePushSubscription(id) }
+    suspend fun deleteMobilePushToken(id: Long): OkResponse = apiCall(bus) { api.deleteMobilePushToken(id) }
     suspend fun pushTest(): PushTestRespDto = apiCall(bus) { api.pushTest() }
     suspend fun telegramLinkToken(): TelegramLinkTokenDto = apiCall(bus) { api.telegramLinkToken() }
     suspend fun telegramTest(): TelegramTestRespDto = apiCall(bus) { api.telegramTest() }

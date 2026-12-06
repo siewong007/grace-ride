@@ -52,6 +52,7 @@ import ProxyRidersSection from './family/ProxyRidersSection';
 import SavedAddressesSection from './SavedAddressesSection';
 import type { SavedPlace } from '../types/domain';
 import { useTranslation } from 'react-i18next';
+import { usePasswordPolicyHint } from '../wasm/usePasswordPolicyHint';
 
 type SectionKey = 'personal' | 'preferences' | 'places' | 'calendar' | 'security';
 
@@ -60,9 +61,25 @@ export default function Profile() {
   const ft = useFormatT();
   const confirm = useConfirm();
   const { me, refresh, clearLocalAuth, can } = useAuth();
-  // A too-old sign-in can be renewed in place only with a passkey this browser can use.
+  // A too-old sign-in can be renewed in place with a passkey or (when enabled) TOTP.
   const canReauth = passkeySupported() && (me?.passkey_count ?? 0) > 0;
-  const recentSignIn = <T,>(fn: () => Promise<T>) => withRecentSignIn(fn, canReauth);
+  const totpReauthRef = useRef<(() => Promise<boolean>) | null>(null);
+  const recentSignIn = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await withRecentSignIn(fn, canReauth);
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (
+        (code === 'RECENT_SIGN_IN_REQUIRED' || code === 'MFA_REQUIRED') &&
+        me?.totp_enabled &&
+        totpReauthRef.current
+      ) {
+        const verified = await totpReauthRef.current();
+        if (verified) return fn();
+      }
+      throw e;
+    }
+  };
   const nav = useNavigate();
   const loc = useLocation();
   const { lock, canLock } = useAutoLock();
@@ -72,6 +89,9 @@ export default function Profile() {
   const sectionParam = searchParams.get('section');
   const open: SectionKey | null =
     (['personal', 'preferences', 'places', 'calendar', 'security'] as const).find((k) => k === sectionParam) ?? null;
+  const biometrics = useApi<{ id: number; label: string; platform?: string; created_at: string; last_used: string | null }[]>(
+    open === 'security' ? '/auth/biometrics' : null,
+  );
   const savedPlacesApi = useApi<SavedPlace[]>(me && me.status !== 'pending' ? '/saved-places' : null);
   const pushCfg = useApi<{
     enabled?: boolean;
@@ -178,6 +198,14 @@ export default function Profile() {
   const [pushBusy, setPushBusy] = useState(false);
   const [totp, setTotp] = useState<{ secret: string; url: string } | null>(null);
   const [showVerify2fa, setShowVerify2fa] = useState(false);
+  const [totpReauthMode, setTotpReauthMode] = useState(false);
+  const totpReauthResolveRef = useRef<((ok: boolean) => void) | null>(null);
+  totpReauthRef.current = () =>
+    new Promise<boolean>((resolve) => {
+      totpReauthResolveRef.current = resolve;
+      setTotpReauthMode(true);
+      setShowVerify2fa(true);
+    });
   const [showBackupCodes, setShowBackupCodes] = useState<string[] | null>(null);
   const [editAvatar, setEditAvatar] = useState(false);
   const [moreActivityOpen, setMoreActivityOpen] = useState(false);
@@ -195,6 +223,11 @@ export default function Profile() {
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
   const [pwFormErr, setPwFormErr] = useState('');
+  const pwHintKey = usePasswordPolicyHint(newPw, {
+    email: me?.email ?? '',
+    name: me?.name ?? '',
+    phone: me?.phone ?? '',
+  });
 
   useEffect(() => {
     if (open !== 'security') return;
@@ -398,6 +431,20 @@ export default function Profile() {
     }
   };
 
+  const removeMobileToken = async (tokId: number) => {
+    setPushStatus('');
+    setPushBusy(true);
+    try {
+      await del(`/push/mobile-tokens/${tokId}`);
+      pushCfg.reload();
+      subsApi.reload();
+    } catch {
+      setPushStatus(t('pushRemoveDeviceFailed'));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   const handleTelegramConnect = async () => {
     setTgFeedback('');
     setTgBusy(true);
@@ -496,6 +543,20 @@ export default function Profile() {
     if (Array.from(newPw).length < 15) {
       setPwFormErr(apiMessage({ code: 'PASSWORD_TOO_SHORT' }, 'network'));
       return;
+    }
+    try {
+      const { validatePasswordLocal, passwordReasonTranslationKey } = await import('../wasm/member');
+      const verdict = await validatePasswordLocal(newPw, {
+        email: me.email ?? '',
+        name: me.name ?? '',
+        phone: me.phone ?? '',
+      });
+      if (!verdict.ok) {
+        setPwFormErr(t(passwordReasonTranslationKey(verdict)));
+        return;
+      }
+    } catch {
+      // Fall through to authoritative server validation if WASM failed to initialize.
     }
     if (newPw !== confirmPw) {
       setPwFormErr(t('passwordsDoNotMatch'));
@@ -686,7 +747,7 @@ export default function Profile() {
               aria-haspopup="dialog"
               onClick={() => openSection('security')}
             />
-            {pwa.canPrompt && !pwa.isInstalled && installRow}
+            {!pwa.isInstalled && (pwa.canPrompt || pwa.platform === 'ios' || pwa.isInApp) && installRow}
           </div>
         </section>
       </div>
@@ -889,6 +950,14 @@ export default function Profile() {
                                 : ''}
                             </span>
                           </div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={pushBusy}
+                            onClick={() => void removeMobileToken(sub.id)}
+                          >
+                            {t('pushRemoveDevice')}
+                          </Button>
                         </div>
                       ))}
                     </div>
@@ -1130,6 +1199,49 @@ export default function Profile() {
                 </Button>
               </div>
 
+              {(biometrics.data?.length ?? 0) > 0 && (
+                <>
+                  <div className="divider" />
+                  <div className="stack-sm">
+                    <div className="bold">{t('biometricDevices')}</div>
+                    <div className="passkey-list stack-sm">
+                      {(biometrics.data ?? []).map((b) => (
+                        <div key={b.id} className="passkey-row row between">
+                          <div>
+                            <div className="bold">{b.label}</div>
+                            <div className="muted tiny">
+                              {t('passkeyLabel', { date: fmtAgo(b.created_at, ft) })}
+                              {b.last_used && ` · ${t('lastUsed', { date: fmtAgo(b.last_used, ft) })}`}
+                            </div>
+                          </div>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: t('remove'),
+                                body: t('removeConfirm'),
+                                confirmLabel: t('remove'),
+                                tone: 'danger',
+                              });
+                              if (ok) {
+                                run(
+                                  () => recentSignIn(() => del(`/auth/biometrics/${b.id}`)).then(biometrics.reload).then(refresh),
+                                  t('removed'),
+                                );
+                              }
+                            }}
+                          >
+                            {t('remove')}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
               <div className="divider" />
               <div className="stack-sm">
                 <div className="row between">
@@ -1225,6 +1337,7 @@ export default function Profile() {
                           if (pwFormErr) setPwFormErr('');
                         }}
                       />
+                      {pwHintKey && <span className="field-error" role="status">{t(pwHintKey)}</span>}
                     </Field>
                     <Field label={t('confirmPassword')}>
                       <PasswordInput
@@ -1439,10 +1552,20 @@ export default function Profile() {
       )}
       {showVerify2fa && (
         <Verify2faModal
-          onClose={() => setShowVerify2fa(false)}
+          reauth={totpReauthMode}
+          onClose={() => {
+            setShowVerify2fa(false);
+            setTotpReauthMode(false);
+            totpReauthResolveRef.current?.(false);
+            totpReauthResolveRef.current = null;
+          }}
           onDone={() => {
             setShowVerify2fa(false);
-            refresh();
+            const wasReauth = totpReauthMode;
+            setTotpReauthMode(false);
+            totpReauthResolveRef.current?.(true);
+            totpReauthResolveRef.current = null;
+            if (!wasReauth) refresh();
           }}
         />
       )}
@@ -1523,14 +1646,11 @@ function TotpModal({
   const [secretCopied, setSecretCopied] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
 
-  // The QR is drawn in the browser from the otpauth link, so the secret never goes to a third party.
+  // The QR is drawn via local Rust/WASM SVG generator, so the secret never leaves the browser.
   useEffect(() => {
     let live = true;
-    import('qrcode')
-      .then((mod) => {
-        const toDataURL = (mod as unknown as { default?: typeof mod }).default?.toDataURL ?? mod.toDataURL;
-        return toDataURL(url, { margin: 1, width: 192, errorCorrectionLevel: 'M' });
-      })
+    import('../wasm/qr')
+      .then(({ encodeQrSvgDataUrl }) => encodeQrSvgDataUrl(url, 1))
       .then((d) => live && setQr(d))
       .catch(() => live && setQr(null));
     return () => {
@@ -1627,21 +1747,29 @@ function TotpModal({
   );
 }
 
-function Verify2faModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function Verify2faModal({
+  reauth = false,
+  onClose,
+  onDone,
+}: {
+  reauth?: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const { t } = useTranslation('profile');
   const [code, setCode] = useState('');
   const { busy, error, run } = useAction();
 
   const handleVerify = () => {
     run(async () => {
-      await post('/auth/totp/verify', { code: code.trim() });
+      await post(reauth ? '/auth/totp/reauth' : '/auth/totp/verify', { code: code.trim() });
       onDone();
-    }, t('verify2faSuccess'));
+    }, reauth ? t('reauthSuccess') : t('verify2faSuccess'));
   };
 
   return (
-    <Modal title={t('verify2fa')} onClose={onClose}>
-      <p className="muted small">{t('verify2faDesc')}</p>
+    <Modal title={reauth ? t('reauthTitle') : t('verify2fa')} onClose={onClose}>
+      <p className="muted small">{reauth ? t('reauthDesc') : t('verify2faDesc')}</p>
       <Field label={t('verify2faCode')}>
         <input
           className="input"

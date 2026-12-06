@@ -15,15 +15,18 @@ use crate::state::AppState;
 use crate::util::{now, require};
 
 mod audit;
-pub(crate) mod fares;
+pub mod codes;
+pub mod fares;
 mod groups_areas;
 mod invites_recovery;
 mod members;
+mod ops;
 mod reports;
 mod settings;
 
 pub(crate) use reports::has_global_report_scope;
 pub(crate) use settings::get_public_theme;
+pub use settings::load_seasonal_theme;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -78,10 +81,40 @@ pub fn router() -> Router<AppState> {
             put(fares::bulk_put_fares).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route("/admin/settings/fares/export", get(fares::export_fares_csv))
+        .route(
+            "/admin/settings/fares/history",
+            get(fares::list_fare_history),
+        )
         .route("/admin/settings/fares/{id}", delete(fares::delete_fare))
         .route(
             "/admin/settings/system",
             get(settings::get_system_settings).put(settings::update_system_settings),
+        )
+        .route(
+            "/admin/settings/definitions",
+            get(codes::admin_list_setting_definitions),
+        )
+        .route("/admin/settings/features", get(codes::admin_list_features))
+        .route(
+            "/admin/settings/features/{flag_key}",
+            put(codes::admin_update_feature),
+        )
+        .route("/admin/codes", get(codes::admin_list_codes))
+        .route(
+            "/admin/codes/{group_key}/items",
+            post(codes::admin_create_code_item),
+        )
+        .route(
+            "/admin/codes/{group_key}/items/{code}",
+            put(codes::admin_update_code_item).delete(codes::admin_delete_code_item),
+        )
+        .route(
+            "/admin/workflow/transitions",
+            get(codes::admin_list_workflow_transitions),
+        )
+        .route(
+            "/admin/workflow/history/{entity_type}/{entity_id}",
+            get(codes::admin_entity_status_history),
         )
         .route(
             "/admin/settings/theme",
@@ -100,6 +133,20 @@ pub fn router() -> Router<AppState> {
             "/admin/settings/alerts/test-webhook",
             post(settings::test_alert_webhook),
         )
+        .route(
+            "/admin/settings/test-push-channel",
+            post(settings::test_push_channel),
+        )
+        .route(
+            "/admin/settings/outbox-failures",
+            get(settings::list_outbox_failures),
+        )
+        .route(
+            "/admin/settings/outbox-failures/{id}/retry",
+            post(settings::retry_outbox_failure),
+        )
+        .route("/admin/health/detail", get(ops::health_detail))
+        .route("/admin/metrics", get(ops::metrics))
 }
 
 async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json<Value>> {
@@ -189,6 +236,25 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
     .bind(u.id)
     .fetch_one(&st.db);
 
+    let window_end_24h = crate::util::in_hours(24);
+    let unmatched_24h_fut = sqlx::query_as::<_, (i64, String, i64, Option<String>, Vec<i64>)>(
+        "SELECT COALESCE(r.as_group_id, 0) AS gid,
+                COALESCE(g.name, '') AS gname,
+                COUNT(*)::BIGINT AS cnt,
+                MIN(r.pickup_at) AS earliest_pickup_at,
+                COALESCE(array_agg(DISTINCT r.event_id) FILTER (WHERE r.event_id IS NOT NULL), '{}'::BIGINT[]) AS event_ids
+         FROM rides r
+         LEFT JOIN groups g ON g.id = r.as_group_id
+         WHERE r.status = 'pending_driver'
+           AND r.pickup_at >= $1
+           AND r.pickup_at <= $2
+         GROUP BY COALESCE(r.as_group_id, 0), COALESCE(g.name, '')
+         ORDER BY cnt DESC, gid ASC",
+    )
+    .bind(&now_str)
+    .bind(&window_end_24h)
+    .fetch_all(&st.db);
+
     let (
         (today_total, today_confirmed),
         today_changes,
@@ -205,6 +271,7 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
             my_returned_plan_drafts,
             my_returned_ride_drafts,
         ),
+        unmatched_24h_rows,
     ) = tokio::try_join!(
         rides_today_fut,
         rides_changes_fut,
@@ -213,31 +280,12 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
         help_fut,
         users_fut,
         misc_fut,
+        unmatched_24h_fut,
     )?;
 
     let max_live_drivers = max_live_drivers_val
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(st.cfg.max_live_drivers);
-
-    let window_end_24h = crate::util::in_hours(24);
-    let unmatched_24h_rows: Vec<(i64, String, i64, Option<String>, Vec<i64>)> = sqlx::query_as(
-        "SELECT COALESCE(r.as_group_id, 0) AS gid,
-                COALESCE(g.name, '') AS gname,
-                COUNT(*)::BIGINT AS cnt,
-                MIN(r.pickup_at) AS earliest_pickup_at,
-                COALESCE(array_agg(DISTINCT r.event_id) FILTER (WHERE r.event_id IS NOT NULL), '{}'::BIGINT[]) AS event_ids
-         FROM rides r
-         LEFT JOIN groups g ON g.id = r.as_group_id
-         WHERE r.status = 'pending_driver'
-           AND r.pickup_at >= $1
-           AND r.pickup_at <= $2
-         GROUP BY COALESCE(r.as_group_id, 0), COALESCE(g.name, '')
-         ORDER BY cnt DESC, gid ASC",
-    )
-    .bind(&now_str)
-    .bind(&window_end_24h)
-    .fetch_all(&st.db)
-    .await?;
 
     let unmatched_24h_total: i64 = unmatched_24h_rows.iter().map(|(_, _, c, _, _)| *c).sum();
     let unmatched_24h_by_group: Vec<Value> = unmatched_24h_rows

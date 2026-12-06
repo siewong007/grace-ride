@@ -368,3 +368,79 @@ object GroupUpsertReqSerializer : KSerializer<GroupUpsertReq> {
 data class GroupMembersReq(
     @SerialName("user_ids") val userIds: List<Long>,
 )
+
+@Serializable
+data class AdminCodeGroupDto(
+    @SerialName("group_key") val groupKey: String,
+    @SerialName("name_en") val nameEn: String = "",
+    @SerialName("name_zh") val nameZh: String = "",
+    @SerialName("description_en") val descriptionEn: String = "",
+    @SerialName("description_zh") val descriptionZh: String = "",
+    @SerialName("is_system") val isSystem: Boolean = false,
+    @SerialName("allow_custom") val allowCustom: Boolean = false,
+    @SerialName("allow_deactivate") val allowDeactivate: Boolean = false,
+)
+
+@Serializable
+data class AdminCodeItemDto(
+    @SerialName("group_key") val groupKey: String = "",
+    val code: String,
+    @SerialName("label_en") val labelEn: String = "",
+    @SerialName("label_zh") val labelZh: String = "",
+    @SerialName("description_en") val descriptionEn: String = "",
+    @SerialName("description_zh") val descriptionZh: String = "",
+    val icon: String = "",
+    @SerialName("color_token") val colorToken: String = "",
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("is_default") val isDefault: Boolean = false,
+    @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("is_system") val isSystem: Boolean = false,
+)
+
+@Serializable
+data class AdminCodesRespDto(
+    val etag: String = "",
+    val groups: List<AdminCodeGroupDto> = emptyList(),
+    val items: Map<String, List<AdminCodeItemDto>> = emptyMap(),
+)
+
+@Serializable
+data class AdminCreateCodeItemReq(
+    val code: String,
+    val label_en: String,
+    val label_zh: String,
+    val description_en: String? = null,
+    val description_zh: String? = null,
+    val sort_order: Int? = null,
+    val is_active: Boolean? = null,
+)
+
+@Serializable
+data class AdminUpdateCodeItemReq(
+    val label_en: String,
+    val label_zh: String,
+    val description_en: String? = null,
+    val description_zh: String? = null,
+    val sort_order: Int? = null,
+    val is_active: Boolean? = null,
+)
+
+@Serializable
+data class AdminFeatureFlagDto(
+    @SerialName("flag_key") val flagKey: String,
+    val enabled: Boolean = true,
+    @SerialName("rollout_group_ids") val rolloutGroupIds: List<Long> = emptyList(),
+    @SerialName("description_en") val descriptionEn: String = "",
+    @SerialName("description_zh") val descriptionZh: String = "",
+)
+
+@Serializable
+data class AdminFeaturesRespDto(
+    val flags: List<AdminFeatureFlagDto> = emptyList(),
+)
+
+@Serializable
+data class UpdateFeatureFlagReq(
+    val enabled: Boolean,
+    val rollout_group_ids: List<Long>? = null,
+)

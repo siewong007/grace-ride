@@ -319,6 +319,23 @@ fun LoginScreen(
                     ) {
                         Text(stringResource(R.string.login_google_btn))
                     }
+                    if (state.passwordMode) {
+                        TextButton(
+                            onClick = { vm.startGooglePasswordReset(context) },
+                            enabled = !state.signingIn,
+                            modifier = Modifier.align(Alignment.CenterHorizontally).defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.login_google_reset_btn))
+                        }
+                    }
+                }
+                state.googleResetDoneMessage?.let { resId ->
+                    CalloutBanner(
+                        icon = Icons.Outlined.Key,
+                        text = stringResource(resId),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
                 if (state.noPasskeyHint && !state.passwordMode) {
                     Text(
@@ -568,6 +585,7 @@ fun LoginScreen(
     if (state.googleTotpRequired) {
         AlertDialog(
             onDismissRequest = vm::cancelGoogleTotp,
+            properties = org.pjstatecm.graceride.ui.secureDialogProperties(),
             title = { Text(stringResource(R.string.login_google_totp_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -576,6 +594,13 @@ fun LoginScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!state.error.isNullOrBlank()) {
+                        Text(
+                            state.error!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     OutlinedTextField(
                         value = state.totpCode,
                         onValueChange = vm::setTotpCode,
@@ -604,6 +629,69 @@ fun LoginScreen(
         )
     }
 
+    if (state.googleResetPasswordOpen) {
+        var newPw by rememberSaveable { mutableStateOf("") }
+        var confirmPw by rememberSaveable { mutableStateOf("") }
+        var localErr by remember { mutableStateOf<Int?>(null) }
+        AlertDialog(
+            onDismissRequest = vm::cancelGooglePasswordReset,
+            properties = org.pjstatecm.graceride.ui.secureDialogProperties(),
+            title = { Text(stringResource(R.string.login_google_reset_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    state.googleResetEmail?.takeIf { it.isNotBlank() }?.let { email ->
+                        Text(
+                            email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = newPw,
+                        onValueChange = { newPw = it; localErr = null },
+                        label = { Text(stringResource(R.string.profile_new_password_label)) },
+                        supportingText = { Text(stringResource(R.string.password_min_length_hint)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = confirmPw,
+                        onValueChange = { confirmPw = it; localErr = null },
+                        label = { Text(stringResource(R.string.profile_confirm_password_label)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val msg = localErr?.let { stringResource(it) } ?: state.googleResetError
+                    msg?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            newPw.codePointCount(0, newPw.length) < 15 -> localErr = R.string.password_too_short_local
+                            newPw != confirmPw -> localErr = R.string.password_mismatch_local
+                            else -> vm.submitGooglePasswordReset(newPw)
+                        }
+                    },
+                    enabled = !state.signingIn,
+                    colors = graceRidePrimaryButtonColors(),
+                ) {
+                    if (state.signingIn) InlineButtonSpinner() else Text(stringResource(R.string.common_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::cancelGooglePasswordReset, enabled = !state.signingIn) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
     if (state.turnstilePrompted && !state.turnstileSiteKey.isNullOrBlank()) {
         TurnstileDialog(
             siteKey = state.turnstileSiteKey!!,
@@ -614,6 +702,7 @@ fun LoginScreen(
                     "biometric_login" -> vm.signInWithBiometrics(context, token)
                     "recovery_request" -> vm.submitRecovery(token)
                     "password_login" -> vm.signInWithPassword(token)
+                    "password_reset" -> vm.startGooglePasswordReset(context, token)
                     else -> vm.signInWithPasskey(context, token)
                 }
             },

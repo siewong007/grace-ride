@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { applyLastTime, changesOf, driverLoad, fits, Plan, PlanRide, savedDraft } from './planLogic';
+import {
+  applyLastTime,
+  arrangePlanLocal,
+  changesOf,
+  driverLoad,
+  fits,
+  optimizeStopOrderLocal,
+  Plan,
+  PlanRide,
+  savedDraft,
+} from './planLogic';
 
 const ride = (id: number, last?: { driver_id: number; times: number }, seats = 1): PlanRide => ({
   id,
@@ -48,5 +58,93 @@ describe('planLogic', () => {
       { ride_id: 1, from_driver_id: null, driver_id: 1 },
       { ride_id: 4, from_driver_id: 2, driver_id: null },
     ]);
+  });
+
+  it('runs WASM two-leg auto-arrange with wheelchair compatibility, visitors, and continuity', async () => {
+    const wasmPlan: Plan = {
+      event: { id: 1, title: 'Sunday', starts_at: '2026-12-06T09:00', location: 'Church', status: 'published' },
+      rides: [
+        {
+          ...ride(1),
+          assistance: 'wheelchair',
+          point: { lat: 3.1, lng: 101.6 },
+          leg: 'outbound',
+        },
+        {
+          ...ride(2),
+          assistance: '',
+          point: { lat: 3.101, lng: 101.601 },
+          leg: 'return',
+          paired_ride_id: 1,
+        },
+      ],
+      drivers: [
+        {
+          id: 10,
+          name: 'Plain',
+          carpool: true,
+          cap: 3,
+          other_seats: 0,
+          other_rides: 0,
+          area_ids: [1],
+          vehicle: { model: null, plate: null, seats: 4, wheelchair_ok: false },
+        },
+        {
+          id: 20,
+          name: 'WheelchairVan',
+          carpool: true,
+          cap: 2,
+          other_seats: 0,
+          other_rides: 0,
+          area_ids: [1],
+          vehicle: { model: null, plate: null, seats: 4, wheelchair_ok: true },
+        },
+      ],
+      visitors: [
+        {
+          id: 99,
+          name: 'Guest',
+          phone: '',
+          notes: '',
+          area: { id: 1, name: 'PJ' },
+          pickup_address: '',
+          seats: 2,
+          leg: 'return',
+          driver_id: 20,
+          driver_name: 'WheelchairVan',
+          created_by: null,
+          created_at: '',
+          updated_at: '',
+          can_edit: true,
+        },
+      ],
+    };
+    const res = await arrangePlanLocal(wasmPlan, savedDraft(wasmPlan), wasmPlan.visitors);
+    expect(res.approximate).toBe(0);
+    expect(res.unplaced).toEqual([]);
+    const out = res.placed.find((p) => p.ride_id === 1);
+    const ret = res.placed.find((p) => p.ride_id === 2);
+    expect(out?.driver_id).toBe(20); // wheelchair requires wheelchair_ok
+    expect(ret?.driver_id).toBe(10); // driver 20's return seats occupied by visitor
+  });
+
+  it('runs WASM TSP stop-order optimizer with 60s hysteresis margin', async () => {
+    const matrix = [
+      [0, 100, 115, 200],
+      [100, 0, 30, 100],
+      [115, 30, 0, 85],
+      [200, 100, 85, 0],
+    ];
+    const best = await optimizeStopOrderLocal({ matrix, start: 0, stops: [1, 2], end: 3 });
+    expect(best.order).toEqual([1, 2]);
+    // 15s hysteresis keeps previous order [2, 1] because margin is 60s
+    const kept = await optimizeStopOrderLocal({
+      matrix,
+      start: 0,
+      stops: [1, 2],
+      end: 3,
+      previous: [2, 1],
+    });
+    expect(kept.order).toEqual([2, 1]);
   });
 });

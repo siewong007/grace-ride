@@ -212,7 +212,7 @@ impl FcmConfig {
         guard.remove(&self.cache_key);
     }
 
-    async fn access_token(&self, client: &reqwest::Client) -> anyhow::Result<String> {
+    pub(crate) async fn access_token(&self, client: &reqwest::Client) -> anyhow::Result<String> {
         let now_secs = unix_secs();
         let cache = FCM_TOKEN_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
         {
@@ -377,7 +377,7 @@ impl ApnsConfig {
         ))
     }
 
-    async fn provider_jwt(&self) -> anyhow::Result<String> {
+    pub(crate) async fn provider_jwt(&self) -> anyhow::Result<String> {
         let now_secs = unix_secs();
         let cache = APNS_JWT_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
         {
@@ -541,6 +541,12 @@ pub async fn send_fcm(
     PushOutcome::Retryable("FCM HTTP 401".to_string())
 }
 
+fn parse_ride_id_from_link(link: &str) -> Option<i64> {
+    let trimmed = link.trim().split(['?', '#']).next().unwrap_or_default();
+    let rest = trimmed.strip_prefix("/rides/")?;
+    rest.split('/').next()?.parse::<i64>().ok()
+}
+
 pub async fn send_apns(
     client: &reqwest::Client,
     cfg: &ApnsConfig,
@@ -561,6 +567,18 @@ pub async fn send_apns(
     } else {
         "5"
     };
+    let interruption_level = if payload.priority == "urgent" {
+        "time-sensitive"
+    } else {
+        "active"
+    };
+    let apns_category = if payload.category == "chat" {
+        Some("GR_TRIP_CHAT")
+    } else if payload.category == "ride" {
+        Some("GR_RIDE_UPDATE")
+    } else {
+        None
+    };
 
     let mut aps = json!({
         "alert": {
@@ -569,20 +587,31 @@ pub async fn send_apns(
         },
         "sound": "default",
         "thread-id": payload.category,
+        "interruption-level": interruption_level,
     });
+    if let Some(cat) = apns_category {
+        if let Some(obj) = aps.as_object_mut() {
+            obj.insert("category".to_string(), json!(cat));
+        }
+    }
     if let Some(badge) = payload.badge_count {
         if let Some(obj) = aps.as_object_mut() {
             obj.insert("badge".to_string(), json!(badge.max(0)));
         }
     }
 
-    let body = json!({
+    let mut body = json!({
         "aps": aps,
         "link": payload.link,
         "category": payload.category,
         "priority": payload.priority,
         "tag": payload.tag,
     });
+    if let Some(ride_id) = parse_ride_id_from_link(payload.link) {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("rideId".to_string(), json!(ride_id));
+        }
+    }
 
     let mut req = client
         .post(&url)

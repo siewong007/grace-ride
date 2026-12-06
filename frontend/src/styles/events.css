@@ -493,7 +493,7 @@
 .notif-chip.active {
   background: var(--primary);
   border-color: var(--primary);
-  color: #fff;
+  color: var(--primary-ink);
 }
 .notif-row {
   display: flex;

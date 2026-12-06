@@ -222,8 +222,8 @@ export function DriveSchedule({ eventId }: { eventId?: number }) {
           </div>
         )}
 
-        {r.pickup_address && (
-          <NavButtonGroup address={r.pickup_address} />
+        {((r.picked_up_at ? r.destination : r.pickup_address) ?? '') && (
+          <NavButtonGroup address={(r.picked_up_at ? r.destination : r.pickup_address) ?? ''} />
         )}
 
         <div className="driver-trip-actions">

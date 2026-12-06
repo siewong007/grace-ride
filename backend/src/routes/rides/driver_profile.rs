@@ -354,7 +354,11 @@ pub(super) async fn put_driver_profile(
         if v.model.trim().is_empty() || v.plate.trim().is_empty() || v.color.trim().is_empty() {
             return Err(bad(u.lang, ErrorKey::VehicleModelAndPlateRequired));
         }
-        if !matches!(v.vehicle_type.trim(), "standard" | "other") {
+        if !st
+            .codes
+            .is_active_code("vehicle_type", v.vehicle_type.trim())
+            .await
+        {
             return Err(bad(u.lang, ErrorKey::InvalidAction));
         }
         if !(2..=9).contains(&v.seats) {
@@ -597,7 +601,7 @@ pub(super) async fn create_driver_vehicle(
     if model.is_empty() || plate.is_empty() || color.is_empty() {
         return Err(bad(u.lang, ErrorKey::VehicleModelAndPlateRequired));
     }
-    if !matches!(vtype, "standard" | "other") {
+    if !st.codes.is_active_code("vehicle_type", vtype).await {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
     if !(2..=9).contains(&req.seats) {
@@ -736,7 +740,7 @@ pub(super) async fn update_driver_vehicle(
     if model.is_empty() || plate.is_empty() || color.is_empty() {
         return Err(bad(u.lang, ErrorKey::VehicleModelAndPlateRequired));
     }
-    if !matches!(vtype, "standard" | "other") {
+    if !st.codes.is_active_code("vehicle_type", vtype).await {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
     if !(2..=9).contains(&req.seats) {

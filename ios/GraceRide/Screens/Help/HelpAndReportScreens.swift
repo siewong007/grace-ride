@@ -1,3 +1,4 @@
+import Charts
 import GraceRideKit
 import SwiftUI
 
@@ -278,7 +279,20 @@ public struct TicketDetailScreen: View {
                             }
                             .buttonStyle(GrPrimaryButtonStyle())
                             .disabled(vm.busy || replyText.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                            Button(L10n.tr("help_close_ticket", lang: lang)) {
+                                Task { await vm.setTicketClosed(id: ticket.id, closed: true) }
+                            }
+                            .buttonStyle(GrOutlineButtonStyle(tint: GrColors.danger))
+                            .disabled(vm.busy)
                         }
+                        .grCard()
+                    } else {
+                        Button(L10n.tr("help_reopen_ticket", lang: lang)) {
+                            Task { await vm.setTicketClosed(id: ticket.id, closed: false) }
+                        }
+                        .buttonStyle(GrOutlineButtonStyle())
+                        .disabled(vm.busy)
                         .grCard()
                     }
                 }
@@ -322,6 +336,27 @@ public struct ReportScreen: View {
                 if vm.loading && vm.report == nil {
                     LoadingSkeletonView(rows: 4)
                 } else if let rep = vm.report {
+                    HStack {
+                        Button {
+                            vm.month = Self.shiftMonth(vm.month ?? rep.month, delta: -1)
+                            Task { await vm.load() }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .grMinTouchTarget()
+                        Spacer()
+                        Text(rep.month).font(GrTypography.titleSmall)
+                        Spacer()
+                        Button {
+                            vm.month = Self.shiftMonth(vm.month ?? rep.month, delta: 1)
+                            Task { await vm.load() }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .grMinTouchTarget()
+                    }
+                    .grCard()
+
                     VStack(alignment: .leading, spacing: 8) {
                         Text(rep.user.name).font(GrTypography.titleMedium)
                         Text("\(rep.periodStart) – \(rep.periodEndInclusive ?? rep.periodEnd)")
@@ -336,6 +371,30 @@ public struct ReportScreen: View {
                         if let paid = rep.costsPaidCents { stat(L10n.tr("report_costs_paid", lang: lang), Money.rm(paid)) }
                     }
                     .grCard()
+
+                    let bars = Self.chartBars(rep: rep, lang: lang)
+                    if !bars.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(L10n.tr("report_chart_title", lang: lang))
+                                .font(GrTypography.label)
+                                .foregroundStyle(GrColors.muted)
+                            Chart(bars, id: \.label) { bar in
+                                BarMark(
+                                    x: .value("Category", bar.label),
+                                    y: .value("Count", bar.value)
+                                )
+                                .foregroundStyle(GrColors.primary)
+                            }
+                            .frame(height: 160)
+                        }
+                        .grCard()
+                    }
+
+                    ShareLink(item: Self.csvSummary(rep: rep)) {
+                        Label(L10n.tr("report_export_csv", lang: lang), systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
                 }
             }
             .padding()
@@ -353,6 +412,37 @@ public struct ReportScreen: View {
             Spacer()
             Text(value).font(GrTypography.label)
         }
+    }
+
+    private struct ChartDatum {
+        let label: String
+        let value: Int64
+    }
+
+    private static func chartBars(rep: MonthReportDto, lang: String) -> [ChartDatum] {
+        var out: [ChartDatum] = []
+        if let d = rep.ridesDriven { out.append(ChartDatum(label: L10n.tr("report_rides_driven", lang: lang), value: d)) }
+        if let r = rep.ridesReceived { out.append(ChartDatum(label: L10n.tr("report_rides_received", lang: lang), value: r)) }
+        if let e = rep.eventsAttended { out.append(ChartDatum(label: L10n.tr("report_events_attended", lang: lang), value: e)) }
+        return out
+    }
+
+    private static func shiftMonth(_ ym: String, delta: Int) -> String {
+        let parts = ym.split(separator: "-")
+        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return ym }
+        var total = y * 12 + (m - 1) + delta
+        if total < 2000 * 12 { total = 2000 * 12 }
+        return String(format: "%04d-%02d", total / 12, (total % 12) + 1)
+    }
+
+    private static func csvSummary(rep: MonthReportDto) -> String {
+        var rows = ["metric,value", "month,\(rep.month)", "member,\"\(rep.user.name.replacingOccurrences(of: "\"", with: "\"\""))\""]
+        if let d = rep.ridesDriven { rows.append("rides_driven,\(d)") }
+        if let r = rep.ridesReceived { rows.append("rides_received,\(r)") }
+        if let e = rep.eventsAttended { rows.append("events_attended,\(e)") }
+        if let km = rep.distanceKm { rows.append("distance_km,\(km)") }
+        if let c = rep.reimbursementCents { rows.append("reimbursement_cents,\(c)") }
+        return rows.joined(separator: "\n")
     }
 }
 

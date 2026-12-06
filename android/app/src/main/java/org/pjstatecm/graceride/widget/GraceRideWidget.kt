@@ -233,6 +233,7 @@ class GraceRideWidget : GlanceAppWidget() {
             rawSummary.copy(
                 badge = ctx.getString(if (rawSummary.isRide) R.string.widget_next_ride else R.string.widget_next_event),
                 title = ctx.getString(if (rawSummary.isRide) R.string.widget_next_ride else R.string.widget_next_event),
+                subtitle = "",
                 showReadyButton = false,
             )
         } else {

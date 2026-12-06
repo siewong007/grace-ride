@@ -270,6 +270,7 @@ pub(super) async fn withdraw(
     // Fill every free place from the waitlist, in order, rather than exactly one per
     // withdrawal; this also heals any place left open earlier.
     let promoted = promote_waitlist(&mut tx, id, capacity, &event_status).await?;
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some("乘客取消活动报名")).await?;
     let rides: Vec<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
         // Only their own ride: a visitor they invited may still come, and the host can cancel
         // that ride from the ride page.
@@ -455,6 +456,11 @@ pub(super) async fn set_transport(
     if status != "published" {
         return Err(bad(u.lang, ErrorKey::EventNotOpen));
     }
+    let event_title: String = sqlx::query_scalar("SELECT title FROM events WHERE id=$1")
+        .bind(id)
+        .fetch_one(&st.db)
+        .await?;
+    let mut tx = st.db.begin().await?;
     let res = sqlx::query(
         "UPDATE event_signups
          SET self_transport = $1,
@@ -465,10 +471,70 @@ pub(super) async fn set_transport(
     .bind(req.self_transport as i64)
     .bind(id)
     .bind(u.id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 0 {
         return Err(bad(u.lang, ErrorKey::EventRideNeedsSignup));
+    }
+    let cancelled_rides: Vec<(i64, Option<i64>, Option<i64>)> = if req.self_transport {
+        crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some("乘客改用自备交通"))
+            .await?;
+        sqlx::query_as(
+            "UPDATE rides SET status='cancelled', needs_attention=0, attention_reason='乘客改用自备交通', updated_at=$3
+             WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=0
+               AND status IN ('pending_driver','pending_passenger','pending_approval','pending_driver_confirm','confirmed')
+             RETURNING id, driver_id, trip_id",
+        )
+        .bind(id)
+        .bind(u.id)
+        .bind(now())
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        Vec::new()
+    };
+    tx.commit().await?;
+    if !cancelled_rides.is_empty() {
+        let cids: Vec<i64> = cancelled_rides.iter().map(|(rid, _, _)| *rid).collect();
+        audit_many(
+            &st.db,
+            Some(u.id),
+            "ride.cancel",
+            "ride",
+            &cids,
+            &format!("switched to self_transport on event {id}"),
+        )
+        .await?;
+        for (rid, drv, trip) in cancelled_rides {
+            if let Some(d) = drv {
+                st.routing.invalidate(d, trip.unwrap_or(rid)).await;
+                let sees = crate::audience::member_sees_event(&st.db, d, id)
+                    .await
+                    .unwrap_or(false);
+                let (body_zh, body_en) = if sees {
+                    (
+                        format!("{} · {}", u.name, event_title),
+                        format!("{} · {}", u.name, event_title),
+                    )
+                } else {
+                    (
+                        format!("{} · 教会活动", u.name),
+                        format!("{} · Church event", u.name),
+                    )
+                };
+                notify(
+                    &st.db,
+                    d,
+                    (
+                        "乘客已取消，座位已释放",
+                        "Passenger cancelled, seat released",
+                    ),
+                    (&body_zh, &body_en),
+                    "/drive",
+                )
+                .await;
+            }
+        }
     }
     audit(
         &st.db,

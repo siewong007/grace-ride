@@ -21,6 +21,7 @@ mod reports;
 
 pub(crate) use family::FAMILY_CAP;
 pub(crate) use guides::any_admin_page;
+pub(crate) use profile::{is_valid_avatar_color, is_valid_avatar_icon};
 pub use push::telegram_webhook_secret;
 pub use reports::compute_badges;
 pub(crate) use reports::{parse_report_month, BADGE_KEYS};
@@ -34,6 +35,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/me", axum::routing::put(profile::update_profile))
         .route("/me/export", get(profile::export_my_data))
+        .route("/me/erasure-request", post(profile::request_erasure))
         .route(
             "/me/family",
             get(family::get_family)
@@ -145,7 +147,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/reimbursements/batches/{id}",
-            delete(payout_batches::cancel_payout_batch),
+            get(payout_batches::get_payout_batch).delete(payout_batches::cancel_payout_batch),
         )
         .route(
             "/reimbursements/batches/{id}/csv",
@@ -162,6 +164,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/reimbursements/{id}",
             get(reimbursements::get_reimbursement).put(reimbursements::resubmit_reimbursement),
+        )
+        .route(
+            "/reimbursements/{id}/withdraw",
+            post(reimbursements::withdraw_reimbursement),
         )
         .route(
             "/reimbursements/{id}/review",

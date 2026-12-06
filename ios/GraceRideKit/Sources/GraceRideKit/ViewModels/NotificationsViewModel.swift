@@ -10,7 +10,7 @@ public final class NotificationsViewModel {
     }
 
     private let container: AppContainer
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
     private var pendingDeletes: [Int64: PendingDelete] = [:]
 
     public private(set) var loading: Bool = true
@@ -28,17 +28,13 @@ public final class NotificationsViewModel {
     public init(container: AppContainer, startObservers: Bool = true) {
         self.container = container
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev == .notify || ev == .resume {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
     }
 
     public func clearError() { error = nil }

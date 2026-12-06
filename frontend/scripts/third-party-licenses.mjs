@@ -54,6 +54,24 @@ for (const dir of dirs) {
   seen.set(id, { name: pkg.name, version: pkg.version, license, text });
 }
 
+// Include Rust crates compiled into shipped WebAssembly bundles when present.
+const wasmLicensesPath = path.join(root, 'src', 'wasm', 'pkg', 'wasm-licenses.json');
+if (fs.existsSync(wasmLicensesPath)) {
+  const wasmPackages = JSON.parse(fs.readFileSync(wasmLicensesPath, 'utf8'));
+  for (const pkg of wasmPackages) {
+    const name = `rust:${pkg.name}`;
+    const id = `${name}@${pkg.version}`;
+    if (!seen.has(id)) {
+      seen.set(id, {
+        name,
+        version: pkg.version,
+        license: pkg.license || 'UNKNOWN',
+        text: pkg.text || `(no licence file shipped; crate declares ${pkg.license || 'UNKNOWN'})`,
+      });
+    }
+  }
+}
+
 const header = `Grace Ride (恩典同行) — third-party software notices
 Grace Ride itself is proprietary; see LICENSE in the source repository.
 The web app includes the open-source packages below. Map data © OpenStreetMap contributors,

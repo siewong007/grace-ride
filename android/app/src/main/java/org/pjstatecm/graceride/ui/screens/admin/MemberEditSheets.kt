@@ -186,7 +186,7 @@ internal fun MemberEditSheet(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clickable {
-                                if (copyToClipboard(context, user.name, user.email)) {
+                                if (copyToClipboard(context, user.name, user.email, sensitive = true)) {
                                     onCopiedEmail()
                                 }
                             },

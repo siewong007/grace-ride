@@ -37,6 +37,7 @@ pub enum AuthError<'a> {
     TermsRequired,
     SessionLocked,
     UnlockMethodRequired,
+    CannotDeleteLastSignInMethod,
     TurnstileRequired,
     TurnstileFailed,
     GoogleNotConfigured,
@@ -226,6 +227,11 @@ pub fn render(lang: Lang, key: AuthError<'_>) -> String {
             lang,
             "密码重置验证无效或已过期，请重新通过 Google 验证。",
             "Password reset verification expired or is invalid. Verify with Google again to continue.",
+        ),
+        AuthError::CannotDeleteLastSignInMethod => pair(
+            lang,
+            "请先设置密码或新增其他登入方式，再移除最后一个通行密钥/生物识别或 Google 连结。",
+            "Set a password or add another sign-in method before removing your last remaining passkey, biometric, or Google link.",
         ),
     }
 }

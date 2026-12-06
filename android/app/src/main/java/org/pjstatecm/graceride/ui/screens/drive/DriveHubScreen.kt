@@ -350,13 +350,17 @@ fun DriveHubScreen(container: AppContainer, nav: NavHostController) {
                                 photoUrlFor = container::fileUrl,
                                 onOpen = { rideId -> nav.navigate(AppRoute.RideDetail(rideId)) },
                             )
-                            else -> RouteTab(
+                            else -> {
+                                val featuresState by container.features.collectAsStateWithLifecycle()
+                                val liveGpsEnabled = featuresState["feature.live_gps"] ?: true
+                                RouteTab(
                                 route = state.route,
-                                sharingLocation = sharingLocation,
+                                sharingLocation = sharingLocation && liveGpsEnabled,
                                 nearDestination = state.route != null &&
                                     state.route!!.live &&
                                     nearDestinationTripId == state.route!!.tripId,
                                 onToggleLiveSharing = {
+                                    if (!liveGpsEnabled) return@RouteTab
                                     if (sharingLocation) {
                                         LiveTripLocationService.stop(context)
                                     } else {
@@ -382,6 +386,7 @@ fun DriveHubScreen(container: AppContainer, nav: NavHostController) {
                                 onOpenStop = { rideId -> nav.navigate(AppRoute.RideDetail(rideId)) },
                                 onNavigate = smartNavigate,
                             )
+                            }
                         }
                     }
                     }

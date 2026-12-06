@@ -41,6 +41,7 @@ import {
 import { ADMIN_HOME } from '../../staffNav';
 import AreaFares, { fareCoverage, type FaresResponse } from './AreaFares';
 import AreaPhotos from './AreaPhotos';
+import CodeSetupPanel from './CodeSetupPanel';
 
 interface Group {
   id: number;
@@ -72,6 +73,7 @@ interface SystemSettingsResponse {
   session_timeout_mins: number;
   inactive_account_retention_days?: number;
   ride_history_retention_days?: number;
+  max_reimbursement_cents?: number;
   seasonal_theme?: string;
 }
 
@@ -102,7 +104,7 @@ interface AlertSettingsData {
   >;
 }
 
-type TabKey = 'fares' | 'photos' | 'rates' | 'org' | 'alerts';
+type TabKey = 'fares' | 'photos' | 'rates' | 'org' | 'alerts' | 'codes';
 
 export default function Settings() {
   const { t } = useTranslation('admin');
@@ -139,6 +141,7 @@ export default function Settings() {
   }
   if (rates) {
     availableTabs.push({ value: 'alerts', label: t('settings.tabAlerts') });
+    availableTabs.push({ value: 'codes', label: t('settings.tabCodes') });
   }
 
   const tabParam = params.get('tab') as TabKey;
@@ -238,6 +241,18 @@ export default function Settings() {
             hidden={activeTab !== 'alerts'}
           >
             <AlertChannelSettings />
+          </div>
+        )}
+
+        {rates && (
+          <div
+            role="tabpanel"
+            id="panel-codes"
+            aria-labelledby="tab-codes"
+            className="tabpanel stack gap-lg"
+            hidden={activeTab !== 'codes'}
+          >
+            {activeTab === 'codes' && <CodeSetupPanel />}
           </div>
         )}
       </div>
@@ -883,8 +898,10 @@ function SystemRetentionSettings() {
   const [sessionTimeout, setSessionTimeout] = useState<string>('');
   const [inactiveAccountDays, setInactiveAccountDays] = useState<string>('');
   const [rideHistoryDays, setRideHistoryDays] = useState<string>('');
+  const [maxReimbRm, setMaxReimbRm] = useState<string>('');
+  const [hasMaxReimb, setHasMaxReimb] = useState(false);
   const [initialized, setInitialized] = useState(false);
-  const initialRef = useRef({ audit: '', chat: '', drivers: '', timeout: '', inactive: '', rideHist: '' });
+  const initialRef = useRef({ audit: '', chat: '', drivers: '', timeout: '', inactive: '', rideHist: '', maxReimb: '' });
   const { busy, error, run } = useAction();
 
   useEffect(() => {
@@ -895,13 +912,17 @@ function SystemRetentionSettings() {
       const s = String(data.session_timeout_mins ?? 15);
       const ia = String(data.inactive_account_retention_days ?? 0);
       const rh = String(data.ride_history_retention_days ?? 0);
+      const hasMr = data.max_reimbursement_cents !== undefined;
+      const mr = hasMr ? String((data.max_reimbursement_cents ?? 50000) / 100) : '';
       setAuditDays(a);
       setChatDays(c);
       setMaxDrivers(d);
       setSessionTimeout(s);
       setInactiveAccountDays(ia);
       setRideHistoryDays(rh);
-      initialRef.current = { audit: a, chat: c, drivers: d, timeout: s, inactive: ia, rideHist: rh };
+      setHasMaxReimb(hasMr);
+      setMaxReimbRm(mr);
+      initialRef.current = { audit: a, chat: c, drivers: d, timeout: s, inactive: ia, rideHist: rh, maxReimb: mr };
       setInitialized(true);
     }
   }, [data, initialized]);
@@ -913,7 +934,8 @@ function SystemRetentionSettings() {
       maxDrivers !== initialRef.current.drivers ||
       sessionTimeout !== initialRef.current.timeout ||
       inactiveAccountDays !== initialRef.current.inactive ||
-      rideHistoryDays !== initialRef.current.rideHist);
+      rideHistoryDays !== initialRef.current.rideHist ||
+      maxReimbRm !== initialRef.current.maxReimb);
 
   // Out-of-range numbers are explained, not silently changed to something else on save.
   const limits = {
@@ -947,16 +969,20 @@ function SystemRetentionSettings() {
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!systemValid) return;
+    const payload: Record<string, number> = {
+      audit_retention_days: Number(auditDays),
+      chat_retention_days: Number(chatDays),
+      max_live_drivers: Number(maxDrivers),
+      session_timeout_mins: Number(sessionTimeout),
+      inactive_account_retention_days: Number(inactiveAccountDays),
+      ride_history_retention_days: Number(rideHistoryDays),
+    };
+    if (hasMaxReimb || maxReimbRm.trim() !== '') {
+      payload.max_reimbursement_cents = Math.round(Number(maxReimbRm || 0) * 100);
+    }
     run(
       () =>
-        put('/admin/settings/system', {
-          audit_retention_days: Number(auditDays),
-          chat_retention_days: Number(chatDays),
-          max_live_drivers: Number(maxDrivers),
-          session_timeout_mins: Number(sessionTimeout),
-          inactive_account_retention_days: Number(inactiveAccountDays),
-          ride_history_retention_days: Number(rideHistoryDays),
-        }).then(() => {
+        put('/admin/settings/system', payload).then(() => {
           initialRef.current = {
             audit: auditDays,
             chat: chatDays,
@@ -964,6 +990,7 @@ function SystemRetentionSettings() {
             timeout: sessionTimeout,
             inactive: inactiveAccountDays,
             rideHist: rideHistoryDays,
+            maxReimb: maxReimbRm,
           };
           reload();
         }),
@@ -1209,6 +1236,21 @@ function SystemRetentionSettings() {
                 ))}
               </div>
             </Field>
+            {hasMaxReimb && (
+              <Field label={t('settings.maxReimbRm')} hint={t('settings.maxReimbRmHint')}>
+                <input
+                  aria-label={t('settings.maxReimbRm')}
+                  className="input"
+                  type="number"
+                  min="1"
+                  max="10000"
+                  step="1"
+                  value={maxReimbRm}
+                  disabled={!canUpdate || busy}
+                  onChange={(e) => setMaxReimbRm(e.target.value)}
+                />
+              </Field>
+            )}
           </div>
 
           <ErrorBox error={error} />
@@ -1296,6 +1338,44 @@ function AlertChannelSettings() {
     tone: 'success' | 'warning';
     text: string;
   } | null>(null);
+  const [channelDiagMsg, setChannelDiagMsg] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [failuresOpen, setFailuresOpen] = useState(false);
+  const outboxFailures = useApi<{
+    items: {
+      id: number;
+      user_id: number;
+      channel: string;
+      status: string;
+      attempts: number;
+      last_error: string;
+      created_at: string;
+    }[];
+  }>(failuresOpen ? '/admin/settings/outbox-failures' : null);
+
+  const testPushChannel = async (channel: 'fcm' | 'apns' | 'telegram') => {
+    setDiagBusy(true);
+    setChannelDiagMsg(null);
+    try {
+      const res = await post<{ ok: boolean; error?: string; latency_ms?: number }>(
+        '/admin/settings/test-push-channel',
+        { channel },
+      );
+      setChannelDiagMsg({
+        tone: res.ok ? 'success' : 'warning',
+        text: res.ok
+          ? `${channel.toUpperCase()}: OK (${res.latency_ms ?? 0} ms)`
+          : `${channel.toUpperCase()}: ${res.error ?? 'Failed'}`,
+      });
+    } catch (e) {
+      setChannelDiagMsg({
+        tone: 'warning',
+        text: `${channel.toUpperCase()}: ${e instanceof Error ? e.message : 'Failed'}`,
+      });
+    } finally {
+      setDiagBusy(false);
+    }
+  };
   const [initialized, setInitialized] = useState(false);
   const initialRef = useRef({
     tgUser: '',
@@ -1485,7 +1565,7 @@ function AlertChannelSettings() {
           <div className="integration-card">
             <div className="integration-header">
               <div className="integration-title">
-                <Bell size={20} className="text-[var(--primary)]" aria-hidden="true" />
+                <Bell size={20} className="text-primary" aria-hidden="true" />
                 <div>
                   <div className="bold">{t('settings.webPushTitle')}</div>
                   <div className="muted small">{t('settings.webPushDesc')}</div>
@@ -1559,7 +1639,7 @@ function AlertChannelSettings() {
           <div className="integration-card">
             <div className="integration-header">
               <div className="integration-title">
-                <Send size={20} className="text-[var(--primary)]" aria-hidden="true" />
+                <Send size={20} className="text-primary" aria-hidden="true" />
                 <div>
                   <div className="bold">{t('settings.telegramTitle')}</div>
                   <div className="muted small">{t('settings.telegramDesc')}</div>
@@ -1630,7 +1710,7 @@ function AlertChannelSettings() {
           <div className="integration-card">
             <div className="integration-header">
               <div className="integration-title">
-                <ExternalLink size={20} className="text-[var(--primary)]" aria-hidden="true" />
+                <ExternalLink size={20} className="text-primary" aria-hidden="true" />
                 <div>
                   <div className="bold">{t('settings.webhookTitle')}</div>
                   <div className="muted small">{t('settings.webhookDesc')}</div>
@@ -1723,7 +1803,7 @@ function AlertChannelSettings() {
           <div className="integration-card">
             <div className="integration-header">
               <div className="integration-title">
-                <Smartphone size={20} className="text-[var(--primary)]" aria-hidden="true" />
+                <Smartphone size={20} className="text-primary" aria-hidden="true" />
                 <div>
                   <div className="bold">{t('settings.mobileWebhookUrl')}</div>
                   <div className="muted small">{t('settings.mobileWebhookUrlHint')}</div>
@@ -1878,7 +1958,7 @@ function AlertChannelSettings() {
           {/* 24-hour Delivery Health */}
           <div className="integration-card">
             <div className="integration-title">
-              <Activity size={20} className="text-[var(--primary)]" aria-hidden="true" />
+              <Activity size={20} className="text-primary" aria-hidden="true" />
               <div className="bold">{t('settings.deliveryHealthTitle')}</div>
             </div>
             {cfg?.delivery_stats_24h && Object.keys(cfg.delivery_stats_24h).length > 0 ? (
@@ -1897,6 +1977,63 @@ function AlertChannelSettings() {
               </div>
             ) : (
               <p className="muted small">{t('settings.deliveryHealthEmpty')}</p>
+            )}
+            {canUpdate && (
+              <div className="stack-xs" style={{ marginTop: '0.65rem' }}>
+                <div className="row wrap gap-xs">
+                  {(['telegram', 'fcm', 'apns'] as const).map((ch) => (
+                    <Button
+                      key={ch}
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={diagBusy}
+                      onClick={() => void testPushChannel(ch)}
+                    >
+                      {t('settings.diagBtn', { ch: ch.toUpperCase() })}
+                    </Button>
+                  ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setFailuresOpen((v) => !v)}
+                  >
+                    {t('settings.outboxFailuresBtn')}
+                  </Button>
+                </div>
+                {channelDiagMsg && <Notice tone={channelDiagMsg.tone}>{channelDiagMsg.text}</Notice>}
+                {failuresOpen && (
+                  <div className="stack-xs">
+                    {(outboxFailures.data?.items ?? []).length === 0 ? (
+                      <p className="muted tiny no-margin">{t('settings.outboxFailuresEmpty')}</p>
+                    ) : (
+                      (outboxFailures.data?.items ?? []).map((item) => (
+                        <div key={item.id} className="row between wrap gap-xs small">
+                          <div>
+                            <code>{item.channel}</code> · {item.status} ({item.attempts}) —{' '}
+                            <span className="muted">{item.last_error || '-'}</span>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() =>
+                              run(
+                                () => post(`/admin/settings/outbox-failures/${item.id}/retry`).then(outboxFailures.reload),
+                                t('settings.saved'),
+                              )
+                            }
+                          >
+                            {t('settings.retryDelivery')}
+                          </Button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 

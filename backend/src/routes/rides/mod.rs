@@ -30,7 +30,7 @@ mod schedules;
 mod staff;
 
 pub(crate) use driver::seat_capacity;
-pub(crate) use passenger::{normalize_assistance, notify_area_drivers};
+pub(crate) use passenger::{notify_area_drivers, resolve_assistance};
 pub(crate) use readiness::{apply_readiness, ReadinessReq};
 pub use schedules::{event_moved, process_recurring_schedules};
 
@@ -132,6 +132,7 @@ pub fn router() -> Router<AppState> {
             "/rides/{id}/drafts/{did}/return",
             post(drafts::return_ride_draft),
         )
+        .route("/trips/{id}", get(get_trip))
         .route(
             "/rides/{id}/messages",
             get(chat::list_messages).post(chat::post_message),
@@ -285,6 +286,106 @@ pub(super) const RIDE_SELECT: &str = "SELECT r.id, r.passenger_id, r.driver_id, 
         JOIN groups g ON g.id = eg.group_id
         WHERE eg.event_id = r.event_id
     ) eg_agg ON r.event_id IS NOT NULL";
+
+pub async fn get_trip(
+    State(st): State<AppState>,
+    u: CurrentUser,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> AppResult<Json<Value>> {
+    let row: Option<(
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        String,
+        String,
+        Option<f64>,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+    )> = sqlx::query_as(
+        "SELECT id, driver_id, vehicle_id, event_id, leg, status, estimated_km, started_at, completed_at, created_at, updated_at
+         FROM trips WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((
+        tid,
+        driver_id,
+        vehicle_id,
+        event_id,
+        leg,
+        status,
+        estimated_km,
+        started_at,
+        completed_at,
+        created_at,
+        updated_at,
+    )) = row
+    else {
+        return Err(not_found(u.lang));
+    };
+
+    let member_of_trip: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM rides WHERE trip_id = $1 AND (passenger_id = $2 OR driver_id = $2)
+         )",
+    )
+    .bind(tid)
+    .bind(u.id)
+    .fetch_one(&st.db)
+    .await?;
+    let staff_view = u.can(Page::AdminRides, Act::View) || u.can(Page::AdminPlan, Act::View);
+    let staff = if !staff_view {
+        false
+    } else if !u.is_traffic_lead()
+        && u.roles.iter().any(|r| r == crate::perms::CELL_LEADER_ROLE)
+        && !u.roles.iter().any(|r| r == crate::perms::TRANSPORT_ROLE)
+    {
+        // Scoped cell leaders may only view trips belonging to events they created.
+        if let Some(eid) = event_id {
+            let creator: Option<i64> =
+                sqlx::query_scalar("SELECT created_by FROM events WHERE id = $1")
+                    .bind(eid)
+                    .fetch_optional(&st.db)
+                    .await?;
+            creator == Some(u.id)
+        } else {
+            false
+        }
+    } else {
+        true
+    };
+    if !member_of_trip && !staff {
+        return Err(crate::error::forbidden(
+            u.lang,
+            crate::i18n::ErrorKey::Forbidden,
+        ));
+    }
+
+    let ride_ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM rides WHERE trip_id = $1 ORDER BY id")
+            .bind(tid)
+            .fetch_all(&st.db)
+            .await?;
+
+    Ok(Json(json!({
+        "id": tid,
+        "driver_id": driver_id,
+        "vehicle_id": vehicle_id,
+        "event_id": event_id,
+        "leg": leg,
+        "status": status,
+        "estimated_km": estimated_km,
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "ride_ids": ride_ids,
+    })))
+}
 
 pub async fn load_ride(st: &AppState, lang: Lang, id: i64) -> AppResult<RideRow> {
     sqlx::query_as::<_, RideRow>(crate::dyn_sql!("{RIDE_SELECT} WHERE r.id = $1"))
@@ -502,6 +603,16 @@ async fn search_places(
     }
     let hits = crate::routing::search_places(&st, &q.q, u.lang.code()).await;
     Ok(Json(json!(hits)))
+}
+
+pub(crate) fn assistance_compatible(assistance: &str, wheelchair_ok: i64, child_seat: i64) -> bool {
+    let assist = assistance.trim().to_ascii_lowercase();
+    let needs_wheelchair = assist.contains("wheelchair") || assistance.contains("轮椅");
+    let needs_child_seat = assist.contains("stroller")
+        || assist.contains("child")
+        || assistance.contains("婴儿车")
+        || assistance.contains("安全座椅");
+    (!needs_wheelchair || wheelchair_ok != 0) && (!needs_child_seat || child_seat != 0)
 }
 
 async fn list_areas(State(st): State<AppState>, _u: CurrentUser) -> AppResult<Json<Value>> {

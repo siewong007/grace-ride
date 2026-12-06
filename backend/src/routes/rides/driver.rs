@@ -156,13 +156,7 @@ pub(super) async fn driver_claim(
     else {
         return Err(bad(u.lang, ErrorKey::FillVehicleDetailsFirst));
     };
-    let assist = r.assistance.trim().to_ascii_lowercase();
-    let needs_wheelchair = assist.contains("wheelchair") || r.assistance.contains("轮椅");
-    let needs_child_seat = assist.contains("stroller")
-        || assist.contains("child")
-        || r.assistance.contains("婴儿车")
-        || r.assistance.contains("安全座椅");
-    if (needs_wheelchair && wheelchair_ok == 0) || (needs_child_seat && child_seat == 0) {
+    if !super::assistance_compatible(&r.assistance, wheelchair_ok, child_seat) {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
     let (load, cap) = driver_load_on(&mut tx, u.id, &r.pickup_at, Some(id)).await?;
@@ -237,6 +231,8 @@ pub(super) async fn driver_withdraw(
     // letting go of the driver as two steps let another driver claim it in between,
     // and the second step then dropped the new driver, leaving the ride stuck.
     // (`status` on the right-hand side is the value before this update.)
+    let mut tx = st.db.begin().await?;
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(&reason)).await?;
     let released = sqlx::query(
         "UPDATE rides SET status='pending_driver', driver_id=NULL, trip_id=NULL,
                 needs_attention = CASE WHEN status IN ('confirmed','pending_driver_confirm') THEN 1 ELSE 0 END,
@@ -248,11 +244,12 @@ pub(super) async fn driver_withdraw(
     .bind(now())
     .bind(id)
     .bind(u.id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
     if released.rows_affected() == 0 {
         return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
     }
+    tx.commit().await?;
     if let (Some(d), Some(t)) = (r.driver_id, r.trip_id) {
         st.routing.invalidate(d, t).await;
     }
@@ -481,6 +478,7 @@ pub(super) async fn driver_confirm_assignment(
     if load + r.seats > cap {
         return Err(bad(u.lang, ErrorKey::NotEnoughSeatsSlot { load, cap }));
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     let confirmed = sqlx::query(
         "UPDATE rides SET status='confirmed', needs_attention=0, reminder_sent=0, driver_reminder_sent=0, updated_at=$1
          WHERE id=$2 AND driver_id=$3 AND status='pending_driver_confirm'",
@@ -520,6 +518,9 @@ pub(super) async fn start_ride(
     if r.driver_id != Some(u.id) {
         return Err(forbidden(u.lang, ErrorKey::NotRideDriver));
     }
+    if r.pickup_at > crate::util::in_hours(48) {
+        return Err(bad(u.lang, ErrorKey::RideStartTooEarly));
+    }
     // 同一时间最多追踪 N 位司机. Counting the live drivers and starting this trip happen
     // in one transaction behind one lock, so two drivers setting off at the same moment
     // cannot both see room under the limit and both go live.
@@ -552,6 +553,7 @@ pub(super) async fn start_ride(
             },
         ));
     }
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     let started_at = now();
     let locked_trip_id: Option<Option<i64>> = sqlx::query_scalar(
         "UPDATE rides SET status='in_progress', started_at=$1, updated_at=$1
@@ -788,6 +790,8 @@ pub(super) async fn no_show(
     if is_driver && (r.status != "in_progress" || ts < r.pickup_at) {
         return Err(conflict(u.lang, ErrorKey::NoShowTooEarly));
     }
+    let mut tx = st.db.begin().await?;
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     let ended = if is_driver {
         sqlx::query(
             "UPDATE rides SET status='no_show', needs_attention=0, completed_at=$1, updated_at=$1
@@ -795,7 +799,7 @@ pub(super) async fn no_show(
         )
         .bind(&ts)
         .bind(id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?
     } else {
         sqlx::query(
@@ -804,20 +808,21 @@ pub(super) async fn no_show(
         )
         .bind(&ts)
         .bind(id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?
     };
     if ended.rows_affected() == 0 {
         let picked: Option<(Option<String>,)> =
             sqlx::query_as("SELECT picked_up_at FROM rides WHERE id=$1")
                 .bind(id)
-                .fetch_optional(&st.db)
+                .fetch_optional(&mut *tx)
                 .await?;
         return Err(match picked {
             Some((Some(_),)) => conflict(u.lang, ErrorKey::PassengerAlreadyPickedUp),
             _ => conflict(u.lang, ErrorKey::RideStatusChanged),
         });
     }
+    tx.commit().await?;
     if r.leg == "outbound" {
         if let Some(pair_id) = r.paired_ride_id {
             sqlx::query(
@@ -1017,6 +1022,7 @@ pub(super) async fn complete(
     // One statement: status, completion time and reimbursement land together, and only
     // while this driver's trip is still running. picked_up_at is left as it was: a
     // completion without a recorded pickup must not fabricate a pickup timestamp.
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), None).await?;
     let done = sqlx::query(
         "UPDATE rides SET status='completed', updated_at=$1, completed_at=$1,
                 reimbursement_amount_cents=$2, mileage_receipt_needed=$3

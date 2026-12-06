@@ -11,7 +11,8 @@ export default {
     "INVALID_DATE": "日期格式不正确",
     "NO_PERMISSION": "您没有权限执行此操作",
     "MFA_REQUIRED": "此功能需要通行密钥或双重验证（2FA）登入",
-    "TOO_MANY_REQUESTS": "请求过于频繁，请稍后再试"
+    "TOO_MANY_REQUESTS": "请求过于频繁，请稍后再试",
+    "FEATURE_DISABLED": "此功能目前已停用"
   },
   "admin": {
     "CANNOT_DISABLE_SELF": "不能停用自己或移除自己管理角色的权限",
@@ -36,6 +37,7 @@ export default {
     "CANNOT_REMOVE_OWN_ROLE_ACCESS": "不能移除自己管理角色的权限",
     "SUPERADMIN_ONLY": "只有超级管理员可以授予超级管理员角色或变更其账号",
     "LAST_SUPERADMIN": "必须保留至少一位启用中的超级管理员",
+    "LAST_ACTIVE_ADMIN": "不能停用最后一位活跃管理员账号，请先指派另一位管理员",
     "ADMIN_APPOINTMENT_RESTRICTED": "只有超级管理员、会长或副会长可以委任或卸任管理员",
     "RANK_TOO_LOW": "只能管理职级低于自己的成员和角色",
     "CANNOT_GRANT_UNHELD_PERMISSION": "不能授予自己不具备的权限",
@@ -82,6 +84,7 @@ export default {
     "TERMS_REQUIRED": "请先阅读并勾选同意使用条款。",
     "SESSION_LOCKED": "屏幕已锁定，请验证后继续使用。",
     "UNLOCK_METHOD_REQUIRED": "请提供通行密钥、双重验证码或备用码来解锁。",
+    "CANNOT_DELETE_LAST_SIGN_IN_METHOD": "请先设置密码或新增其他登入方式，再移除最后一个通行密钥/生物识别或 Google 连结。",
     "TURNSTILE_REQUIRED": "请先完成人机验证再继续",
     "TURNSTILE_FAILED": "人机验证失败或已过期，请重试",
     "GOOGLE_NOT_CONFIGURED": "此服务器尚未开启 Google 登入功能。",
@@ -163,6 +166,7 @@ export default {
     "START_TRIP_FIRST": "请先开始行程",
     "PASSENGER_ALREADY_PICKED_UP": "乘客已上车，不能记录为未到场",
     "NO_SHOW_TOO_EARLY": "接送时间未到，不能记录为未到场；请先开始行程并等候乘客",
+    "RIDE_START_TOO_EARLY": "该接送距出发超过 48 小时，暂不能提前开始行程。",
     "INVALID_LOCATION": "位置无效",
     "MAX_LIVE_DRIVERS_REACHED": "目前已有 {live} 位司机在行程中（上限 {limit}），请稍后或联系交通组。",
     "RIDE_STATUS_CHANGED": "接送状态已改变，请重新整理",

@@ -327,9 +327,32 @@ pub fn tomorrow(hhmm: &str) -> String {
     )
 }
 
+/// Build a structurally valid minimal PNG byte stream with `IHDR`, optional `IDAT`, and `IEND`
+/// chunks so `strip_png_metadata_strict` accepts it without a test-only parser bypass.
+pub fn valid_png_bytes(idat_payload: Option<&[u8]>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + idat_payload.map_or(0, |p| p.len()));
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    // 1x1 RGBA IHDR (13 bytes data)
+    out.extend_from_slice(&13u32.to_be_bytes());
+    out.extend_from_slice(b"IHDR");
+    out.extend_from_slice(&1u32.to_be_bytes()); // width
+    out.extend_from_slice(&1u32.to_be_bytes()); // height
+    out.extend_from_slice(&[8, 6, 0, 0, 0]);
+    out.extend_from_slice(&[0u8; 4]); // CRC placeholder
+    if let Some(payload) = idat_payload {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(b"IDAT");
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&[0u8; 4]);
+    }
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(b"IEND");
+    out.extend_from_slice(&[0u8; 4]);
+    out
+}
+
 pub async fn upload_png(app: &Router, cookie: &str) -> i64 {
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    png.extend_from_slice(&[0u8; 32]);
+    let png = valid_png_bytes(None);
     let boundary = "XgrBOUNDARY";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"r.png\"\r\nContent-Type: image/png\r\n\r\n"
@@ -384,4 +407,16 @@ pub async fn assert_member_roles_in_step(db: &sqlx::PgPool) {
         drift.is_empty(),
         "member_roles out of step (+missing, -extra): {drift:?}"
     );
+}
+
+/// Open a transaction with `app.bypass_workflow = '1'` for test fixtures that
+/// intentionally jump an entity across multiple workflow states (or simulate an
+/// out-of-sync row) without stepping through every intermediate API call.
+pub async fn begin_bypass_workflow(pool: &sqlx::PgPool) -> sqlx::Transaction<'_, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.bypass_workflow', '1', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx
 }

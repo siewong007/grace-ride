@@ -70,7 +70,7 @@ export default function Reimbursements() {
   const page = Math.max(1, Number(params.get('page') ?? '1') || 1);
   const pageSize = Number(params.get('limit') ?? '25') || 25;
   const pagingQs = `?page=${page}&limit=${pageSize}`;
-  const { data, error, loading } = useApi<PaginatedReimbursements | Reimb[]>(`/reimbursements${pagingQs}`);
+  const { data, error, loading, reload } = useApi<PaginatedReimbursements | Reimb[]>(`/reimbursements${pagingQs}`);
 
   const items = Array.isArray(data) ? data : data?.items ?? [];
   const total = Array.isArray(data) ? data.length : data?.total ?? 0;
@@ -92,11 +92,11 @@ export default function Reimbursements() {
           }
         />
 
-        <ErrorBox error={error} />
+        <ErrorBox error={error} onRetry={reload} />
 
         {loading ? (
           <Spinner />
-        ) : !items.length ? (
+        ) : error && !items.length ? null : !items.length ? (
           <div className="stack">
             <p className="muted">{t('none')}</p>
             {/* How it works: only useful before the first request. */}
@@ -192,7 +192,12 @@ export function ReimbursementForm() {
     payee: me?.name ?? '',
     phone: me?.phone ?? '',
   });
+  const [receiptRefHint, setReceiptRefHint] = useState<string | null>(null);
   const { busy, error, run } = useAction();
+
+  useEffect(() => {
+    if (!f.file) setReceiptRefHint(null);
+  }, [f.file]);
 
   useEffect(() => {
     const r = existing.data;
@@ -346,7 +351,27 @@ export function ReimbursementForm() {
           </Field>
 
           <div>
-            <FileInput label={mileage ? t('mileageReceipt') : t('receipt')} value={f.file} onChange={(id) => setF({ ...f, file: id })} />
+            <FileInput
+              label={mileage ? t('mileageReceipt') : t('receipt')}
+              value={f.file}
+              onChange={(id) => setF({ ...f, file: id })}
+              onFileSelected={(picked) => {
+                setReceiptRefHint(null);
+                void picked
+                  .arrayBuffer()
+                  .then(async (ab) => {
+                    const { extractReceiptRefLocal } = await import('../wasm/member');
+                    const extracted = await extractReceiptRefLocal(
+                      new Uint8Array(ab),
+                      picked.type,
+                      undefined,
+                      f.desc || picked.name,
+                    );
+                    if (extracted.reference) setReceiptRefHint(extracted.reference);
+                  })
+                  .catch(() => undefined);
+              }}
+            />
             {f.file && (
               <div className="receipt-drop-preview">
                 <img
@@ -358,7 +383,10 @@ export function ReimbursementForm() {
                     e.currentTarget.style.display = 'none';
                   }}
                 />
-                <span className="small muted">{t('receipt')} #{f.file}</span>
+                <span className="small muted">
+                  {t('receipt')} #{f.file}
+                  {receiptRefHint ? ` · ${t('reimbRefDetected', { ref: receiptRefHint })}` : ''}
+                </span>
               </div>
             )}
           </div>
@@ -405,9 +433,9 @@ export function ReimbursementDetail() {
   const ft = useFormatT();
   const { can } = useAuth();
   const { id } = useParams();
-  const { data: r, error } = useApi<Reimb>(`/reimbursements/${id}`);
+  const { data: r, error, reload } = useApi<Reimb>(`/reimbursements/${id}`);
 
-  if (error) return <ErrorBox error={error} />;
+  if (error) return <Page width="narrow"><ErrorBox error={error} onRetry={reload} /></Page>;
   if (!r) return <Spinner />;
 
   // Status timeline steps: submitted -> reviewed -> paid

@@ -252,7 +252,29 @@ export function PassengerActions({
               variant={r.supper_choice === 'supper' ? 'primary' : 'secondary'}
               size="sm"
               disabled={busy}
-              onClick={() => run(() => post(`/rides/${r.id}/supper-choice`, { choice: 'supper' }).then(reload), t('supperChoiceConfirmed'))}
+              onClick={() =>
+                run(async () => {
+                  if (!meId) {
+                    await post(`/rides/${r.id}/supper-choice`, { choice: 'supper' });
+                    toast.success(t('supperChoiceConfirmed'));
+                    reload();
+                    return;
+                  }
+                  const res = await postOrQueue({
+                    userId: meId,
+                    rideId: r.id,
+                    path: `/rides/${r.id}/supper-choice`,
+                    body: { choice: 'supper' },
+                    label: t('supperChoiceJoin'),
+                  });
+                  if (res.queued) {
+                    toast.info(t('common:queuedOffline'));
+                  } else {
+                    toast.success(t('supperChoiceConfirmed'));
+                    reload();
+                  }
+                })
+              }
             >
               {t('supperChoiceJoin')}
             </Button>
@@ -260,7 +282,29 @@ export function PassengerActions({
               variant={r.supper_choice === 'direct_home' ? 'primary' : 'secondary'}
               size="sm"
               disabled={busy}
-              onClick={() => run(() => post(`/rides/${r.id}/supper-choice`, { choice: 'direct_home' }).then(reload), t('supperChoiceHomeConfirmed'))}
+              onClick={() =>
+                run(async () => {
+                  if (!meId) {
+                    await post(`/rides/${r.id}/supper-choice`, { choice: 'direct_home' });
+                    toast.success(t('supperChoiceHomeConfirmed'));
+                    reload();
+                    return;
+                  }
+                  const res = await postOrQueue({
+                    userId: meId,
+                    rideId: r.id,
+                    path: `/rides/${r.id}/supper-choice`,
+                    body: { choice: 'direct_home' },
+                    label: t('supperChoiceDirectHome'),
+                  });
+                  if (res.queued) {
+                    toast.info(t('common:queuedOffline'));
+                  } else {
+                    toast.success(t('supperChoiceHomeConfirmed'));
+                    reload();
+                  }
+                })
+              }
             >
               {t('supperChoiceDirectHome')}
             </Button>

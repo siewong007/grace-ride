@@ -211,4 +211,38 @@ describe('Design Tokens & Visual Language (Phase 3)', () => {
       expect(css).toContain(`:root[data-theme='dark'][data-season='${season}']`);
     }
   });
+
+  it('keeps mobile login transparent and lifts public wrappers above the seasonal overlay', () => {
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*639px\)\s*\{[^}]*:root\[data-season\]\s*\.login-split\s*\.auth-card\s*\{[^}]*background:\s*transparent;[^}]*backdrop-filter:\s*none;/s,
+    );
+    expect(css).toMatch(
+      /:root\[data-season\]\s*\.card\s+\.card\s*\{[^}]*background:\s*transparent;/s,
+    );
+    expect(css).toMatch(
+      /:root\[data-season\]\s*\.card\s+\.card,\s*:root\[data-season\]\s*\.stat-strip\s*>\s*\.card\.stat\s*\{[^}]*backdrop-filter:\s*none;/s,
+    );
+    for (const wrapper of [
+      '.login-page-wrap',
+      '.auth-page',
+      '.terms-gate-page',
+      '.not-found-page',
+      '#root > .page-container',
+    ]) {
+      expect(css).toContain(`:root[data-season] ${wrapper}`);
+    }
+    expect(css).toMatch(
+      /:root\[data-season\]\s*\.card,\s*:root\[data-season\]\s*\.focus-surface\s*\{[^}]*background:\s*var\(--season-card-bg\);/s,
+    );
+
+    const themeBoot = fs.readFileSync(path.resolve(__dirname, '../public/theme-boot.js'), 'utf-8');
+    expect(themeBoot).toContain('#F3F8FC');
+    expect(themeBoot).toContain('#0B1520');
+    expect(themeBoot).toContain('#F5F7F5');
+    expect(themeBoot).toContain('#0D1613');
+    expect(themeBoot).toContain('#FAF6F3');
+    expect(themeBoot).toContain('#171010');
+    expect(themeBoot).toContain('#F6F4FA');
+    expect(themeBoot).toContain('#120F1C');
+  });
 });

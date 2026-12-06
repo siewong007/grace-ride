@@ -31,9 +31,12 @@ import org.pjstatecm.graceride.data.api.LogoutReq
 import org.pjstatecm.graceride.data.api.Me
 import org.pjstatecm.graceride.data.api.OkResponse
 import org.pjstatecm.graceride.data.api.PasswordLoginReq
+import org.pjstatecm.graceride.data.api.PasswordResetCompleteReq
+import org.pjstatecm.graceride.data.api.PasswordResetStatusDto
 import org.pjstatecm.graceride.data.api.PasskeyFinishReq
 import org.pjstatecm.graceride.data.api.PasskeyStart
 import org.pjstatecm.graceride.data.api.PasskeyStartReq
+import org.pjstatecm.graceride.data.api.SetPasswordReq
 import org.pjstatecm.graceride.data.api.TotpCodeReq
 import org.pjstatecm.graceride.data.api.TotpEnableRespDto
 import org.pjstatecm.graceride.data.api.TotpSetupDto
@@ -268,11 +271,21 @@ class AuthRepository(
     suspend fun googleConfig(): GoogleConfigDto =
         apiCall(bus) { api.googleConfig() }
 
-    suspend fun startNativeGoogleLogin(email: String? = null): GoogleStartResp {
+    suspend fun startNativeGoogleLogin(email: String? = null, turnstileToken: String? = null): GoogleStartResp =
+        startNativeGoogleFlow(purpose = "login", email = email, turnstileToken = turnstileToken)
+
+    suspend fun startNativeGooglePasswordReset(email: String? = null, turnstileToken: String? = null): GoogleStartResp =
+        startNativeGoogleFlow(purpose = "password_reset", email = email, turnstileToken = turnstileToken)
+
+    private suspend fun startNativeGoogleFlow(
+        purpose: String,
+        email: String? = null,
+        turnstileToken: String? = null,
+    ): GoogleStartResp {
         val resp = apiCall(bus) {
             api.googleStart(
                 GoogleStartReq(
-                    purpose = "login",
+                    purpose = purpose,
                     email = email?.trim()?.ifBlank { null },
                     client = "native",
                 )
@@ -316,6 +329,9 @@ class AuthRepository(
                     native_verifier = verifier,
                 )
             )
+        }
+        if (res.mode == "password_reset") {
+            return res
         }
         if (res.linked || !res.mfaRequired) {
             biometric?.markAppUnlocked()
@@ -677,6 +693,8 @@ class AuthRepository(
                 apiCall(bus) { api.logoutAll() }
             } catch (_: ApiException) {
             } finally {
+                PushTokenRegistrar.clearStoredToken(store)
+                clearPendingGoogleVerifier()
                 clearLocalSessionIfNeeded(preserveVisitCookies = false)
             }
         }
@@ -706,6 +724,32 @@ class AuthRepository(
         refresh(throwOnError = false)
         return res
     }
+
+    suspend fun totpReauth(code: String): OkResponse {
+        val res = apiCall(bus) { api.totpReauth(TotpCodeReq(code.trim())) }
+        biometric?.markAppUnlocked()
+        refresh(throwOnError = false)
+        return res
+    }
+
+    suspend fun setPassword(current: String?, newPassword: String): OkResponse {
+        val res = apiCall(bus) {
+            api.setPassword(
+                SetPasswordReq(
+                    current = current?.takeIf { it.isNotEmpty() },
+                    new_password = newPassword,
+                ),
+            )
+        }
+        refresh(throwOnError = false)
+        return res
+    }
+
+    suspend fun passwordResetStatus(): PasswordResetStatusDto =
+        apiCall(bus) { api.passwordResetStatus() }
+
+    suspend fun passwordResetComplete(newPassword: String): OkResponse =
+        apiCall(bus) { api.passwordResetComplete(PasswordResetCompleteReq(new_password = newPassword)) }
 
     suspend fun regenerateBackupCodes(): BackupCodesRespDto {
         val res = apiCall(bus) { api.regenerateBackupCodes() }

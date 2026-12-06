@@ -1,0 +1,14 @@
+[Unit]
+Description=Grace Ride encrypted database and uploads backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/grace-ride
+EnvironmentFile=/opt/grace-ride/secrets.env
+ExecStart=/opt/grace-ride/scripts/backup.sh /opt/grace-ride/backups
+Nice=10
+IOSchedulingClass=best-effort
+StandardOutput=journal
+StandardError=journal

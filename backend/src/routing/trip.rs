@@ -200,6 +200,7 @@ pub struct Destination {
 #[derive(Clone, Debug, Serialize)]
 pub struct TripRoute {
     pub trip_id: i64,
+    pub leg: String,
     /// A ride in this trip is in progress.
     pub live: bool,
     /// The driver's last shared position (only while live).
@@ -216,6 +217,9 @@ pub struct TripRoute {
     pub computed_at: String,
     /// Route line as [lat, lng] pairs.
     pub geometry: Vec<[f64; 2]>,
+    /// Shared venue pickup point on return trips before riders are picked up.
+    #[serde(skip)]
+    pub(super) venue_pickup: Option<Destination>,
 }
 
 #[derive(sqlx::FromRow, Clone)]
@@ -224,6 +228,7 @@ struct TripRide {
     p_name: String,
     pickup_address: String,
     destination: String,
+    leg: String,
     status: String,
     picked_up_at: Option<String>,
     pickup_at: String,
@@ -278,7 +283,7 @@ pub async fn driver_route(
     let rows: Vec<TripRide> = sqlx::query_as(
         "SELECT r.id,
                 CASE WHEN r.is_proxy = 1 AND r.rider_name <> '' THEN r.rider_name ELSE p.name END AS p_name,
-                r.pickup_address, r.destination, r.status, r.picked_up_at, r.pickup_at, r.seats,
+                r.pickup_address, r.destination, r.leg, r.status, r.picked_up_at, r.pickup_at, r.seats,
                 pl.lat AS plat, pl.lng AS plng
          FROM rides r JOIN users p ON p.id = r.passenger_id
          LEFT JOIN passenger_locations pl ON pl.ride_id = r.id
@@ -315,8 +320,9 @@ pub async fn driver_route(
         rows[0].destination,
         rows.iter()
             .map(|r| format!(
-                "{}:{}:{}:{}:{}:{}",
+                "{}:{}:{}:{}:{}:{}:{}",
                 r.id,
+                r.leg,
                 r.status,
                 r.picked_up_at.is_some(),
                 r.plat.is_some(),
@@ -376,8 +382,228 @@ async fn compute(
 ) -> (TripRoute, Vec<i64>) {
     let enabled = st.cfg.routing.enabled;
     let onboard = rows.iter().filter(|r| r.picked_up_at.is_some()).count() as i64;
+    let is_return = !rows.is_empty() && rows.iter().all(|r| r.leg == "return");
+    let leg_name = if is_return {
+        "return".to_string()
+    } else {
+        "outbound".to_string()
+    };
 
-    // Place each pickup still to make: shared GPS first, else the geocoded address.
+    if is_return {
+        // Return leg: optional church pickup (if anyone is not yet picked up) -> ordered drop-offs.
+        let any_waiting = rows.iter().any(|r| r.picked_up_at.is_none());
+        let venue_name = rows[0].pickup_address.clone();
+        let venue_pt = if any_waiting {
+            geocode(st, &venue_name).await
+        } else {
+            None
+        };
+        let mut stops = Vec::new();
+        for r in rows {
+            let (pt, location) = match geocode(st, &r.destination).await {
+                Some((p, approx)) => (
+                    Some(p),
+                    Some(if approx { "approx_address" } else { "address" }),
+                ),
+                None => (None, None),
+            };
+            stops.push(Stop {
+                ride_id: r.id,
+                passenger: r.p_name.clone(),
+                address: r.destination.clone(),
+                pickup_at: r.pickup_at.clone(),
+                seats: r.seats,
+                started: r.status == "in_progress",
+                lat: pt.map(|p| p.lat),
+                lng: pt.map(|p| p.lng),
+                location,
+                leg_distance_m: None,
+                leg_duration_s: None,
+                distance_m: None,
+                duration_s: None,
+                eta: None,
+                path_end: None,
+            });
+        }
+
+        let (mut located, unlocated): (Vec<Stop>, Vec<Stop>) =
+            stops.into_iter().partition(|s| s.lat.is_some());
+        let point = |s: &Stop| LatLng {
+            lat: s.lat.unwrap_or_default(),
+            lng: s.lng.unwrap_or_default(),
+        };
+        let start_pt = venue_pt.map(|(p, _)| p).or_else(|| {
+            origin.as_ref().map(|o| LatLng {
+                lat: o.lat,
+                lng: o.lng,
+            })
+        });
+        let mut points = Vec::new();
+        let start = start_pt.map(|p| {
+            points.push(p);
+            0
+        });
+        let offset = points.len();
+        points.extend(located.iter().map(point));
+        let stop_idx: Vec<usize> = (offset..offset + located.len()).collect();
+
+        if stop_idx.len() >= 2 {
+            let m = match enabled {
+                true => osrm_table(st, &points)
+                    .await
+                    .map_err(|e| tracing::warn!("routing matrix unavailable: {e}"))
+                    .ok(),
+                false => None,
+            }
+            .unwrap_or_else(|| straight_matrix(&points));
+            let prev_idx: Option<Vec<usize>> = previous.map(|ids| {
+                ids.iter()
+                    .filter_map(|id| located.iter().position(|s| s.ride_id == *id))
+                    .map(|k| k + offset)
+                    .collect()
+            });
+            let order = choose_order(&m, start, &stop_idx, None, prev_idx.as_deref());
+            let mut slots: Vec<Option<Stop>> = located.into_iter().map(Some).collect();
+            located = order
+                .iter()
+                .filter_map(|&p| slots[p - offset].take())
+                .collect();
+        }
+
+        let mut route_points = Vec::new();
+        if let Some(o) = &origin {
+            route_points.push(LatLng {
+                lat: o.lat,
+                lng: o.lng,
+            });
+        }
+        let has_venue_leg = if let Some((vp, _)) = venue_pt {
+            route_points.push(vp);
+            true
+        } else {
+            false
+        };
+        route_points.extend(located.iter().map(point));
+        let mut approximate = false;
+        let road = if route_points.len() >= 2 {
+            let road = match enabled {
+                true => osrm_route(st, &route_points)
+                    .await
+                    .map_err(|e| tracing::warn!("routing unavailable: {e}"))
+                    .ok(),
+                false => None,
+            };
+            road.unwrap_or_else(|| {
+                approximate = true;
+                straight_route(&route_points)
+            })
+        } else {
+            straight_route(&route_points)
+        };
+
+        let started_at = crate::util::local_now();
+        let eta = |secs: f64| {
+            origin.as_ref().map(|_| {
+                (started_at + chrono::Duration::seconds(secs.round() as i64))
+                    .format("%Y-%m-%dT%H:%M:%S")
+                    .to_string()
+            })
+        };
+        let (mut cum_d, mut cum_t) = (0.0_f64, 0.0_f64);
+        let mut pi = usize::from(origin.is_some());
+        let mut venue_pickup = None;
+        if let Some((vp, v_approx)) = venue_pt {
+            let (v_dist, v_dur, v_path_end) = if pi > 0 {
+                if let Some(&(d, t)) = road.legs.get(pi - 1) {
+                    cum_d += d;
+                    cum_t += t + PICKUP_DWELL_S;
+                    (
+                        Some(d.round()),
+                        Some(t.round()),
+                        road.splits.get(pi).copied(),
+                    )
+                } else {
+                    (None, None, None)
+                }
+            } else {
+                (None, None, None)
+            };
+            venue_pickup = Some(Destination {
+                name: venue_name,
+                lat: Some(vp.lat),
+                lng: Some(vp.lng),
+                approx: v_approx,
+                distance_m: v_dist,
+                duration_s: v_dur,
+                eta: v_dur.and_then(&eta),
+                path_end: v_path_end,
+                shared: true,
+            });
+            pi += 1;
+        } else if has_venue_leg {
+            pi += 1;
+        }
+        for s in located.iter_mut() {
+            if pi > 0 {
+                if let Some(&(d, t)) = road.legs.get(pi - 1) {
+                    cum_d += d;
+                    cum_t += t;
+                    s.leg_distance_m = Some(d.round());
+                    s.leg_duration_s = Some(t.round());
+                }
+            }
+            s.distance_m = Some(cum_d.round());
+            s.duration_s = Some(cum_t.round());
+            s.eta = eta(cum_t);
+            s.path_end = road.splits.get(pi).copied();
+            cum_t += PICKUP_DWELL_S;
+            pi += 1;
+        }
+        if !located.is_empty() {
+            cum_t -= PICKUP_DWELL_S;
+        }
+
+        let shared_dest = rows.iter().all(|r| r.destination == rows[0].destination);
+        let last_stop = located.last();
+        let destination = Destination {
+            name: last_stop
+                .map(|s| s.address.clone())
+                .unwrap_or_else(|| rows[0].destination.clone()),
+            lat: last_stop.and_then(|s| s.lat),
+            lng: last_stop.and_then(|s| s.lng),
+            approx: last_stop.is_some_and(|s| s.location == Some("approx_address")),
+            distance_m: last_stop.and_then(|s| s.distance_m),
+            duration_s: last_stop.and_then(|s| s.duration_s),
+            eta: last_stop.and_then(|s| s.eta.clone()),
+            path_end: last_stop.and_then(|s| s.path_end),
+            shared: shared_dest,
+        };
+        let order = located.iter().map(|s| s.ride_id).collect();
+        let mut all = located;
+        all.extend(unlocated);
+        let route = TripRoute {
+            trip_id: trip,
+            leg: leg_name,
+            live,
+            origin,
+            stops: all,
+            onboard,
+            destination,
+            distance_m: cum_d.round(),
+            duration_s: cum_t.max(0.0).round(),
+            approximate,
+            computed_at: now(),
+            geometry: if route_points.len() >= 2 {
+                road.geometry
+            } else {
+                Vec::new()
+            },
+            venue_pickup,
+        };
+        return (route, order);
+    }
+
+    // Outbound leg: place each pickup still to make, then drive to the shared venue.
     let mut stops = Vec::new();
     for r in rows.iter().filter(|r| r.picked_up_at.is_none()) {
         let (pt, location) = match (r.plat, r.plng) {
@@ -542,6 +768,7 @@ async fn compute(
     all.extend(unlocated);
     let route = TripRoute {
         trip_id: trip,
+        leg: leg_name,
         live,
         origin,
         stops: all,
@@ -556,6 +783,7 @@ async fn compute(
         } else {
             Vec::new()
         },
+        venue_pickup: None,
     };
     (route, order)
 }
@@ -585,6 +813,51 @@ pub fn ride_eta(
             "computed_at": route.computed_at,
         })
     };
+    if route.leg == "return" {
+        if !picked_up {
+            let mut out = base(0);
+            out["phase"] = json!("pickup");
+            if let Some(v) = &route.venue_pickup {
+                if v.lat.is_some() {
+                    out["located"] = json!(true);
+                    out["location"] = json!(if v.approx {
+                        "approx_address"
+                    } else {
+                        "address"
+                    });
+                    out["distance_m"] = json!(v.distance_m);
+                    out["duration_s"] = json!(v.duration_s);
+                    out["eta"] = json!(v.eta);
+                    out["target"] = json!([v.lat, v.lng]);
+                    if let Some(p) = path(v.path_end, 0) {
+                        out["path"] = json!(p);
+                    }
+                    return Some(out);
+                }
+            }
+            out["located"] = json!(false);
+            return Some(out);
+        }
+        if let Some(k) = route.stops.iter().position(|s| s.ride_id == ride_id) {
+            let s = &route.stops[k];
+            let mut out = base(k);
+            out["phase"] = json!("dropoff");
+            out["destination"] = json!(s.address);
+            if s.lat.is_none() {
+                out["located"] = json!(false);
+                return Some(out);
+            }
+            out["located"] = json!(true);
+            out["distance_m"] = json!(s.distance_m);
+            out["duration_s"] = json!(s.duration_s);
+            out["eta"] = json!(s.eta);
+            out["target"] = json!([s.lat, s.lng]);
+            if let Some(p) = path(s.path_end, k) {
+                out["path"] = json!(p);
+            }
+            return Some(out);
+        }
+    }
     if !picked_up {
         let k = route.stops.iter().position(|s| s.ride_id == ride_id)?;
         let s = &route.stops[k];

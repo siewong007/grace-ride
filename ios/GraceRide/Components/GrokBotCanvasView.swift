@@ -12,6 +12,7 @@ public struct GrokBotCanvasView: View {
     public var size: CGFloat = 120
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(
         spec: GrokBotSpec,
@@ -37,7 +38,7 @@ public struct GrokBotCanvasView: View {
 
         Group {
             if motionAllowed {
-                TimelineView(.animation) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { context in
                     let t = Float(context.date.timeIntervalSinceReferenceDate)
                     Canvas { gc, canvasSize in
                         GrokBotRenderer.draw(

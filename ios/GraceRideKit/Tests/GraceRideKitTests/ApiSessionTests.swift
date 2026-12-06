@@ -2,22 +2,48 @@ import Foundation
 import XCTest
 @testable import GraceRideKit
 
-final class MockURLProtocol: URLProtocol {
-    private static let lock = NSLock()
-    private static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
-    static var recordedRequests: [URLRequest] = []
+final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: T
 
-    static func setHandler(_ block: @escaping (URLRequest) throws -> (HTTPURLResponse, Data)) {
-        lock.withLock {
-            recordedRequests = []
-            handler = block
+    init(_ initial: T) {
+        self.storage = initial
+    }
+
+    func withValue<R>(_ body: (inout T) -> R) -> R {
+        lock.withLock { body(&storage) }
+    }
+
+    var value: T {
+        lock.withLock { storage }
+    }
+}
+
+final class MockURLProtocol: URLProtocol {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+
+    private final class StateBox: @unchecked Sendable {
+        let lock = NSLock()
+        var handler: Handler?
+        var recordedRequests: [URLRequest] = []
+    }
+
+    private static let state = StateBox()
+    static var recordedRequests: [URLRequest] {
+        state.lock.withLock { state.recordedRequests }
+    }
+
+    static func setHandler(_ block: @escaping Handler) {
+        state.lock.withLock {
+            state.recordedRequests = []
+            state.handler = block
         }
     }
 
     static func reset() {
-        lock.withLock {
-            recordedRequests = []
-            handler = nil
+        state.lock.withLock {
+            state.recordedRequests = []
+            state.handler = nil
         }
     }
 
@@ -25,9 +51,9 @@ final class MockURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let block = Self.lock.withLock { () -> ((URLRequest) throws -> (HTTPURLResponse, Data))? in
-            Self.recordedRequests.append(request)
-            return Self.handler
+        let block = Self.state.lock.withLock { () -> Handler? in
+            Self.state.recordedRequests.append(request)
+            return Self.state.handler
         }
         guard let block else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))

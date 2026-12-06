@@ -16,6 +16,7 @@ use crate::audience::audience_users_sql;
 use crate::auth::CurrentUser;
 use crate::error::{bad, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
+use crate::perms::{Act, Page};
 use crate::state::AppState;
 use crate::util::{fmt_rm, now, Lang};
 
@@ -31,6 +32,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/settlements/{id}/publish", post(manage::publish))
         .route("/settlements/{id}/close", post(manage::close))
+        .route("/settlements/{id}/nudge", post(manage::nudge))
+        .route("/settlements/{id}/csv", get(manage::export_csv))
         .route("/settlements/{id}/revisions", get(manage::revisions))
         .route("/me/shares", get(shares::my_shares))
         .route("/shares/{id}/proof", post(shares::submit_proof))
@@ -172,11 +175,17 @@ pub(super) fn compute_shares(lang: Lang, req: &SettlementIn) -> AppResult<Vec<(i
 /// (and an unknown id answers the same way, so ids can't be probed).
 /// Locks referenced `files` rows in sorted ID order (`FOR KEY SHARE`) inside the
 /// caller's write transaction so background orphan GC cannot delete them mid-save.
+pub(super) fn can_finance_override(u: &CurrentUser) -> bool {
+    u.can(Page::AdminBills, Act::View) && u.can(Page::AdminReimbPay, Act::Update)
+}
+
 pub(super) async fn check_receipts_on(
     conn: &mut sqlx::PgConnection,
     u: &CurrentUser,
     req: &SettlementIn,
+    existing_settlement_id: Option<i64>,
 ) -> AppResult<()> {
+    let allow_existing = existing_settlement_id.is_some() && can_finance_override(u);
     let mut receipt_ids: Vec<i64> = req.items.iter().filter_map(|i| i.receipt_file_id).collect();
     receipt_ids.sort_unstable();
     receipt_ids.dedup();
@@ -186,8 +195,25 @@ pub(super) async fn check_receipts_on(
                 .bind(file_id)
                 .fetch_optional(&mut *conn)
                 .await?;
-        if owner != Some((u.id,)) {
+        let Some((oid,)) = owner else {
             return Err(forbidden(u.lang, ErrorKey::InvalidReceipt));
+        };
+        if oid != u.id {
+            let kept_existing = if let Some(sid) = existing_settlement_id.filter(|_| allow_existing)
+            {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM settlement_items WHERE settlement_id=$1 AND receipt_file_id=$2)",
+                )
+                .bind(sid)
+                .bind(file_id)
+                .fetch_one(&mut *conn)
+                .await?
+            } else {
+                false
+            };
+            if !kept_existing {
+                return Err(forbidden(u.lang, ErrorKey::InvalidReceipt));
+            }
         }
     }
     if let Some(qr_id) = req.payee_qr_file_id {
@@ -198,6 +224,19 @@ pub(super) async fn check_receipts_on(
                 .await?;
         match row {
             Some((owner, mime)) if owner == u.id && mime.starts_with("image/") => {}
+            Some((_, mime)) if allow_existing && mime.starts_with("image/") => {
+                let sid = existing_settlement_id.unwrap_or_default();
+                let kept_qr: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM settlements WHERE id=$1 AND payee_qr_file_id=$2)",
+                )
+                .bind(sid)
+                .bind(qr_id)
+                .fetch_one(&mut *conn)
+                .await?;
+                if !kept_qr {
+                    return Err(bad(u.lang, ErrorKey::InvalidPhoto));
+                }
+            }
             _ => return Err(bad(u.lang, ErrorKey::InvalidPhoto)),
         }
     }

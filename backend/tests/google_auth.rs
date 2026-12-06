@@ -503,7 +503,36 @@ async fn google_link_requires_matching_email_and_allows_invited_member_signin() 
     assert_eq!(gloc, "/events");
     let gcookie = cookie_value(&gheaders, "gr_session").expect("session from Google login");
 
-    // 7. Unlinking disconnects Google and blocks subsequent Google login.
+    // 7. Unlinking is blocked while Google is the sole sign-in method; once a password is set, unlinking succeeds and blocks subsequent Google login.
+    let unlink_blocked = call(
+        &app,
+        Method::DELETE,
+        "/api/auth/google",
+        Some(&gcookie),
+        None,
+    )
+    .await;
+    assert_eq!(
+        unlink_blocked.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        unlink_blocked.json
+    );
+    assert_eq!(
+        unlink_blocked.json["code"],
+        "CANNOT_DELETE_LAST_SIGN_IN_METHOD"
+    );
+
+    let set_pw = call(
+        &app,
+        Method::POST,
+        "/api/auth/password",
+        Some(&gcookie),
+        Some(json!({ "new_password": "Correct-Horse-Battery-Staple-94!" })),
+    )
+    .await;
+    assert_eq!(set_pw.status, StatusCode::OK, "{}", set_pw.json);
+
     let unlink = call(
         &app,
         Method::DELETE,

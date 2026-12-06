@@ -51,4 +51,5 @@ export default {
   visitorSpecialReturned: 'Sent back to the traffic lead, who will correct and resend it.',
   kindGrab: 'Grab',
   route: 'Route',
+  reimbRefDetected: 'Detected ref: {ref}',
 };

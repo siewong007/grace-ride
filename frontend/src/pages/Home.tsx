@@ -7,9 +7,10 @@ import { post, useApi } from '../api';
 import { useAuth } from '../auth';
 import CantMakeItModal from '../components/CantMakeIt';
 import type { Ride } from '../components/RideCard';
-import { Button, CardSkeleton, EmptyState, ErrorBox, ListSkeleton, Notice, Page, Pill, StatusPill, useAction } from '../components/ui';
+import { Button, CardSkeleton, EmptyState, ErrorBox, ListSkeleton, Notice, Page, Pill, StatusPill, useAction, useToast } from '../components/ui';
 import { fmtAgo, fmtDateTime, fmtDay, fmtTime, greeting, localDate, RIDE_STATUS, RIDE_STATUS_PASSENGER, rm, todayStr, useFormatT } from '../format';
 import { loadTodayRidesSnapshot, saveTodayRidesSnapshot } from '../offlineSnapshot';
+import { postOrQueue } from '../offlineQueue';
 import { ensureLocaleNamespaces } from '../i18n';
 import { canApprovePlan } from '../perms';
 import { useStaffNav, type AdminCounts } from '../staffNav';
@@ -440,7 +441,8 @@ export default function Home() {
 function NextRide({ ride, onChange }: { ride: Ride; onChange: () => void }) {
   const { t } = useTranslation(['home', 'rideDetail']);
   const ft = useFormatT();
-  const { can } = useAuth();
+  const { me, can } = useAuth();
+  const toast = useToast();
   const { busy, error, run } = useAction();
   const [unable, setUnable] = useState(false);
   const d = ride.driver;
@@ -454,7 +456,27 @@ function NextRide({ ride, onChange }: { ride: Ride; onChange: () => void }) {
     (ride.status === 'confirmed' || (ride.status === 'in_progress' && !ride.picked_up_at));
 
   const say = (status: 'ready' | 'delayed_5m', done: string) =>
-    run(() => post(`/rides/${ride.id}/readiness`, { status }).then(onChange), done);
+    run(async () => {
+      if (!me?.id) {
+        await post(`/rides/${ride.id}/readiness`, { status });
+        toast.success(done);
+        onChange();
+        return;
+      }
+      const res = await postOrQueue({
+        userId: me.id,
+        rideId: ride.id,
+        path: `/rides/${ride.id}/readiness`,
+        body: { status },
+        label: status === 'ready' ? t('rideDetail:readyBtn') : t('rideDetail:late5Btn'),
+      });
+      if (res.queued) {
+        toast.info(t('common:queuedOffline'));
+      } else {
+        toast.success(done);
+        onChange();
+      }
+    });
 
   const eventTitle = ride.event?.title;
   const whenText = isToday ? fmtTime(ride.pickup_at, ft) : `${fmtDay(ride.pickup_at, ft)} · ${fmtTime(ride.pickup_at, ft)}`;

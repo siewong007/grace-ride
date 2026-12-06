@@ -7,7 +7,7 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::Mutex,
+    sync::{Mutex, OnceLock, RwLock},
     time::{Duration, Instant},
 };
 
@@ -38,8 +38,6 @@ pub(crate) struct ResolvedSessionData {
     pub expires_at: String,
     pub created_at: String,
     pub lang: String,
-    pub terms_accepted_at: Option<String>,
-    pub terms_version: i32,
     pub granted: String,
     pub session_id: String,
     pub locked_at: Option<String>,
@@ -51,6 +49,75 @@ pub(crate) struct ResolvedSessionData {
     pub org_timeout: Option<String>,
     pub group_scope: Vec<i64>,
     pub drive_scope: Vec<i64>,
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct CachedAuthScope {
+    pub roles_fingerprint: String,
+    pub granted: String,
+    pub passkey_count: i64,
+    pub biometric_count: i64,
+    pub org_timeout: Option<String>,
+    pub group_scope: Vec<i64>,
+    pub drive_scope: Vec<i64>,
+}
+
+const SESSION_CACHE_MAX: usize = 1024;
+const SESSION_CACHE_TTL: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+pub struct SessionCache {
+    inner: RwLock<HashMap<i64, (Instant, CachedAuthScope)>>,
+}
+
+impl SessionCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, user_id: i64, roles_fingerprint: &str) -> Option<CachedAuthScope> {
+        let guard = self.inner.read().ok()?;
+        let (at, scope) = guard.get(&user_id)?;
+        if at.elapsed() < SESSION_CACHE_TTL && scope.roles_fingerprint == roles_fingerprint {
+            Some(scope.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn insert(&self, user_id: i64, scope: CachedAuthScope) {
+        if let Ok(mut guard) = self.inner.write() {
+            if guard.len() >= SESSION_CACHE_MAX && !guard.contains_key(&user_id) {
+                guard.retain(|_, (at, _)| at.elapsed() < SESSION_CACHE_TTL);
+                if guard.len() >= SESSION_CACHE_MAX {
+                    if let Some((&oldest_k, _)) = guard.iter().min_by_key(|(_, (at, _))| *at) {
+                        guard.remove(&oldest_k);
+                    }
+                }
+            }
+            guard.insert(user_id, (Instant::now(), scope));
+        }
+    }
+
+    pub fn invalidate_user(&self, user_id: i64) {
+        if let Ok(mut guard) = self.inner.write() {
+            guard.remove(&user_id);
+        }
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.inner.write() {
+            guard.clear();
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.read().map(|g| g.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -147,12 +214,23 @@ impl RateLimiter {
     }
 }
 
+static TRUSTED_PROXY_COUNT: OnceLock<Option<usize>> = OnceLock::new();
+
+fn configured_trusted_proxy_count() -> Option<usize> {
+    *TRUSTED_PROXY_COUNT.get_or_init(|| {
+        std::env::var("TRUSTED_PROXY_COUNT").ok().and_then(|v| {
+            let t = v.trim();
+            if t.is_empty() {
+                None
+            } else {
+                t.parse::<usize>().ok().map(|n| n.clamp(1, 8))
+            }
+        })
+    })
+}
+
 pub fn trusted_proxy_count() -> usize {
-    std::env::var("TRUSTED_PROXY_COUNT")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .map(|n| n.clamp(1, 8))
-        .unwrap_or(1)
+    configured_trusted_proxy_count().unwrap_or(1)
 }
 
 fn is_internal_proxy_ip(ip: std::net::IpAddr) -> bool {
@@ -197,11 +275,8 @@ pub fn client_ip(headers: &HeaderMap, req_ip: Option<SocketAddr>, trust_proxy: b
             }
         }
         if !hops.is_empty() {
-            if std::env::var("TRUSTED_PROXY_COUNT")
-                .ok()
-                .is_some_and(|v| !v.trim().is_empty())
-            {
-                let idx = hops.len().saturating_sub(trusted_proxy_count());
+            if let Some(cnt) = configured_trusted_proxy_count() {
+                let idx = hops.len().saturating_sub(cnt);
                 return hops[idx].to_string();
             }
             // Walk right-to-left skipping trailing private/internal proxy hops (e.g. "203.0.113.9, 10.0.0.1")
@@ -452,6 +527,8 @@ pub(crate) fn terms_bypass_path(path: &str) -> bool {
         || path.starts_with("/auth/biometric/")
         || path.starts_with("/auth/totp/")
         || path.starts_with("/auth/google/")
+        || path == "/auth/password-reset/status"
+        || path == "/auth/password-reset/complete"
         || path.starts_with("/invites/")
         || path.starts_with("/visit/")
         || path.starts_with("/care/")
@@ -719,9 +796,31 @@ pub(crate) async fn evaluate_session_alive_and_lock_checked(
     .is_none())
 }
 
-/// Unified per-request guard: resolves the session + user + permissions + lock/pending state
-/// in a single database query and attaches `ResolvedSession` to request extensions so
-/// `CurrentUser` does not query `sessions` / `users` again.
+#[derive(Clone, Debug, sqlx::FromRow)]
+struct SessionCoreRow {
+    id: i64,
+    name: String,
+    email: String,
+    roles: String,
+    status: String,
+    mfa_ok: i64,
+    expires_at: String,
+    created_at: String,
+    lang: String,
+    terms_accepted_at: Option<String>,
+    terms_version: i32,
+    session_id: String,
+    locked_at: Option<String>,
+    last_seen_at: String,
+    auto_lock_mins: i64,
+    totp_enabled: i64,
+    direct_groups: String,
+    group_count: i64,
+}
+
+/// Unified per-request guard: resolves the session + user + lock/pending state, reuses the
+/// bounded 15s `SessionCache` for expensive recursive group/role scope queries, and attaches
+/// `ResolvedSession` to request extensions so `CurrentUser` does not query Postgres again.
 pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let token = extract_session_token(req.headers(), st.cfg.secure_cookies());
@@ -729,49 +828,21 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         return next.run(req).await;
     };
     let token_hash = hash_token(&token);
-    let row: Result<Option<ResolvedSessionData>, sqlx::Error> = sqlx::query_as(
-        "WITH RECURSIVE sess AS (
-             SELECT u.id, u.name, u.email, u.roles, u.status, s.mfa_ok, s.expires_at, s.created_at, u.lang,
-                    u.terms_accepted_at, u.terms_version,
-                    s.token AS session_id, s.locked_at, s.last_seen_at, u.auto_lock_mins, u.totp_enabled
-             FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token = $1 AND u.status IN ('active', 'pending')
-         ), up AS (
-             SELECT gm.group_id AS id
-             FROM sess
-             JOIN group_members gm ON gm.user_id = sess.id
-             WHERE sess.status = 'active'
-             UNION
-             SELECT g.parent_id FROM groups g JOIN up ON g.id = up.id WHERE g.parent_id IS NOT NULL
-         ), down AS (
-             SELECT gm.group_id AS id
-             FROM sess
-             JOIN group_members gm ON gm.user_id = sess.id
-             WHERE sess.status = 'active'
-             UNION
-             SELECT g.id FROM groups g JOIN down ON g.parent_id = down.id
-         )
-         SELECT sess.id, sess.name, sess.email, sess.roles, sess.status, sess.mfa_ok, sess.expires_at, sess.created_at, sess.lang,
-                sess.terms_accepted_at, sess.terms_version,
-                COALESCE((SELECT string_agg(rp.permission, ',') FROM role_permissions rp
-                          WHERE rp.role_key = $2
-                             OR rp.role_key IN (SELECT role_key FROM member_roles WHERE user_id = sess.id)), '') AS granted,
-                sess.session_id,
-                sess.locked_at, sess.last_seen_at, sess.auto_lock_mins, sess.totp_enabled,
-                (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = sess.id) AS passkey_count,
-                (SELECT COUNT(*) FROM biometric_credentials b WHERE b.user_id = sess.id) AS biometric_count,
-                (SELECT value FROM system_settings WHERE key = 'session_timeout_mins') AS org_timeout,
-                COALESCE((SELECT array_agg(id) FROM up), '{}'::BIGINT[]) AS group_scope,
-                COALESCE((SELECT array_agg(id) FROM down), '{}'::BIGINT[]) AS drive_scope
-         FROM sess",
+    let core_row: Result<Option<SessionCoreRow>, sqlx::Error> = sqlx::query_as(
+        "SELECT u.id, u.name, u.email, u.roles, u.status, s.mfa_ok, s.expires_at, s.created_at, u.lang,
+                u.terms_accepted_at, u.terms_version,
+                s.token AS session_id, s.locked_at, s.last_seen_at, u.auto_lock_mins, u.totp_enabled,
+                COALESCE((SELECT string_agg(gm.group_id::text, ',' ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id = u.id), '') AS direct_groups,
+                (SELECT COUNT(*)::BIGINT FROM groups) AS group_count
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token = $1 AND u.status IN ('active', 'pending')",
     )
     .bind(&token_hash)
-    .bind(perms::MEMBER_ROLE)
     .fetch_optional(&st.db)
     .await;
 
-    let data = match row {
-        Ok(Some(data)) => data,
+    let core = match core_row {
+        Ok(Some(core)) => core,
         Ok(None) => {
             req.extensions_mut().insert(ResolvedSession::Invalid);
             return next.run(req).await;
@@ -791,7 +862,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
     };
 
     let now_str = now();
-    if data.expires_at < now_str {
+    if core.expires_at < now_str {
         req.extensions_mut().insert(ResolvedSession::Invalid);
         return next.run(req).await;
     }
@@ -801,20 +872,108 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         .get(header::ACCEPT_LANGUAGE)
         .and_then(|v| v.to_str().ok())
         .and_then(Lang::parse_accept_language);
-    let user_lang = explicit_lang.unwrap_or_else(|| Lang::from_code(&data.lang));
+    let user_lang = explicit_lang.unwrap_or_else(|| Lang::from_code(&core.lang));
     crate::error::set_request_lang(user_lang);
 
-    if data.status == "pending" && !pending_profile_only(&path) {
-        return forbidden(Lang::from_code(&data.lang), ErrorKey::AccountPending).into_response();
+    if core.status == "pending" && !pending_profile_only(&path) {
+        return forbidden(Lang::from_code(&core.lang), ErrorKey::AccountPending).into_response();
     }
 
-    if data.status == "active"
-        && !(data.terms_accepted_at.is_some()
-            && data.terms_version >= crate::routes::auth::TERMS_VERSION)
+    if core.status == "active"
+        && !(core.terms_accepted_at.is_some()
+            && core.terms_version >= crate::routes::auth::TERMS_VERSION)
         && !terms_bypass_path(&path)
     {
         return forbidden(user_lang, ErrorKey::TermsRequired).into_response();
     }
+
+    let auth_fingerprint = format!("{}|{}|{}", core.roles, core.direct_groups, core.group_count);
+    let cached_scope = if core.status == "active" {
+        st.session_cache.get(core.id, &auth_fingerprint)
+    } else {
+        None
+    };
+
+    let scope = if let Some(hit) = cached_scope {
+        hit
+    } else {
+        let mut fetched: CachedAuthScope = match sqlx::query_as(
+            "WITH RECURSIVE usr AS (
+                 SELECT id, status, roles FROM users WHERE id = $1
+             ), up AS (
+                 SELECT gm.group_id AS id
+                 FROM usr
+                 JOIN group_members gm ON gm.user_id = usr.id
+                 WHERE usr.status = 'active'
+                 UNION
+                 SELECT g.parent_id FROM groups g JOIN up ON g.id = up.id WHERE g.parent_id IS NOT NULL
+             ), down AS (
+                 SELECT gm.group_id AS id
+                 FROM usr
+                 JOIN group_members gm ON gm.user_id = usr.id
+                 WHERE usr.status = 'active'
+                 UNION
+                 SELECT g.id FROM groups g JOIN down ON g.parent_id = down.id
+             )
+             SELECT usr.roles AS roles_fingerprint,
+                    COALESCE((SELECT string_agg(rp.permission, ',') FROM role_permissions rp
+                              WHERE rp.role_key = $2
+                                 OR rp.role_key IN (SELECT role_key FROM member_roles WHERE user_id = usr.id)), '') AS granted,
+                    (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = usr.id) AS passkey_count,
+                    (SELECT COUNT(*) FROM biometric_credentials b WHERE b.user_id = usr.id) AS biometric_count,
+                    (SELECT value FROM system_settings WHERE key = 'session_timeout_mins') AS org_timeout,
+                    COALESCE((SELECT array_agg(id) FROM up), '{}'::BIGINT[]) AS group_scope,
+                    COALESCE((SELECT array_agg(id) FROM down), '{}'::BIGINT[]) AS drive_scope
+             FROM usr",
+        )
+        .bind(core.id)
+        .bind(perms::MEMBER_ROLE)
+        .fetch_one(&st.db)
+        .await
+        {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "session_guard scope query failed");
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::RETRY_AFTER, "5")],
+                    Json(json!({
+                        "error": "Service temporarily unavailable",
+                        "code": "SERVICE_UNAVAILABLE"
+                    })),
+                )
+                    .into_response();
+            }
+        };
+        fetched.roles_fingerprint = auth_fingerprint;
+        if core.status == "active" {
+            st.session_cache.insert(core.id, fetched.clone());
+        }
+        fetched
+    };
+
+    let data = ResolvedSessionData {
+        id: core.id,
+        name: core.name,
+        email: core.email,
+        roles: core.roles,
+        status: core.status,
+        mfa_ok: core.mfa_ok,
+        expires_at: core.expires_at,
+        created_at: core.created_at,
+        lang: core.lang,
+        granted: scope.granted,
+        session_id: core.session_id,
+        locked_at: core.locked_at,
+        last_seen_at: core.last_seen_at,
+        auto_lock_mins: core.auto_lock_mins,
+        totp_enabled: core.totp_enabled,
+        passkey_count: scope.passkey_count,
+        biometric_count: scope.biometric_count,
+        org_timeout: scope.org_timeout,
+        group_scope: scope.group_scope,
+        drive_scope: scope.drive_scope,
+    };
 
     if !lock_bypass_path(&path) {
         let touch = req
@@ -908,11 +1067,11 @@ pub async fn origin_guard(State(st): State<AppState>, req: Request, next: Next) 
     next.run(req).await
 }
 
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob: https://*.tile.openstreetmap.org; connect-src 'self'; font-src 'self'; \
 object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; worker-src 'self'";
 
-const CSP_TURNSTILE: &str = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; \
+const CSP_TURNSTILE: &str = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob: https://*.tile.openstreetmap.org; connect-src 'self' https://challenges.cloudflare.com; font-src 'self'; \
 frame-src 'self' https://challenges.cloudflare.com; \
 object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; worker-src 'self'";

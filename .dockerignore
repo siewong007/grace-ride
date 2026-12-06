@@ -3,6 +3,7 @@
 **/target
 **/data
 frontend/dist
+frontend/src/wasm/pkg
 *.tsbuildinfo
 
 # Secrets & environment files

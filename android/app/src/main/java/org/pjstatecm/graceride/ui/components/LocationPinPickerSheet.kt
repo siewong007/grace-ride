@@ -15,8 +15,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -365,6 +368,14 @@ fun LocationPinPickerSheet(
                     .background(bgColor)
                     .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(16.dp))
                     .onSizeChanged { canvasSize = it }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            isDragging = true
+                            waitForUpOrCancellation()
+                            isDragging = false
+                        }
+                    }
                     .pointerInput(zoom) {
                         detectTransformGestures { _, pan, zoomChange, _ ->
                             if (pan != Offset.Zero) {
@@ -386,7 +397,6 @@ fun LocationPinPickerSheet(
                                     pinchScale = 1f
                                 }
                             }
-                            isDragging = false
                         }
                     }
                     .pointerInput(zoom, canvasSize) {

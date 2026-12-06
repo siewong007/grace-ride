@@ -3431,11 +3431,13 @@ async fn files_admin_directory_and_plan_branches() {
         .await
         .unwrap();
     }
-    let capped = post_bytes(&app, &c.sophie, "r.png", "image/png", &{
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        png.extend_from_slice(&[0u8; 32]);
-        png
-    })
+    let capped = post_bytes(
+        &app,
+        &c.sophie,
+        "r.png",
+        "image/png",
+        &valid_png_bytes(None),
+    )
     .await;
     assert_eq!(
         capped.status,

@@ -1,4 +1,5 @@
 import GraceRideKit
+import PhotosUI
 import SwiftUI
 
 public struct ReimbursementsScreen: View {
@@ -137,10 +138,30 @@ public struct ReimbursementDetailScreen: View {
                         if let ref = item.paidRef, !ref.isEmpty {
                             row(L10n.tr("reimb_paid_ref", lang: lang), ref)
                         }
+                        if let fileId = item.receiptFileId, fileId > 0 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(L10n.tr("reimb_receipt_label", lang: lang))
+                                    .font(GrTypography.caption)
+                                    .foregroundStyle(GrColors.muted)
+                                AuthenticatedRemoteImage(fileId: fileId, container: container, contentMode: .fit) {
+                                    ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                                }
+                                .frame(maxHeight: 240)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .padding(.top, 4)
+                        }
                     }
                     .grCard()
 
                     let blocked = item.needsMakerCheckerBlock(me: me)
+                    if blocked && (item.status == "pending" || item.status == "approved") && (me?.can("admin_reimb_review", act: "update") == true || me?.can("admin_reimb_pay", act: "update") == true) {
+                        CalloutBanner(
+                            tone: .info,
+                            icon: "shield.lefthalf.filled",
+                            text: L10n.tr("reimb_maker_checker_blocked", lang: lang)
+                        )
+                    }
                     if item.status == "pending" && me?.can("admin_reimb_review", act: "update") == true && !blocked {
                         VStack(alignment: .leading, spacing: 10) {
                             TextField(L10n.tr("reimb_review_note", lang: lang), text: $reviewNote)
@@ -205,6 +226,9 @@ public struct ReimbursementFormScreen: View {
     @State private var descText = ""
     @State private var payeeName = ""
     @State private var payeePhone = ""
+    @State private var kind = "grab"
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var receiptFileId: Int64?
 
     public init(container: AppContainer, editId: Int64? = nil, onSaved: @escaping () -> Void) {
         self.container = container
@@ -223,6 +247,12 @@ public struct ReimbursementFormScreen: View {
                     ErrorBannerView(message: err, onDismiss: { vm.clearBanner() })
                 }
                 VStack(alignment: .leading, spacing: 10) {
+                    Picker(L10n.tr("reimb_kind_label", lang: lang), selection: $kind) {
+                        Text(L10n.tr("reimb_kind_grab", lang: lang)).tag("grab")
+                        Text(L10n.tr("reimb_kind_mileage", lang: lang)).tag("mileage")
+                        Text(L10n.tr("reimb_kind_other", lang: lang)).tag("other")
+                    }
+                    .pickerStyle(.segmented)
                     TextField(L10n.tr("reimb_amount_hint", lang: lang), text: $amountText)
                         .keyboardType(.decimalPad)
                         .padding(10)
@@ -241,6 +271,33 @@ public struct ReimbursementFormScreen: View {
                         .padding(10)
                         .background(GrColors.surface2)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        Label(
+                            L10n.tr(receiptFileId != nil ? "reimb_receipt_replace" : "reimb_receipt_upload", lang: lang),
+                            systemImage: receiptFileId != nil ? "checkmark.circle.fill" : "photo.badge.plus"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GrOutlineButtonStyle())
+                    .onChange(of: selectedPhoto) { _, item in
+                        guard let item else { return }
+                        Task {
+                            if let prep = try? await ImageUploadPrep.prepare(from: item, prefix: "receipt"),
+                               let fid = await vm.uploadReceipt(data: prep.data, filename: prep.fileName, mime: prep.mimeType) {
+                                receiptFileId = fid
+                            }
+                        }
+                    }
+
+                    if let fid = receiptFileId {
+                        AuthenticatedRemoteImage(fileId: fid, container: container, contentMode: .fit) {
+                            ProgressView().frame(maxWidth: .infinity, minHeight: 100)
+                        }
+                        .frame(maxHeight: 180)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+
                     Button {
                         let cleanAmt = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
                         let cents = Int64(((Double(cleanAmt) ?? 0) * 100.0).rounded())
@@ -251,9 +308,10 @@ public struct ReimbursementFormScreen: View {
                                 eventId: nil,
                                 amountCents: cents,
                                 description: descText,
-                                receiptFileId: nil,
+                                receiptFileId: receiptFileId,
                                 payeeName: payeeName,
                                 payeePhone: payeePhone,
+                                kind: kind,
                                 editId: editId
                             ) != nil {
                                 onSaved()
@@ -333,6 +391,19 @@ public struct SettlementsScreen: View {
         .background(GrColors.bg.ignoresSafeArea())
         .navigationTitle(L10n.tr("profile_settlements", lang: lang))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            let me = container.auth.me
+            if me?.can("settlements", act: "create") == true || me?.can("admin_bills", act: "create") == true {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        onNavigate(.settlementNew(eventId: nil))
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel(L10n.tr("settlement_new_title", lang: lang))
+                }
+            }
+        }
         .refreshable { await vm.loadList() }
         .task { await vm.loadList() }
     }
@@ -425,5 +496,279 @@ public struct SettlementDetailScreen: View {
         .navigationTitle(L10n.tr("profile_settlements", lang: lang))
         .navigationBarTitleDisplayMode(.inline)
         .task { await vm.loadDetail(id: settlementId) }
+    }
+}
+
+private struct SettlementLineDraft: Identifiable {
+    let id = UUID()
+    var label: String = ""
+    var amountRm: String = ""
+}
+
+public struct SettlementFormScreen: View {
+    public let container: AppContainer
+    public let eventId: Int64?
+    public let onCreated: (Int64) -> Void
+
+    @State private var vm: SettlementsViewModel
+    @State private var selectedEventId: Int64?
+    @State private var events: [EventItem] = []
+    @State private var signups: [EventSignupDto] = []
+    @State private var selectedUserIds: Set<Int64> = []
+    @State private var customAmounts: [Int64: String] = [:]
+    @State private var title: String = ""
+    @State private var items: [SettlementLineDraft] = [SettlementLineDraft()]
+    @State private var subsidyRm: String = ""
+    @State private var splitMode: String = "equal"
+    @State private var payeeName: String = ""
+    @State private var payeeAccount: String = ""
+    @State private var loadingEvents: Bool = false
+    @State private var localError: String?
+
+    public init(container: AppContainer, eventId: Int64? = nil, onCreated: @escaping (Int64) -> Void) {
+        self.container = container
+        self.eventId = eventId
+        self.onCreated = onCreated
+        self._vm = State(initialValue: SettlementsViewModel(container: container))
+        self._selectedEventId = State(initialValue: eventId)
+    }
+
+    public var body: some View {
+        let lang = container.lang
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let err = localError ?? vm.error {
+                    ErrorBannerView(message: err, onDismiss: {
+                        localError = nil
+                        vm.clearBanner()
+                    })
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L10n.tr("settlement_event_label", lang: lang))
+                        .font(GrTypography.label)
+                        .foregroundStyle(GrColors.muted)
+                    if loadingEvents && events.isEmpty {
+                        ProgressView()
+                    } else if !events.isEmpty {
+                        Picker(L10n.tr("settlement_event_label", lang: lang), selection: $selectedEventId) {
+                            ForEach(events) { ev in
+                                Text(ev.title).tag(Optional(ev.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    } else if let evId = selectedEventId {
+                        Text("#\(evId)").font(GrTypography.bodyMedium)
+                    }
+
+                    TextField(L10n.tr("settlement_title_label", lang: lang), text: $title)
+                        .padding(10)
+                        .background(GrColors.surface2)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .grCard()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(L10n.tr("settlement_items_label", lang: lang))
+                            .font(GrTypography.label)
+                            .foregroundStyle(GrColors.muted)
+                        Spacer()
+                        Button(L10n.tr("settlement_add_item", lang: lang)) {
+                            items.append(SettlementLineDraft())
+                        }
+                        .font(GrTypography.caption.weight(.semibold))
+                    }
+                    ForEach($items) { $item in
+                        HStack(spacing: 8) {
+                            TextField(L10n.tr("settlement_item_label", lang: lang), text: $item.label)
+                                .padding(10)
+                                .background(GrColors.surface2)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            TextField("0.00", text: $item.amountRm)
+                                .keyboardType(.decimalPad)
+                                .frame(width: 96)
+                                .padding(10)
+                                .background(GrColors.surface2)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            if items.count > 1 {
+                                Button(role: .destructive) {
+                                    items.removeAll { $0.id == item.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                            }
+                        }
+                    }
+                    TextField(L10n.tr("settlement_subsidy_label", lang: lang), text: $subsidyRm)
+                        .keyboardType(.decimalPad)
+                        .padding(10)
+                        .background(GrColors.surface2)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .grCard()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L10n.tr("settlement_split_mode", lang: lang))
+                        .font(GrTypography.label)
+                        .foregroundStyle(GrColors.muted)
+                    Picker("", selection: $splitMode) {
+                        Text(L10n.tr("settlement_split_equal", lang: lang)).tag("equal")
+                        Text(L10n.tr("settlement_split_custom", lang: lang)).tag("custom")
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(L10n.tr("settlement_participants_label", lang: lang))
+                        .font(GrTypography.label)
+                        .foregroundStyle(GrColors.muted)
+                        .padding(.top, 4)
+
+                    if signups.isEmpty {
+                        Text("—")
+                            .font(GrTypography.caption)
+                            .foregroundStyle(GrColors.muted)
+                    } else {
+                        ForEach(signups) { person in
+                            let checked = selectedUserIds.contains(person.userId)
+                            HStack {
+                                Toggle(isOn: Binding(
+                                    get: { checked },
+                                    set: { next in
+                                        if next {
+                                            selectedUserIds.insert(person.userId)
+                                        } else {
+                                            selectedUserIds.remove(person.userId)
+                                        }
+                                    }
+                                )) {
+                                    Text(person.name).font(GrTypography.bodyMedium)
+                                }
+                                if checked && splitMode == "custom" {
+                                    TextField("0.00", text: Binding(
+                                        get: { customAmounts[person.userId] ?? "" },
+                                        set: { customAmounts[person.userId] = $0 }
+                                    ))
+                                    .keyboardType(.decimalPad)
+                                    .frame(width: 88)
+                                    .padding(8)
+                                    .background(GrColors.surface2)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                    }
+                }
+                .grCard()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L10n.tr("settlement_payee", lang: lang))
+                        .font(GrTypography.label)
+                        .foregroundStyle(GrColors.muted)
+                    TextField(L10n.tr("settlement_payee_name", lang: lang), text: $payeeName)
+                        .padding(10)
+                        .background(GrColors.surface2)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    TextField(L10n.tr("settlement_payee_account", lang: lang), text: $payeeAccount)
+                        .padding(10)
+                        .background(GrColors.surface2)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        Text(L10n.tr("common_submit", lang: lang)).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GrPrimaryButtonStyle())
+                    .disabled(vm.busy)
+                }
+                .grCard()
+            }
+            .padding()
+        }
+        .background(GrColors.bg.ignoresSafeArea())
+        .navigationTitle(L10n.tr("settlement_new_title", lang: lang))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if payeeName.isEmpty, let me = container.auth.me {
+                payeeName = me.name
+                payeeAccount = me.phone
+            }
+        }
+        .task { await loadInitial() }
+        .onChange(of: selectedEventId) { _, next in
+            if let next {
+                Task { await loadSignups(eventId: next) }
+            }
+        }
+    }
+
+    private func parseCents(_ raw: String) -> Int64? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let dec = Double(trimmed), dec >= 0 else { return nil }
+        return Int64((dec * 100.0).rounded())
+    }
+
+    private func loadInitial() async {
+        loadingEvents = true
+        defer { loadingEvents = false }
+        let managing = (try? await container.events.managing()) ?? []
+        let upcoming = (try? await container.events.upcoming()) ?? []
+        var merged: [EventItem] = []
+        var seen = Set<Int64>()
+        for ev in managing + upcoming where seen.insert(ev.id).inserted {
+            if ev.status != "draft" && ev.status != "cancelled" {
+                merged.append(ev)
+            }
+        }
+        events = merged
+        if selectedEventId == nil {
+            selectedEventId = merged.first?.id
+        }
+        if let evId = selectedEventId {
+            await loadSignups(eventId: evId)
+        }
+    }
+
+    private func loadSignups(eventId: Int64) async {
+        let loaded = (try? await container.events.signups(id: eventId)) ?? []
+        signups = loaded.filter { $0.status == "going" }
+        selectedUserIds = Set(signups.map(\.userId))
+    }
+
+    private func submit() async {
+        localError = nil
+        guard let evId = selectedEventId else {
+            localError = "Event is required"
+            return
+        }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reqItems: [SettlementItemInReq] = items.compactMap { draft in
+            let lbl = draft.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !lbl.isEmpty, let cents = parseCents(draft.amountRm), cents > 0 else { return nil }
+            return SettlementItemInReq(label: lbl, amountCents: cents)
+        }
+        let participants: [SettlementParticipantInReq] = signups
+            .filter { selectedUserIds.contains($0.userId) }
+            .map { person in
+                let custom = splitMode == "custom" ? parseCents(customAmounts[person.userId] ?? "") : nil
+                return SettlementParticipantInReq(userId: person.userId, amountCents: custom)
+            }
+        guard !cleanTitle.isEmpty, !reqItems.isEmpty, !participants.isEmpty else {
+            localError = "Title, line items, and participants are required"
+            return
+        }
+        let subsidy = parseCents(subsidyRm)
+        if let createdId = await vm.createSettlement(
+            eventId: evId,
+            title: cleanTitle,
+            items: reqItems,
+            subsidyCents: subsidy,
+            splitMode: splitMode,
+            participants: participants,
+            payeeName: payeeName.trimmingCharacters(in: .whitespacesAndNewlines),
+            payeeAccount: payeeAccount.trimmingCharacters(in: .whitespacesAndNewlines)
+        ) {
+            onCreated(createdId)
+        }
     }
 }

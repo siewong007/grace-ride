@@ -312,17 +312,25 @@ fun EventFormScreen(
                                 )
                                 Text(stringResource(R.string.event_form_type), style = MaterialTheme.typography.titleSmall)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                    listOf(
-                                        "badminton" to R.string.event_kind_badminton,
-                                        "bowling" to R.string.event_kind_bowling,
-                                        "kayak" to R.string.event_kind_kayak,
-                                        "walk" to R.string.event_kind_walk,
-                                        "other" to R.string.event_kind_other,
-                                    ).forEach { (kindKey, labelRes) ->
+                                    val codesState by container.codes.collectAsStateWithLifecycle()
+                                    val uiLang by container.langFlow.collectAsStateWithLifecycle()
+                                    val dynamicKinds = codesState.items["event_kind"]?.filter { it.isActive }.orEmpty()
+                                    val kindOptions = if (dynamicKinds.isNotEmpty()) {
+                                        dynamicKinds.map { it.code to it.localizedLabel(uiLang) }
+                                    } else {
+                                        listOf(
+                                            "badminton" to stringResource(R.string.event_kind_badminton),
+                                            "bowling" to stringResource(R.string.event_kind_bowling),
+                                            "kayak" to stringResource(R.string.event_kind_kayak),
+                                            "walk" to stringResource(R.string.event_kind_walk),
+                                            "other" to stringResource(R.string.event_kind_other),
+                                        )
+                                    }
+                                    kindOptions.forEach { (kindKey, label) ->
                                         FilterChip(
                                             selected = state.kind == kindKey,
                                             onClick = { vm.update { it.copy(kind = kindKey) } },
-                                            label = { Text(stringResource(labelRes)) },
+                                            label = { Text(label) },
                                         )
                                     }
                                 }

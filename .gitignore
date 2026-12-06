@@ -5,6 +5,9 @@
 *.mp4
 backups/
 backend/target/
+/target/
+frontend/src/wasm/pkg/
+crates/graceride-ffi/bindings/
 backend/data/
 osrm-data/
 **/node_modules/
@@ -30,6 +33,9 @@ frontend/public/third-party-licenses.json
 
 # Native iOS / Xcode / SwiftPM artifacts
 ios/GraceRideKit/.build/
+ios/GraceRideFFI/.build/
+ios/GraceRideFFI/Frameworks/
+ios/GraceRideFFI/Sources/GraceRideFFI/Generated/
 ios/.build/
 ios/DerivedData/
 .swiftpm/

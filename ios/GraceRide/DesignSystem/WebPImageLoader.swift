@@ -2,14 +2,27 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// Decodes bundled static and animated WebP assets (`Resources/Icons/{avatars,badges,events}/*.webp`)
-/// using Apple's native ImageIO without third-party dependencies.
-public enum WebPAssetLoader {
-    private static let cache: NSCache<NSString, UIImage> = {
+private final class WebPImageCacheBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 96
         return c
     }()
+
+    func get(_ key: NSString) -> UIImage? {
+        lock.withLock { cache.object(forKey: key) }
+    }
+
+    func set(_ image: UIImage, forKey key: NSString) {
+        lock.withLock { cache.setObject(image, forKey: key) }
+    }
+}
+
+/// Decodes bundled static and animated WebP assets (`Resources/Icons/{avatars,badges,events}/*.webp`)
+/// using Apple's native ImageIO without third-party dependencies.
+public enum WebPAssetLoader {
+    private static let cache = WebPImageCacheBox()
 
     public static func url(category: String, filename: String, bundle: Bundle = .main) -> URL? {
         guard !filename.isEmpty else { return nil }
@@ -30,7 +43,7 @@ public enum WebPAssetLoader {
 
     public static func image(category: String, filename: String, animated: Bool = true, bundle: Bundle = .main) -> UIImage? {
         let cacheKey = "\(category)/\(filename)#\(animated)" as NSString
-        if let cached = cache.object(forKey: cacheKey) {
+        if let cached = cache.get(cacheKey) {
             return cached
         }
         guard let fileURL = url(category: category, filename: filename, bundle: bundle),
@@ -45,7 +58,7 @@ public enum WebPAssetLoader {
         if !animated || count == 1 {
             guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             let image = UIImage(cgImage: cgImage)
-            cache.setObject(image, forKey: cacheKey)
+            cache.set(image, forKey: cacheKey)
             return image
         }
 
@@ -68,7 +81,7 @@ public enum WebPAssetLoader {
             result = UIImage.animatedImage(with: frames, duration: max(totalDuration, Double(frames.count) * 0.06))
         }
         if let result {
-            cache.setObject(result, forKey: cacheKey)
+            cache.set(result, forKey: cacheKey)
         }
         return result
     }

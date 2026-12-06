@@ -1,5 +1,6 @@
 //! 登入与账号安全: invites, passkeys (WebAuthn), Google OAuth, password + TOTP 2FA, account recovery.
 
+mod apple;
 mod biometrics;
 mod google;
 mod invites_recovery;
@@ -54,6 +55,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/auth/me", get(me))
         .route("/auth/turnstile", get(turnstile_config))
+        .route("/auth/apple/config", get(apple::apple_config))
+        .route("/auth/apple/native", post(apple::apple_native))
         .route("/auth/google/config", get(google::google_config))
         .route("/auth/google/start", post(google::google_start))
         .route("/auth/google/link/start", post(google::google_link_start))
@@ -142,6 +145,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/totp/setup", post(totp::totp_setup))
         .route("/auth/totp/enable", post(totp::totp_enable))
         .route("/auth/totp/verify", post(totp::totp_verify))
+        .route("/auth/totp/reauth", post(totp::totp_reauth))
         .route(
             "/auth/totp/backup-codes/regenerate",
             post(totp::totp_regenerate_backup_codes),
@@ -296,10 +300,12 @@ async fn create_session_in(
         .map(|c| c.value().to_string())
         .filter(|t| t.len() == 48)
     {
+        let prev_hash = hash_token(&prev);
         sqlx::query("DELETE FROM sessions WHERE token=$1")
-            .bind(hash_token(&prev))
+            .bind(&prev_hash)
             .execute(&mut *db)
             .await?;
+        crate::stream::revoke_session(&prev_hash);
     }
     let jar = google::clear_pending_auth_cookies(jar);
     let (roles,): (String,) = sqlx::query_as("SELECT roles FROM users WHERE id=$1")
@@ -391,6 +397,11 @@ pub(super) async fn rotate_session(
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE push_subscriptions SET session_token = $1 WHERE session_token = $2")
+        .bind(&new_hash)
+        .bind(&u.session_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE mobile_push_tokens SET session_token = $1 WHERE session_token = $2")
         .bind(&new_hash)
         .bind(&u.session_id)
         .execute(&mut *tx)
@@ -712,16 +723,17 @@ async fn login_password(
         return Err(bad(lang, ErrorKey::InvalidCredentials));
     }
 
-    // Enforce both a 15-minute burst throttle (5 failures) and a cumulative consecutive
-    // failure cap (25 failures < NIST SP 800-63B-4 §3.2.2 100-attempt cap).
+    // Enforce both a 15-minute burst throttle (5 failures) and a rolling 24-hour consecutive
+    // failure cap (25 failures < NIST SP 800-63B-4 §3.2.2 100-attempt cap) without causing a 30-day DoS.
     const MAX_CONSECUTIVE_LOGIN_FAILURES: i64 = 25;
     let (recent_failures, total_consecutive): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*) FILTER (WHERE created_at >= $2), COUNT(*)
          FROM login_failures
-         WHERE email = $1",
+         WHERE email = $1 AND created_at >= $3",
     )
     .bind(&email)
     .bind(minutes_ago(15))
+    .bind(minutes_ago(24 * 60))
     .fetch_one(&st.db)
     .await?;
     if recent_failures >= 5 || total_consecutive >= MAX_CONSECUTIVE_LOGIN_FAILURES {
@@ -976,4 +988,56 @@ async fn logout_all(
     crate::stream::revoke_user(u.id);
     audit(&st.db, Some(u.id), "logout.all", "user", Some(u.id), "").await;
     Ok((clear_cookies(jar), Json(json!({"ok": true}))))
+}
+
+pub(super) enum RemovingFactor<'a> {
+    Passkey(i64),
+    Biometric(i64),
+    OAuthProvider(&'a str),
+}
+
+/// Prevent a user from deleting their sole remaining login method (`CannotDeleteLastSignInMethod`).
+pub(super) async fn ensure_other_sign_in_method(
+    conn: &mut sqlx::PgConnection,
+    user_id: i64,
+    lang: Lang,
+    removing: RemovingFactor<'_>,
+) -> AppResult<()> {
+    let has_pw: Option<bool> = sqlx::query_scalar(
+        "SELECT password_hash IS NOT NULL FROM users WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if has_pw.unwrap_or(false) {
+        return Ok(());
+    }
+    let excl_pk = match removing {
+        RemovingFactor::Passkey(id) => id,
+        _ => -1,
+    };
+    let excl_bio = match removing {
+        RemovingFactor::Biometric(id) => id,
+        _ => -1,
+    };
+    let excl_oauth = match removing {
+        RemovingFactor::OAuthProvider(p) => p,
+        _ => "",
+    };
+    let (pks, bios, oauths): (i64, i64, i64) = sqlx::query_as(
+        "SELECT
+            (SELECT COUNT(*) FROM passkeys WHERE user_id=$1 AND id <> $2),
+            (SELECT COUNT(*) FROM biometric_credentials WHERE user_id=$1 AND id <> $3),
+            (SELECT COUNT(*) FROM oauth_accounts WHERE user_id=$1 AND provider <> $4)",
+    )
+    .bind(user_id)
+    .bind(excl_pk)
+    .bind(excl_bio)
+    .bind(excl_oauth)
+    .fetch_one(&mut *conn)
+    .await?;
+    if pks + bios + oauths == 0 {
+        return Err(bad(lang, ErrorKey::CannotDeleteLastSignInMethod));
+    }
+    Ok(())
 }

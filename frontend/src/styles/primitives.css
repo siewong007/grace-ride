@@ -758,9 +758,10 @@ main:focus { outline: none; }
   background: var(--surface-2);
   border-color: var(--border-hover, var(--border));
 }
+.text-primary { color: var(--primary); }
 .pagination-page.active {
   background: var(--primary);
-  color: #fff;
+  color: var(--primary-ink);
   border-color: var(--primary);
   font-weight: 600;
 }

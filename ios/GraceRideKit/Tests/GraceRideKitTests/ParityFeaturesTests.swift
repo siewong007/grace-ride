@@ -51,5 +51,43 @@ final class ParityFeaturesTests: XCTestCase {
         XCTAssertTrue(Routes.isPermitted(.settlements, me: treasurer))
         XCTAssertTrue(Routes.isPermitted(.settlementNew(eventId: nil), me: treasurer))
         XCTAssertTrue(Routes.isPermitted(.passkeyResets, me: treasurer))
+        XCTAssertFalse(Routes.isPermitted(.trafficHub, me: basic))
+        XCTAssertTrue(Routes.isPermitted(.licenses, me: basic))
+
+        let trafficAdmin = Me(id: 3, name: "A", email: "a@example.org", permissions: ["admin_rides.view", "events.create"])
+        XCTAssertTrue(Routes.isPermitted(.trafficHub, me: trafficAdmin))
+        XCTAssertTrue(Routes.isPermitted(.eventForm(editId: nil, duplicateFromId: nil), me: trafficAdmin))
+        XCTAssertEqual(Routes.fromLegacyRoute("traffic-hub"), .trafficHub)
+        XCTAssertEqual(Routes.fromLegacyRoute("event-new"), .eventForm(editId: nil, duplicateFromId: nil))
+        XCTAssertEqual(Routes.fromLegacyRoute("licenses"), .licenses)
+    }
+
+    @MainActor
+    func testCodesFeaturesAndPhase2Dtos() throws {
+        let codesJSON = Data(#"{"version":3,"etag":"v3","groups":[{"group_key":"event_kind","name_en":"Event Kind","name_zh":"活动类型"}],"items":{"event_kind":[{"group_key":"event_kind","code":"fellowship","label_en":"Fellowship","label_zh":"团契","sort_order":2,"is_active":true},{"group_key":"event_kind","code":"service","label_en":"Service","label_zh":"崇拜","sort_order":1,"is_active":true},{"group_key":"event_kind","code":"legacy","label_en":"Legacy","label_zh":"旧","sort_order":3,"is_active":false}]}}"#.utf8)
+        let decodedCodes = try JSONDecoder().decode(PublicCodesResp.self, from: codesJSON)
+        XCTAssertEqual(decodedCodes.version, 3)
+
+        let featuresJSON = Data(#"{"features":{"feature.proxy_riders":false,"feature.live_gps":true},"etag":"f1"}"#.utf8)
+        let decodedFeatures = try JSONDecoder().decode(PublicFeaturesResp.self, from: featuresJSON)
+        XCTAssertEqual(decodedFeatures.features["feature.proxy_riders"], false)
+
+        let container = AppContainer(secureStore: InMemorySecureStore(), uiDefaults: nil, widgetUserDefaults: nil)
+        XCTAssertTrue(container.isFeatureEnabled("feature.proxy_riders"))
+        container.codes = decodedCodes
+        container.features = decodedFeatures.features
+        XCTAssertFalse(container.isFeatureEnabled("feature.proxy_riders"))
+        XCTAssertTrue(container.isFeatureEnabled("feature.live_gps"))
+        let activeKinds = container.activeCodeItems("event_kind")
+        XCTAssertEqual(activeKinds.map(\.code), ["service", "fellowship"])
+        XCTAssertEqual(activeKinds.first?.localizedLabel(lang: "zh"), "崇拜")
+
+        let erasure = try JSONDecoder().decode(ErasureRequestResp.self, from: Data(#"{"ok":true,"deactivated":true}"#.utf8))
+        XCTAssertTrue(erasure.ok)
+        XCTAssertTrue(erasure.deactivated)
+
+        let appleCfg = try JSONDecoder().decode(AppleAuthConfig.self, from: Data(#"{"enabled":true,"client_id":"org.pjstatecm.graceride"}"#.utf8))
+        XCTAssertTrue(appleCfg.enabled)
+        XCTAssertEqual(appleCfg.clientId, "org.pjstatecm.graceride")
     }
 }

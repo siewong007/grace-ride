@@ -64,11 +64,13 @@ export default function Audit() {
   const [selectedItem, setSelectedItem] = useState<AuditItem | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
 
+  const security = params.get('security') === '1';
   const filters = new URLSearchParams();
   for (const k of FILTERS) {
     const v = params.get(k);
     if (v && !(k === 'entity_id' && !/^\d+$/.test(v))) filters.set(k, v);
   }
+  if (security) filters.set('security', '1');
   const query = filters.toString();
 
   const [items, setItems] = useState<AuditItem[]>([]);
@@ -279,13 +281,13 @@ export default function Audit() {
     }
 
     const dateStr = new Date().toISOString().slice(0, 10);
-    w.save(`grace-ride-audit-${dateStr}.pdf`);
+    await w.saveAsync(`grace-ride-audit-${dateStr}.pdf`);
   };
 
   const selectedTarget = selectedItem ? getObjectLink(selectedItem.entity, selectedItem.entity_id) : null;
   const securityCount = items.filter((a) => SECURITY_ACTIONS.includes(a.action)).length;
   const escalationCount = items.filter((a) => a.action === 'ride.escalate').length;
-  const isSecurityActive = q === 'failed';
+  const isSecurityActive = security;
 
   const columns: TableColumn<AuditItem>[] = [
     {
@@ -547,9 +549,12 @@ export default function Audit() {
           variant={isSecurityActive ? 'primary' : 'ghost'}
           size="sm"
           onClick={() => {
-            const nextQ = isSecurityActive ? '' : 'failed';
-            setSearch(nextQ);
-            set('q', nextQ);
+            if (isSecurityActive) {
+              set('security', '');
+            } else {
+              setMany({ security: '1', action: '', q: '' });
+              setSearch('');
+            }
           }}
           icon={<ShieldAlert size={14} />}
         >
@@ -579,7 +584,7 @@ export default function Audit() {
         )}
       </div>
 
-      <ErrorBox error={error} />
+      <ErrorBox error={error} onRetry={() => void load(null)} />
 
       {loading ? (
         <CardSkeleton count={4} />

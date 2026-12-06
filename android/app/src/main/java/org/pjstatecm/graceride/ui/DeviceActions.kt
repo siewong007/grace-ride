@@ -536,6 +536,15 @@ suspend fun saveImageUrlToGallery(
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .ifBlank { "graceride_qr" }
             .let { if (it.endsWith(".png", ignoreCase = true)) it else "$it.png" }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            // Pre-API 29 without legacy storage permission: avoid SecurityException crash on MediaStore insert.
+            return@withContext false
+        }
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, safeName)

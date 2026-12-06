@@ -49,6 +49,7 @@ pub(super) async fn exec_staff_approve_tx(
     if load + r.seats > cap {
         return Err(bad(u.lang, ErrorKey::NotEnoughDriverSeats { load, cap }));
     }
+    crate::workflow::set_tx_actor_context(tx, Some(u.id), None).await?;
     let approved = sqlx::query(
         "UPDATE rides SET status='confirmed', approved_by=$1, needs_attention=0, reminder_sent=0, driver_reminder_sent=0, updated_at=$2
          WHERE id=$3 AND driver_id=$4 AND status='pending_approval'",
@@ -110,6 +111,7 @@ pub(super) async fn exec_staff_return_tx(
     reason: &str,
 ) -> AppResult<()> {
     let id = r.id;
+    crate::workflow::set_tx_actor_context(tx, Some(u.id), Some(reason)).await?;
     let returned = sqlx::query(
         "UPDATE rides SET status='pending_driver', driver_id=NULL, trip_id=NULL,
                 attention_reason=$1, updated_at=$2
@@ -237,6 +239,16 @@ pub(super) async fn exec_staff_reassign_tx(
         .bind(driver_id)
         .fetch_optional(&mut **tx)
         .await?;
+    let vehicle_flags: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND is_active=1",
+    )
+    .bind(driver_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (wheelchair_ok, child_seat) = vehicle_flags.unwrap_or((0, 0));
+    if !super::assistance_compatible(&r.assistance, wheelchair_ok, child_seat) {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
     let (load, cap) = driver_load_on(tx, driver_id, &r.pickup_at, Some(id)).await?;
     if load + r.seats > cap {
         return Err(bad(
@@ -244,6 +256,7 @@ pub(super) async fn exec_staff_reassign_tx(
             ErrorKey::NotEnoughDriverSeatsReassign { load, cap },
         ));
     }
+    crate::workflow::set_tx_actor_context(tx, Some(u.id), None).await?;
     let reassigned = sqlx::query(
         "UPDATE rides SET status='pending_driver_confirm', driver_id=$1, trip_id=NULL, approved_by=$2,
                 needs_attention=1, attention_reason='等待新司机确认', updated_at=$3
@@ -391,6 +404,7 @@ pub(super) async fn exec_staff_alt_transport_tx(
         .filter(|s| !s.is_empty())
         .unwrap_or("已批准使用 Grab 替代交通")
         .to_string();
+    crate::workflow::set_tx_actor_context(tx, Some(u.id), Some(&note)).await?;
     let switched = sqlx::query(
         "UPDATE rides SET status='alt_transport', driver_id=NULL, trip_id=NULL, needs_attention=0,
                 attention_reason=$1, approved_by=$2, updated_at=$3
@@ -500,29 +514,45 @@ pub(super) async fn exec_set_reimbursement_excluded_tx(
     r: &RideRow,
     excluded: bool,
 ) -> AppResult<()> {
-    if excluded {
-        if let Some(tid) =
-            sqlx::query_scalar::<_, Option<i64>>("SELECT trip_id FROM rides WHERE id=$1")
-                .bind(r.id)
-                .fetch_optional(&mut **tx)
-                .await?
-                .flatten()
-        {
-            sqlx::query(
-                "SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_trip_fare', $1))",
-            )
+    if let Some(tid) = sqlx::query_scalar::<_, Option<i64>>("SELECT trip_id FROM rides WHERE id=$1")
+        .bind(r.id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .flatten()
+    {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_trip_fare', $1))")
             .bind(tid)
             .execute(&mut **tx)
             .await?;
-        }
     }
-    let row: Option<(String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT status, trip_id, driver_id, reimbursement_amount_cents FROM rides WHERE id=$1 FOR UPDATE",
+    let row: Option<(
+        String,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+        Option<i64>,
+        i64,
+        String,
+    )> = sqlx::query_as(
+        "SELECT status, trip_id, driver_id, reimbursement_amount_cents, mileage_receipt_needed,
+                    event_id, pickup_area_id, pickup_at
+             FROM rides WHERE id=$1 FOR UPDATE",
     )
     .bind(r.id)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some((status, trip_id, driver_id, reimb_cents)) = row else {
+    let Some((
+        status,
+        trip_id,
+        driver_id,
+        reimb_cents,
+        cur_receipt_needed,
+        event_id,
+        pickup_area_id,
+        pickup_at,
+    )) = row
+    else {
         return Err(conflict(lang, ErrorKey::RideStatusChanged));
     };
     if matches!(status.as_str(), "cancelled" | "no_show" | "alt_transport") {
@@ -578,21 +608,104 @@ pub(super) async fn exec_set_reimbursement_excluded_tx(
                 }
             }
         }
+        sqlx::query(
+            "UPDATE rides
+             SET reimbursement_excluded = 1,
+                 mileage_receipt_needed = 0,
+                 reimbursement_amount_cents = 0,
+                 updated_at = $1
+             WHERE id = $2",
+        )
+        .bind(&stamp)
+        .bind(r.id)
+        .execute(&mut **tx)
+        .await?;
+    } else {
+        let mut next_reimb = reimb_cents;
+        let mut next_receipt_needed = cur_receipt_needed;
+        if status == "completed" && reimb_cents == 0 {
+            if let Some(eid) = event_id {
+                let ev_info: Option<(i64, Option<i64>)> = sqlx::query_as(
+                    "SELECT mileage_claimable, area_id FROM events WHERE id=$1 FOR SHARE",
+                )
+                .bind(eid)
+                .fetch_optional(&mut **tx)
+                .await?;
+                if let Some((1, Some(ev_area_id))) = ev_info {
+                    let trip_date = pickup_at.get(..10).unwrap_or("");
+                    if let Some(fare) = crate::routes::admin::fares::fare_for_date_conn(
+                        &mut *tx,
+                        pickup_area_id,
+                        ev_area_id,
+                        trip_date,
+                    )
+                    .await?
+                    {
+                        let paid: i64 = match (trip_id, driver_id) {
+                            (Some(tid), Some(did)) => {
+                                sqlx::query_scalar(
+                                    "SELECT COALESCE(SUM(reimbursement_amount_cents),0)::BIGINT
+                                     FROM rides
+                                     WHERE trip_id=$1 AND id<>$2 AND driver_id=$3
+                                       AND status='completed' AND reimbursement_excluded=0",
+                                )
+                                .bind(tid)
+                                .bind(r.id)
+                                .bind(did)
+                                .fetch_one(&mut **tx)
+                                .await?
+                            }
+                            _ => 0,
+                        };
+                        next_reimb = (fare - paid).max(0);
+                        next_receipt_needed = 0;
+                    } else if cur_receipt_needed == 0 {
+                        let sibling_handled: bool = match (trip_id, driver_id) {
+                            (Some(tid), Some(did)) => {
+                                sqlx::query_scalar(
+                                    "SELECT EXISTS (
+                                         SELECT 1 FROM rides s
+                                         WHERE s.trip_id = $1 AND s.driver_id = $2 AND s.id <> $3
+                                           AND (
+                                               s.mileage_receipt_needed = 1
+                                               OR s.reimbursement_amount_cents > 0
+                                               OR EXISTS (
+                                                   SELECT 1 FROM reimbursements rm
+                                                   WHERE rm.ride_id = s.id AND rm.kind = 'mileage' AND rm.status <> 'rejected'
+                                               )
+                                           )
+                                     )",
+                                )
+                                .bind(tid)
+                                .bind(did)
+                                .bind(r.id)
+                                .fetch_one(&mut **tx)
+                                .await?
+                            }
+                            _ => false,
+                        };
+                        if !sibling_handled {
+                            next_receipt_needed = 1;
+                        }
+                    }
+                }
+            }
+        }
+        sqlx::query(
+            "UPDATE rides
+             SET reimbursement_excluded = 0,
+                 mileage_receipt_needed = $1,
+                 reimbursement_amount_cents = $2,
+                 updated_at = $3
+             WHERE id = $4",
+        )
+        .bind(next_receipt_needed)
+        .bind(next_reimb)
+        .bind(&stamp)
+        .bind(r.id)
+        .execute(&mut **tx)
+        .await?;
     }
-    let val: i64 = if excluded { 1 } else { 0 };
-    sqlx::query(
-        "UPDATE rides
-         SET reimbursement_excluded = $1,
-             mileage_receipt_needed = CASE WHEN $1 = 1 THEN 0 ELSE mileage_receipt_needed END,
-             reimbursement_amount_cents = CASE WHEN $1 = 1 THEN 0 ELSE reimbursement_amount_cents END,
-             updated_at = $2
-         WHERE id = $3",
-    )
-    .bind(val)
-    .bind(&stamp)
-    .bind(r.id)
-    .execute(&mut **tx)
-    .await?;
     Ok(())
 }
 
@@ -926,12 +1039,21 @@ pub(super) async fn admin_drivers(
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminRides, Act::View)?;
     let _ = q;
+    let is_scoped_cell_leader = !u.is_traffic_lead()
+        && u.roles.iter().any(|r| r == perms::CELL_LEADER_ROLE)
+        && !u.roles.iter().any(|r| r == perms::TRANSPORT_ROLE);
+    let group_scope_clause = if is_scoped_cell_leader {
+        " AND u.id IN (SELECT gm.user_id FROM group_members gm WHERE gm.group_id = ANY($1))"
+    } else {
+        ""
+    };
     let rows: Vec<(i64, String, i64, i64, Option<String>, Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(crate::dyn_sql!(
         "SELECT u.id, u.name, u.carpool_enabled, u.spare_seats, v.model, v.plate, v.seats,
                 (SELECT string_agg(a.name, ', ') FROM driver_areas da JOIN areas a ON a.id = da.area_id WHERE da.user_id = u.id)
-         FROM users u LEFT JOIN vehicles v ON v.user_id = u.id AND v.is_active = 1 WHERE {} ORDER BY u.name",
+         FROM users u LEFT JOIN vehicles v ON v.user_id = u.id AND v.is_active = 1 WHERE {}{group_scope_clause} ORDER BY u.name",
         perms::sql_holds("u", Perm(Page::Drive, Act::Create))
     ))
+    .bind(&u.group_scope)
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!(rows

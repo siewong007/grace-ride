@@ -49,8 +49,8 @@ describe('Seasonal themes & snowing overlay', () => {
 
     await waitFor(() => {
       expect(document.documentElement.dataset.season).toBe('christmas');
+      expect(document.querySelector('[data-season-effect="christmas"]')).toBeInTheDocument();
     });
-    expect(document.querySelector('[data-season-effect="christmas"]')).toBeInTheDocument();
 
     const toggle = screen.getByRole('switch', { name: /seasonal themes/i });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -91,7 +91,9 @@ describe('Seasonal themes & snowing overlay', () => {
         window.dispatchEvent(new CustomEvent('gr:theme', { detail: season }));
       });
       expect(document.documentElement.dataset.season).toBe(season);
-      expect(document.querySelector(`[data-season-effect="${season}"]`)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(document.querySelector(`[data-season-effect="${season}"]`)).toBeInTheDocument();
+      });
     }
 
     act(() => {
@@ -160,5 +162,81 @@ describe('Seasonal themes & snowing overlay', () => {
     fireEvent.click(screen.getByRole('button', { name: /celebrate/i }));
     expect(onBurst.mock.calls.length).toBeGreaterThan(beforeClicks);
     window.removeEventListener('gr:season-burst', onBurst);
+  });
+
+  it('cancels animation loop when document is hidden and resumes on visible', async () => {
+    const noop = () => {};
+    const gradStub = { addColorStop: noop };
+    const ctxStub = {
+      save: noop,
+      restore: noop,
+      clearRect: noop,
+      fillRect: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      quadraticCurveTo: noop,
+      arc: noop,
+      ellipse: noop,
+      fill: noop,
+      stroke: noop,
+      clip: noop,
+      translate: noop,
+      rotate: noop,
+      scale: noop,
+      setTransform: noop,
+      drawImage: noop,
+      createPattern: () => null,
+      createLinearGradient: () => gradStub,
+      createRadialGradient: () => gradStub,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+    };
+
+    const getCtxSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation(() => ctxStub as unknown as CanvasRenderingContext2D);
+    let nextId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => nextId++);
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    let visState: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visState,
+    });
+
+    const { unmount } = render(<SeasonalOverlay season="christmas" />);
+    await waitFor(() => {
+      expect(rafSpy).toHaveBeenCalled();
+    });
+    const callsBeforeHide = rafSpy.mock.calls.length;
+
+    act(() => {
+      visState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(cafSpy).toHaveBeenCalled();
+
+    act(() => {
+      visState = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(rafSpy.mock.calls.length).toBeGreaterThan(callsBeforeHide);
+
+    unmount();
+    getCtxSpy.mockRestore();
+    rafSpy.mockRestore();
+    cafSpy.mockRestore();
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    });
   });
 });

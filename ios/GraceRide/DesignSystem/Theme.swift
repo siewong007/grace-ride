@@ -2,16 +2,16 @@ import GraceRideKit
 import SwiftUI
 
 public enum GrTypography {
-    public static let heroTitle = Font.system(size: 32, weight: .bold, design: .rounded)
-    public static let titleLarge = Font.system(size: 24, weight: .bold)
-    public static let titleMedium = Font.system(size: 20, weight: .semibold)
-    public static let titleSmall = Font.system(size: 17, weight: .semibold)
-    public static let body = Font.system(size: 16, weight: .regular)
-    public static let bodyMedium = Font.system(size: 16, weight: .medium)
-    public static let subheadline = Font.system(size: 15, weight: .regular)
-    public static let label = Font.system(size: 14, weight: .semibold)
-    public static let caption = Font.system(size: 14, weight: .regular) // 14pt readable floor
-    public static let badge = Font.system(size: 13, weight: .semibold)
+    public static let heroTitle = Font.system(.largeTitle, design: .rounded, weight: .bold)
+    public static let titleLarge = Font.system(.title2, weight: .bold)
+    public static let titleMedium = Font.system(.title3, weight: .semibold)
+    public static let titleSmall = Font.system(.headline, weight: .semibold)
+    public static let body = Font.system(.callout, weight: .regular)
+    public static let bodyMedium = Font.system(.callout, weight: .medium)
+    public static let subheadline = Font.system(.subheadline, weight: .regular)
+    public static let label = Font.system(.subheadline, weight: .semibold)
+    public static let caption = Font.system(.subheadline, weight: .regular)
+    public static let badge = Font.system(.footnote, weight: .semibold)
 }
 
 public struct GrCardStyle: ViewModifier {
@@ -64,6 +64,98 @@ public extension View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    func grGlassCard(cornerRadius: CGFloat = 16, padding: CGFloat = 16) -> some View {
+        modifier(GrGlassCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+
+    @ViewBuilder
+    func grGlassCapsule() -> some View {
+        modifier(GrGlassCapsuleModifier())
+    }
+
+    @ViewBuilder
+    func grTabBarMinimizeOnScroll() -> some View {
+#if os(iOS)
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+#else
+        self
+#endif
+    }
+}
+
+private struct GrGlassCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let padding: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+#if os(iOS)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            content
+                .padding(padding)
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .padding(padding)
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(GrColors.border, lineWidth: 1))
+        }
+#else
+        content
+            .padding(padding)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(shape.stroke(GrColors.border, lineWidth: 1))
+#endif
+    }
+}
+
+private struct GrGlassCapsuleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+#if os(iOS)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            content
+                .glassEffect(.regular, in: Capsule())
+        } else {
+            content
+                .background {
+                    ZStack {
+                        Capsule().fill(.ultraThinMaterial)
+                        Capsule().fill(
+                            colorScheme == .dark
+                                ? Color.black.opacity(0.38)
+                                : Color.white.opacity(0.30)
+                        )
+                    }
+                }
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: colorScheme == .dark
+                                    ? [.white.opacity(0.24), .white.opacity(0.06)]
+                                    : [.white.opacity(0.92), Color.black.opacity(0.08)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                }
+        }
+#else
+        content
+            .background(.regularMaterial, in: Capsule())
+#endif
     }
 }
 
@@ -614,7 +706,10 @@ public struct SeasonalOverlayView: View {
     }
 
     public var body: some View {
-        if season == .normal || !MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion) {
+        if season == .normal
+            || !MotionPolicy.allowsContinuousMotion(reduceMotion: reduceMotion)
+            || ProcessInfo.processInfo.isLowPowerModeEnabled
+        {
             EmptyView()
         } else {
             let dark = colorScheme == .dark
@@ -624,7 +719,7 @@ public struct SeasonalOverlayView: View {
             let snowColors = GrColors.seasonalSnowColors(for: season, dark: dark)
             let glowColor = GrColors.seasonalGlowColor(for: season, dark: dark)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: scenePhase != .active)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { timeline in
                 Canvas { context, size in
                     engine.step(to: timeline.date, size: size, season: season)
                     let t = engine.totalElapsed

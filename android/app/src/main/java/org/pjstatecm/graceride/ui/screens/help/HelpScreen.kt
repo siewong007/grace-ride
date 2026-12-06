@@ -125,6 +125,7 @@ fun HelpScreen(
     rideId: Long? = null,
     initialTab: String? = null,
 ) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: HelpViewModel = viewModel(
         key = "help-${rideId ?: 0}-${initialTab ?: "default"}",
         factory = HelpViewModel.factory(container, rideId, initialTab),

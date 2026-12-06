@@ -78,7 +78,13 @@ public struct GraceRideAppRoot: View {
             if case .loading = container.auth.state {
                 try? await container.auth.refresh(throwOnError: false)
             }
+            await container.refreshCodesAndFeatures()
             container.realtimeStream.start()
+        }
+        .onChange(of: container.auth.state) { _, nextState in
+            if case .signedIn = nextState {
+                Task { await container.refreshCodesAndFeatures() }
+            }
         }
         .onChange(of: container.effectiveSeasonalTheme) { _, next in
             SeasonalColorStore.shared.season = next
@@ -276,6 +282,7 @@ private struct MainShellView: View {
             .tag(MainTab.profile)
         }
         .tint(GrColors.primary)
+        .grTabBarMinimizeOnScroll()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if isOnTabRoot {
                 FloatingGlassTabBar(
@@ -415,8 +422,13 @@ private struct MainShellView: View {
             ReimbursementFormScreen(container: container, editId: editId) {
                 popLast(on: tab)
             }
-        case .settlements, .settlementNew:
+        case .settlements:
             SettlementsScreen(container: container) { push($0, on: tab) }
+        case .settlementNew(let eventId):
+            SettlementFormScreen(container: container, eventId: eventId) { createdId in
+                popLast(on: tab)
+                push(.settlementDetail(id: createdId), on: tab)
+            }
         case .settlementDetail(let id):
             SettlementDetailScreen(container: container, settlementId: id)
         case .helpCenter:
@@ -429,6 +441,15 @@ private struct MainShellView: View {
             ReportScreen(container: container)
         case .passkeyResets:
             PasskeyResetsScreen(container: container)
+        case .eventForm(let editId, let duplicateFromId):
+            EventFormScreen(container: container, editId: editId, duplicateFromId: duplicateFromId) { savedId in
+                popLast(on: tab)
+                push(.eventDetail(id: savedId, checkinCode: nil), on: tab)
+            }
+        case .trafficHub:
+            TrafficHubScreen(container: container) { push($0, on: tab) }
+        case .licenses:
+            LicensesScreen(container: container)
         }
     }
 
@@ -546,29 +567,7 @@ private struct FloatingGlassTabBar: View {
         .padding(5)
         .frame(maxWidth: 360)
         .frame(height: 56)
-        .background {
-            ZStack {
-                Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(
-                    colorScheme == .dark
-                        ? Color.black.opacity(0.38)
-                        : Color.white.opacity(0.30)
-                )
-            }
-        }
-        .overlay {
-            Capsule()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [.white.opacity(0.24), .white.opacity(0.06)]
-                            : [.white.opacity(0.92), Color.black.opacity(0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-        }
+        .grGlassCapsule()
         .shadow(
             color: .black.opacity(colorScheme == .dark ? 0.42 : 0.14),
             radius: 16,

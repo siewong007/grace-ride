@@ -3,10 +3,35 @@ import Observation
 import SwiftUI
 import UIKit
 
+private final class SeasonalMirrorBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: SeasonalTheme = .normal
+
+    func get() -> SeasonalTheme {
+        lock.withLock { value }
+    }
+
+    func set(_ next: SeasonalTheme) {
+        lock.withLock { value = next }
+    }
+}
+
+@MainActor
 @Observable
 public final class SeasonalColorStore {
     public static let shared = SeasonalColorStore()
-    public var season: SeasonalTheme = .normal
+    private nonisolated static let mirror = SeasonalMirrorBox()
+
+    public var season: SeasonalTheme = .normal {
+        didSet {
+            Self.mirror.set(season)
+        }
+    }
+
+    public nonisolated static var currentSeason: SeasonalTheme {
+        mirror.get()
+    }
+
     private init() {}
 }
 
@@ -184,7 +209,7 @@ private struct SeasonalHexPalette {
 /// one background, one accent, borders instead of heavy shadows, with reactive seasonal overrides.
 public enum GrColors {
     private static var palette: SeasonalHexPalette {
-        SeasonalHexPalette.forSeason(SeasonalColorStore.shared.season)
+        SeasonalHexPalette.forSeason(SeasonalColorStore.currentSeason)
     }
 
     public static var primary: Color {

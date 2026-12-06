@@ -1381,3 +1381,72 @@ public struct SignupReq: Codable, Equatable, Sendable {
         case asGroupId = "as_group_id"
     }
 }
+
+public struct EventSignupDto: Codable, Equatable, Identifiable, Sendable {
+    public var id: Int64
+    public var userId: Int64
+    public var name: String
+    public var status: String
+    public var needRide: Bool
+    public var offerDrive: Bool
+    public var offerSeats: Int64
+    public var selfTransport: Bool
+    public var attended: Int64?
+    public var rideStatus: String?
+    public var asGroup: String?
+
+    public init(
+        id: Int64,
+        userId: Int64,
+        name: String,
+        status: String = "going",
+        needRide: Bool = false,
+        offerDrive: Bool = false,
+        offerSeats: Int64 = 0,
+        selfTransport: Bool = false,
+        attended: Int64? = nil,
+        rideStatus: String? = nil,
+        asGroup: String? = nil
+    ) {
+        self.id = id
+        self.userId = userId
+        self.name = name
+        self.status = status
+        self.needRide = needRide
+        self.offerDrive = offerDrive
+        self.offerSeats = offerSeats
+        self.selfTransport = selfTransport
+        self.attended = attended
+        self.rideStatus = rideStatus
+        self.asGroup = asGroup
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case userId = "user_id"
+        case name
+        case status
+        case needRide = "need_ride"
+        case offerDrive = "offer_drive"
+        case offerSeats = "offer_seats"
+        case selfTransport = "self_transport"
+        case attended
+        case rideStatus = "ride_status"
+        case asGroup = "as_group"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        userId = try c.decode(Int64.self, forKey: .userId)
+        name = try c.decodeOrDefault(String.self, forKey: .name, default: "")
+        status = try c.decodeOrDefault(String.self, forKey: .status, default: "going")
+        needRide = try c.decodeOrDefault(Bool.self, forKey: .needRide, default: false)
+        offerDrive = try c.decodeOrDefault(Bool.self, forKey: .offerDrive, default: false)
+        offerSeats = try c.decodeOrDefault(Int64.self, forKey: .offerSeats, default: 0)
+        selfTransport = try c.decodeOrDefault(Bool.self, forKey: .selfTransport, default: false)
+        attended = try c.decodeIfPresent(Int64.self, forKey: .attended)
+        rideStatus = try c.decodeIfPresent(String.self, forKey: .rideStatus)
+        asGroup = try c.decodeIfPresent(String.self, forKey: .asGroup)
+    }
+}

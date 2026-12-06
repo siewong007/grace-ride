@@ -21,6 +21,7 @@ import {
   StaffActions,
 } from '../components/ride/RideActionPanels';
 import { Details, DriverCard, StatusTimeline } from '../components/ride/RideInfoCards';
+import { StatusHistoryDrawer } from '../components/StatusHistoryDrawer';
 import { CollapsibleTrackCard } from '../components/ride/RideTracking';
 import {
   Button,
@@ -181,6 +182,8 @@ export default function RideDetail() {
 
             {/* Vertical Status Timeline */}
             <StatusTimeline ride={r} />
+
+            <StatusHistoryDrawer entityType="ride" entityId={r.id} />
 
             {/* Cancelling stays available, but below the details rather than beside "I'm ready". */}
             {passengerTurn && <PassengerActions ride={r} reload={reload} part="cancel" />}

@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { post, useApi } from '../api';
+import { useCodes, useFeatures } from '../codes';
 import { inferAreaId } from '../areaMatch';
 import {
   Button,
@@ -115,8 +116,11 @@ export default function RideNew() {
 }
 
 function RideNewForm() {
-  const { t } = useTranslation('rideNew');
+  const { t, i18n } = useTranslation('rideNew');
   const ft = useFormatT();
+  const { activeItems } = useCodes();
+  const { isEnabled } = useFeatures();
+  const proxyAllowed = isEnabled('feature.proxy_riders');
   const nav = useNavigate();
   const [params] = useSearchParams();
   const eventId = params.get('event');
@@ -128,7 +132,7 @@ function RideNewForm() {
   const {
     data: frequentRiders,
     reload: reloadProxyRiders,
-  } = useApi<ProxyRider[]>('/proxy-riders');
+  } = useApi<ProxyRider[]>(proxyAllowed ? '/proxy-riders' : null);
   const {
     data: savedPlacesRaw,
     loading: savedPlacesLoading,
@@ -618,28 +622,30 @@ function RideNewForm() {
           {/* Section 0: Who is this ride for? */}
           <section className="form-section stack">
             <h3>{t('riderTypeSection')}</h3>
-            <div className="segmented-control wrap-phone" role="group" aria-label={t('riderTypeSection')}>
-              <button
-                type="button"
-                aria-pressed={!isProxy}
-                className={`segmented-item ${!isProxy ? 'active' : ''}`}
-                onClick={switchToMyself}
-              >
-                <User size={16} aria-hidden="true" />
-                <span>{t('forMyself')}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={isProxy}
-                className={`segmented-item ${isProxy ? 'active' : ''}`}
-                onClick={() => setIsProxy(true)}
-              >
-                <Users size={16} aria-hidden="true" />
-                <span>{t('forOther')}</span>
-              </button>
-            </div>
+            {proxyAllowed && (
+              <div className="segmented-control wrap-phone" role="group" aria-label={t('riderTypeSection')}>
+                <button
+                  type="button"
+                  aria-pressed={!isProxy}
+                  className={`segmented-item ${!isProxy ? 'active' : ''}`}
+                  onClick={switchToMyself}
+                >
+                  <User size={16} aria-hidden="true" />
+                  <span>{t('forMyself')}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isProxy}
+                  className={`segmented-item ${isProxy ? 'active' : ''}`}
+                  onClick={() => setIsProxy(true)}
+                >
+                  <Users size={16} aria-hidden="true" />
+                  <span>{t('forOther')}</span>
+                </button>
+              </div>
+            )}
 
-            {isProxy && (
+            {proxyAllowed && isProxy && (
               <div className="proxy-panel stack">
                 <div className="stack gap-xs">
                   <div className="row between items-center wrap gap-xs">
@@ -1156,6 +1162,19 @@ function RideNewForm() {
                       <HeartHandshake size={16} aria-hidden="true" />
                       <span>{t('needHelpInOut')}</span>
                     </button>
+                    {activeItems('ride_assistance')
+                      .filter((c) => !['wheelchair', 'walking', 'visual', 'helpInOut', 'none'].includes(c.code))
+                      .map((c) => (
+                        <button
+                          key={c.code}
+                          type="button"
+                          className={`chip-toggle ${selectedChips.includes(c.code) ? 'active' : ''}`}
+                          onClick={() => toggleChip(c.code)}
+                          aria-pressed={selectedChips.includes(c.code)}
+                        >
+                          <span>{i18n.language.startsWith('zh') ? c.label_zh : c.label_en}</span>
+                        </button>
+                      ))}
                   </div>
                 </Field>
 

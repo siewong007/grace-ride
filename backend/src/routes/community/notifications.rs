@@ -303,7 +303,7 @@ pub(super) async fn get_preferences(
     let row: PrefsRow = sqlx::query_as(
         "SELECT u.push_opt_in, u.whatsapp_opt_in, COALESCE(u.telegram_chat_id, '') AS telegram_chat_id,
                 u.readiness_prompt_mins,
-                COALESCE(p.muted_categories, '[]') AS muted_categories,
+                COALESCE(p.muted_categories::text, '[]') AS muted_categories,
                 COALESCE(p.quiet_hours_start, '') AS quiet_hours_start,
                 COALESCE(p.quiet_hours_end, '') AS quiet_hours_end,
                 COALESCE(p.hide_lock_details, 0) AS hide_lock_details,
@@ -444,10 +444,10 @@ pub(super) async fn update_preferences(
         "INSERT INTO user_notification_prefs
             (user_id, muted_categories, quiet_hours_start, quiet_hours_end,
              hide_lock_details, driver_remind_mins, telegram_blocked, updated_at)
-         VALUES ($1, COALESCE($2, '[]'), COALESCE($3, ''), COALESCE($4, ''),
+         VALUES ($1, COALESCE($2::jsonb, '[]'::jsonb), COALESCE($3, ''), COALESCE($4, ''),
                  COALESCE($5, 0), COALESCE($6, 60), 0, $7)
          ON CONFLICT (user_id) DO UPDATE SET
-            muted_categories = COALESCE($2, user_notification_prefs.muted_categories),
+            muted_categories = COALESCE($2::jsonb, user_notification_prefs.muted_categories),
             quiet_hours_start = COALESCE($3, user_notification_prefs.quiet_hours_start),
             quiet_hours_end = COALESCE($4, user_notification_prefs.quiet_hours_end),
             hide_lock_details = COALESCE($5, user_notification_prefs.hide_lock_details),

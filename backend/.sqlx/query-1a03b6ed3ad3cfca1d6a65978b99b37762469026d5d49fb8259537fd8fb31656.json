@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT workflow_key, from_status, to_status, required_perm,\n                  requires_reason, auto_notify, is_active, description_en, description_zh\n           FROM workflow_transitions\n           WHERE ($1::text IS NULL OR workflow_key = $1)\n           ORDER BY workflow_key ASC, from_status ASC, to_status ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "workflow_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "workflow_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "from_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "to_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "to_status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "required_perm",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "required_perm"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "requires_reason",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "requires_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "auto_notify",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "auto_notify"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "is_active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "description_en",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "description_en"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "description_zh",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "description_zh"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1a03b6ed3ad3cfca1d6a65978b99b37762469026d5d49fb8259537fd8fb31656"
+}

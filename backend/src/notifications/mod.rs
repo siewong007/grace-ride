@@ -7,7 +7,7 @@
 
 mod meta;
 pub mod mobile_push;
-mod outbox;
+pub(crate) mod outbox;
 pub mod resolve;
 mod ssrf;
 

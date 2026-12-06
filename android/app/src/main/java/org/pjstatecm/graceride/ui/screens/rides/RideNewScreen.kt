@@ -131,6 +131,7 @@ fun RideNewScreen(
     eventId: Long?,
     initialProxy: Boolean = false,
 ) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     // Rides exist only for events: without one, point the member at the events
     // list, exactly like the web's /rides/new without ?event=.
     if (eventId == null) {
@@ -172,6 +173,10 @@ fun RideNewScreen(
     )
     val s by vm.state.collectAsStateWithLifecycle()
     val view = LocalView.current
+    val codes by container.codes.collectAsStateWithLifecycle()
+    val features by container.features.collectAsStateWithLifecycle()
+    val uiLang by container.langFlow.collectAsStateWithLifecycle()
+    val allowProxyRiders = features["feature.proxy_riders"] ?: true
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumedOnce by rememberSaveable { mutableStateOf(false) }
 
@@ -408,6 +413,7 @@ fun RideNewScreen(
                 }
 
                 // 3. Family / Proxy booking section
+                if (allowProxyRiders) {
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         Row(
@@ -526,6 +532,7 @@ fun RideNewScreen(
                             }
                         }
                     }
+                }
                 }
 
                 // 4. Pickup & destination card
@@ -866,13 +873,30 @@ fun RideNewScreen(
 
                         Text(stringResource(R.string.ride_new_assistance), style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                            listOf(
-                                Triple("", R.string.ride_new_assist_none, null),
-                                Triple("wheelchair", R.string.ride_new_assist_wheelchair, Icons.AutoMirrored.Outlined.Accessible),
-                                Triple("stroller", R.string.ride_new_assist_stroller, Icons.Outlined.ChildFriendly),
-                                Triple("oxygen", R.string.ride_new_assist_oxygen, Icons.Outlined.Air),
-                                Triple("other", R.string.ride_new_assist_other, null),
-                            ).forEach { (value, labelRes, icon) ->
+                            val dynamicAssist = codes.items["ride_assistance"]
+                                ?.filter { it.isActive && it.code.isNotBlank() }
+                                .orEmpty()
+                            val assistOptions = if (dynamicAssist.isNotEmpty()) {
+                                listOf(Triple("", stringResource(R.string.ride_new_assist_none), null)) +
+                                    dynamicAssist.map { item ->
+                                        val ic = when (item.code) {
+                                            "wheelchair" -> Icons.AutoMirrored.Outlined.Accessible
+                                            "stroller" -> Icons.Outlined.ChildFriendly
+                                            "oxygen" -> Icons.Outlined.Air
+                                            else -> null
+                                        }
+                                        Triple(item.code, item.localizedLabel(uiLang), ic)
+                                    }
+                            } else {
+                                listOf(
+                                    Triple("", stringResource(R.string.ride_new_assist_none), null),
+                                    Triple("wheelchair", stringResource(R.string.ride_new_assist_wheelchair), Icons.AutoMirrored.Outlined.Accessible),
+                                    Triple("stroller", stringResource(R.string.ride_new_assist_stroller), Icons.Outlined.ChildFriendly),
+                                    Triple("oxygen", stringResource(R.string.ride_new_assist_oxygen), Icons.Outlined.Air),
+                                    Triple("other", stringResource(R.string.ride_new_assist_other), null),
+                                )
+                            }
+                            assistOptions.forEach { (value, label, icon) ->
                                 FilterChip(
                                     selected = s.assistance == value,
                                     onClick = {
@@ -882,7 +906,7 @@ fun RideNewScreen(
                                     leadingIcon = icon?.let { ic ->
                                         { Icon(ic, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                     },
-                                    label = { Text(stringResource(labelRes)) },
+                                    label = { Text(label) },
                                 )
                             }
                         }

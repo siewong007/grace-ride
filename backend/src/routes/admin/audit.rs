@@ -29,6 +29,8 @@ pub(super) struct AuditQuery {
     actor_id: Option<i64>,
     /// Text to find in the actor's name, the action, the object or the detail.
     q: Option<String>,
+    /// Filter to security-sensitive events only.
+    security: Option<bool>,
     /// First and last day to include, `YYYY-MM-DD`.
     from: Option<String>,
     to: Option<String>,
@@ -173,6 +175,11 @@ pub(super) async fn audit_log(
         params.push(BindVal::I64(aid));
         conds.push(format!("a.actor_id = ${}", params.len()));
     }
+    if q.security.unwrap_or(false) {
+        conds.push(
+            "(a.action LIKE 'login.%' OR a.action LIKE 'totp.%' OR a.action LIKE 'password.%' OR a.action LIKE 'passkey.%' OR a.action LIKE 'biometric.%' OR a.action LIKE 'google.%' OR a.action LIKE 'recovery.%' OR a.action LIKE 'session%' OR a.action LIKE 'role.%' OR a.action = 'pdpa.export')".to_string(),
+        );
+    }
     let where_sql = if conds.is_empty() {
         String::new()
     } else {
@@ -288,6 +295,7 @@ pub(super) struct AuditExportQuery {
     action: Option<String>,
     actor_id: Option<i64>,
     q: Option<String>,
+    security: Option<bool>,
     from: Option<String>,
     to: Option<String>,
     limit: Option<i64>,
@@ -342,6 +350,7 @@ pub(super) async fn audit_export(
            AND ($5::text IS NULL OR a.created_at < $5) \
            AND ($6::text IS NULL OR a.action = $6) \
            AND ($7::bigint IS NULL OR a.actor_id = $7) \
+           AND ($9::bool = FALSE OR a.action LIKE 'login.%' OR a.action LIKE 'totp.%' OR a.action LIKE 'password.%' OR a.action LIKE 'passkey.%' OR a.action LIKE 'biometric.%' OR a.action LIKE 'google.%' OR a.action LIKE 'recovery.%' OR a.action LIKE 'session%' OR a.action LIKE 'role.%' OR a.action = 'pdpa.export') \
          ORDER BY a.id DESC LIMIT $8",
         name = audit_name_sql(u.lang, "a"),
     );
@@ -358,6 +367,7 @@ pub(super) async fn audit_export(
         .bind(&action)
         .bind(q.actor_id)
         .bind(limit)
+        .bind(q.security.unwrap_or(false))
         .fetch(&pool);
 
         while let Some(row) = rows.next().await {
@@ -389,6 +399,15 @@ pub(super) async fn audit_export(
         "audit_export_{}.csv",
         &now().replace([':', '-'], "").replace('T', "_")[..15]
     );
+    crate::util::audit(
+        &st.db,
+        Some(u.id),
+        "audit.export",
+        "audit",
+        None,
+        format!("limit={limit}, security={}", q.security.unwrap_or(false)),
+    )
+    .await;
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")

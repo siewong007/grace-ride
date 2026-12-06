@@ -162,6 +162,7 @@ import org.pjstatecm.graceride.ui.screens.profile.SavedAddressesScreen
 import org.pjstatecm.graceride.ui.screens.public.CarePassScreen
 import org.pjstatecm.graceride.ui.screens.public.InviteScreen
 import org.pjstatecm.graceride.ui.screens.public.LicensesScreen
+import org.pjstatecm.graceride.ui.screens.public.ResetPasskeyScreen
 import org.pjstatecm.graceride.ui.screens.public.VisitScreen
 import org.pjstatecm.graceride.ui.screens.rides.RideDetailScreen
 import org.pjstatecm.graceride.ui.screens.rides.RideNewScreen
@@ -816,6 +817,19 @@ fun GraceRideAppRoot(
                                                     popUpTo(0) { inclusive = true }
                                                     launchSingleTop = true
                                                 }
+                                            }
+                                        },
+                                    )
+                                }
+                                composable<AppRoute.ResetPasskey> { entry ->
+                                    val args = entry.toRoute<AppRoute.ResetPasskey>()
+                                    ResetPasskeyScreen(
+                                        container = container,
+                                        token = args.token,
+                                        onBackToLogin = {
+                                            navController.navigate(AppRoute.Login) {
+                                                popUpTo(0) { inclusive = true }
+                                                launchSingleTop = true
                                             }
                                         },
                                     )

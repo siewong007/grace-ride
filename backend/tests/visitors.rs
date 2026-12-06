@@ -338,11 +338,13 @@ async fn a_visitor_link_is_one_time_and_closes_with_the_journey() {
     );
 
     // Completing the ride ends the journey: the page closes and the cookie stops working.
+    let mut tx = begin_bypass_workflow(&st.db).await;
     sqlx::query("UPDATE rides SET status='completed' WHERE id=$1")
         .bind(ride)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     let me = call(&app, Method::GET, "/api/visit/me", Some(&visitor), None).await;
     assert_eq!(me.status, StatusCode::CONFLICT, "{}", me.json);
     assert_eq!(me.json["code"], "VISITOR_JOURNEY_ENDED");

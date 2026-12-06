@@ -51,4 +51,5 @@ export default {
   kindGrab: 'Grab',
   route: '路线',
   viewRide: '查看接送',
+  reimbRefDetected: '识别到参考号：{ref}',
 };

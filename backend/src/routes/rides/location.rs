@@ -51,6 +51,13 @@ pub(super) async fn post_location(
     u: CurrentUser,
     Json(req): Json<LocIn>,
 ) -> AppResult<Json<Value>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.live_gps", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     if !(-90.0..=90.0).contains(&req.lat) || !(-180.0..=180.0).contains(&req.lng) {
         return Err(bad(u.lang, ErrorKey::InvalidLocation));
     }
@@ -172,6 +179,13 @@ pub(super) async fn post_passenger_location(
     Path(id): Path<i64>,
     Json(req): Json<PassengerLocIn>,
 ) -> AppResult<Json<Value>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.live_gps", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     if !(-90.0..=90.0).contains(&req.lat) || !(-180.0..=180.0).contains(&req.lng) {
         return Err(bad(u.lang, ErrorKey::InvalidLocation));
     }

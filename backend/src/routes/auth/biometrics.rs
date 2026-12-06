@@ -165,6 +165,17 @@ pub(super) async fn biometric_register_finish(
         .unwrap_or_else(|| t(u.lang, "我的安卓设备", "My Android device").into());
 
     let mut tx = st.db.begin().await?;
+    let session_alive: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at > $3 AND locked_at IS NULL FOR UPDATE",
+    )
+    .bind(&u.session_id)
+    .bind(u.id)
+    .bind(now())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if session_alive.is_none() {
+        return Err(crate::error::unauthorized(u.lang));
+    }
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
         .bind(u.id)
         .fetch_one(&mut *tx)
@@ -203,6 +214,7 @@ pub(super) async fn biometric_register_finish(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    st.session_cache.invalidate_user(u.id);
     // Registering hardware-backed biometrics upgrades and rotates the current session.
     let jar = rotate_session(&st, jar, &u, true, true, false).await?;
 
@@ -539,13 +551,18 @@ pub(super) async fn delete_biometric(
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
     require_recent_sign_in(&st, &u).await?;
+    let mut tx = st.db.begin().await?;
+    super::ensure_other_sign_in_method(&mut tx, u.id, u.lang, super::RemovingFactor::Biometric(id))
+        .await?;
     let gone: Option<(String,)> = sqlx::query_as(
         "DELETE FROM biometric_credentials WHERE id=$1 AND user_id=$2 RETURNING label",
     )
     .bind(id)
     .bind(u.id)
-    .fetch_optional(&st.db)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
+    st.session_cache.invalidate_user(u.id);
     if let Some((label,)) = gone {
         revoke_other_sessions(&st.db, u.id, &u.session_id).await?;
         audit(

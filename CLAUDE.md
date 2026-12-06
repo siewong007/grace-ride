@@ -9,11 +9,11 @@
 
 | Layer | Technology |
 |---|---|
-| Backend | Rust stable · Axum 0.8 · SQLx 0.9 · Tokio |
+| Backend | Rust stable · Axum 0.8 · SQLx 0.9 · Tokio · shared `graceride-core` workspace crate |
 | Database | PostgreSQL 18 · integer cents · KL local-time text timestamps |
-| Frontend | React 19 · TypeScript 6 · Vite 8 · i18next · Leaflet |
-| Android | Kotlin 2.4 · AGP 9.5 · Gradle 9.9 · Jetpack Compose · Material 3 · MVVM (`com.graceride`) |
-| iOS | Swift 5.10 · SwiftUI (iOS 17+) · `GraceRideKit` SPM · WidgetKit + AppIntents · `GraceRideUITests` |
+| Frontend | React 19 · TypeScript 6 · Vite 8 · i18next · Leaflet · lazy WebAssembly modules (`qr`, `admin`, `studio`, `member` built from Rust via `wasm-pack`, Brotli-11 budget checked) |
+| Android | Kotlin 2.4 · AGP 9.5 · Gradle 9.9 · Jetpack Compose · Material 3 · MVVM (`com.graceride`) · `GraceRideCoreBridge.kt` UniFFI bridge |
+| iOS | Swift 5.10 · SwiftUI (iOS 17+) · `GraceRideKit` SPM · `GraceRideFFI` UniFFI XCFramework SPM · WidgetKit + AppIntents · `GraceRideUITests` |
 | Auth | WebAuthn passkeys · Android hardware biometrics · Google OAuth PKCE (Web + native) · leader passkey resets · TOTP · backup codes · NIST SP 800-63-4 15-char Argon2id policy |
 | Infra | Docker (multi-stage) · Caddy · GitHub Actions CI/CD · Fastlane (Android Play & iOS TestFlight) |
 | Package managers | cargo (backend) · npm (frontend) · gradle / bundler (android) · SwiftPM / Xcode (ios) |
@@ -45,6 +45,14 @@
 
 ```
 /
+├── Cargo.toml               # root Cargo workspace (`backend`, `crates/graceride-core`, `crates/graceride-wasm-{qr,admin,studio,member}`, `crates/graceride-ffi`) + workspace `Cargo.lock`
+├── crates/
+│   ├── graceride-core/      # `#![forbid(unsafe_code)]` shared Rust core (multi-strategy planner/TSP, ER connector router, QR codec, OOXML XLSX + fare sheet parser, A4 WinAnsi/JPEG PDF writer, Grok Bot engine, NIST password policy, receipt `/FlateDecode` ref extractor, EXIF/PNG/WebP stripper)
+│   ├── graceride-wasm-qr/   # lazy Web Worker QR scanner (`rqrr`) + pure-Rust SVG QR generator (`qrcode`)
+│   ├── graceride-wasm-admin/ # lazy admin WASM (`plan` + scenarios, `xlsx`, `fare-sheet`, `pdf`, `plan-diagram`)
+│   ├── graceride-wasm-studio/ # lazy Grok Bot 64-segment Bezier & 60 fps delta-tracked motion engine
+│   ├── graceride-wasm-member/ # lazy member WASM (`password-policy`, `receipt`, `media`)
+│   └── graceride-ffi/       # UniFFI 0.29 native Kotlin/Swift bridge exposing `graceride-core` to Android & iOS
 ├── backend/
 │   ├── src/
 │   │   ├── routes/          # Axum route handlers (one file or dir per domain)
@@ -64,7 +72,8 @@
 │   │   │   ├── admin/               # directory module for admin panel routes
 │   │   │   │   ├── mod.rs           # admin router & dashboard overview
 │   │   │   │   ├── audit.rs         # audit log query & streaming CSV export
-│   │   │   │   ├── fares.rs         # fixed area-to-area fares & bulk XLSX/CSV import/export
+│   │   │   │   ├── codes.rs         # Code Setup master reference data, feature flags, setting defs & workflow history
+│   │   │   │   ├── fares.rs         # fixed area-to-area fares, effective-dated history & bulk XLSX/CSV import/export
 │   │   │   │   ├── groups_areas.rs  # groups, group members & pickup areas CRUD
 │   │   │   │   ├── invites_recovery.rs # invite links & account recovery approvals
 │   │   │   │   ├── members.rs       # member directory, roles, status & group assignments
@@ -113,10 +122,11 @@
 │   │   │   ├── plan_visitors.rs     # plan visitors (for the record) & visitor special reimbursements
 │   │   │   └── visitors.rs          # one-time guest ride pass
 │   │   ├── arrange.rs       # accessibility-aware event transport auto-arrange heuristics
-│   │   ├── attestation.rs   # Android hardware key attestation chain verification
+│   │   │   ├── codes.rs         # cached CodeRegistry (code_groups, code_items, setting_definitions, feature_flags)
+│   │   ├── attestation.rs   # Android hardware key attestation chain verification (incl. keyCertSign) + CRL telemetry
 │   │   ├── auth.rs          # session, API-level 403 TERMS_REQUIRED gate & credential helpers
 │   │   ├── audience.rs      # recursive group audience logic
-│   │   ├── crypto.rs        # AES-256-GCM envelope encryption via SECRETS_ENCRYPTION_KEY
+│   │   ├── crypto.rs        # AES-256-GCM Keyring envelope encryption (enc:v2:<kid>: via SECRETS_ENCRYPTION_KEYS + enc:v1 fallback)
 │   │   ├── error.rs         # AppError, AppResult, ErrorKey
 │   │   ├── google_oauth.rs  # Google OAuth 2.0 / OIDC PKCE client & config
 │   │   ├── i18n/            # bilingual error messages (zh-CN / en)
@@ -132,22 +142,25 @@
 │   │   │   └── resolve.rs   # auto-read on resolve: actor rule, staff_queue broadcasts, /notifications/read-path
 │   │   ├── password_policy.rs # NIST SP 800-63B-4 15-char Unicode NFC password validation & blocklist
 │   │   ├── perms.rs         # 73 permissions, 29 pages, 14 built-in roles, 5-tier role hierarchy & can_issue_passkey_reset
-│   │   ├── routing/         # OSRM geocoder / router integration directory module
+│   │   ├── pg_listener.rs   # PostgreSQL LISTEN/NOTIFY (gr_config_changed + gr_stream_events SSE relay)
+│   │   ├── routing/         # OSRM geocoder / router integration directory module (interactive priority over background warmup)
 │   │   │   ├── mod.rs       # config, routing state, Haversine geometry
 │   │   │   ├── order.rs     # pickup/dropoff trip stop sequencing
 │   │   │   ├── geocode.rs   # geocoding client & Nominatim queries
 │   │   │   ├── trip.rs      # trip driving distance/duration calculations
 │   │   │   └── tests.rs     # geometry and ordering unit tests
-│   │   ├── security.rs      # rate limiters, session lock, CSRF/CSP headers
+│   │   ├── security.rs      # rate limiters, bounded SessionCache, session lock, CSRF/CSP headers
 │   │   ├── seed/            # modular dev/edge/scenario/scale fixtures & CLI (`mod,helpers,bootstrap,core,edge,scenarios,scale,verify,cli`)
 │   │   ├── state.rs         # Config, AppState, DbConfig
-│   │   ├── stream.rs        # authenticated SSE broadcast channel
+│   │   ├── storage.rs       # FileStorage / LocalFileStorage, .thumbs/ sidecar thumbnails, per-user & total storage quotas
+│   │   ├── stream.rs        # authenticated SSE broadcast channel + multi-replica pg_notify relay
 │   │   ├── turnstile.rs     # opt-in Cloudflare Turnstile siteverify verifier & config
 │   │   ├── util.rs          # audit log, notify, require/require_one, fmt helpers, dyn_sql!
-│   │   └── web_push.rs      # VAPID web-push implementation
-│   ├── migrations/          # schema: frozen 0001_init.sql + 0002_notification_entity_unread.sql + 0003_passkey_resets.sql + 0004_terms_version_4.sql + 0005_google_native_challenge.sql; next change is 0006_….sql
-│   ├── seed.sql             # unified SQL reference rows (settings, 13 areas, 4 groups, 32 guides); demo data is src/seed/
-│   ├── tests/               # 59 integration test files (including enhancements_plan.rs; uses TEST_DATABASE_URL; isolated schema per test)
+│   │   ├── web_push.rs      # VAPID web-push implementation
+│   │   └── workflow.rs      # declarative workflow_transitions & entity_status_history helpers
+│   ├── migrations/          # 0001_init.sql (frozen) + 0002_enhancement_plan.sql + 0003_index_cleanup.sql
+│   ├── seed.sql             # unified SQL reference rows (settings, Code Setup, feature flags, workflow matrix, 13 areas, 4 groups, 32 guides); demo data is src/seed/
+│   ├── tests/               # 60 integration test files (including enhancements_plan.rs & db_phase1_phase2.rs; uses TEST_DATABASE_URL; isolated schema per test)
 │   ├── .cargo/audit.toml    # suppressed cargo-audit advisories with justification
 │   ├── rust-toolchain.toml  # pins Rust stable + clippy + rustfmt
 │   └── .env.example         # all env vars with comments
@@ -173,8 +186,9 @@
 │   │   ├── turnstile.ts     # runtime Turnstile config, explicit script loader & hook
 │   │   ├── perms.ts         # permission helpers (mirrors backend perms.rs)
 │   │   ├── offlineSnapshot.ts / offlineQueue.ts # today's ride cache + offline trip status action queue
-│   │   ├── grokBotStudio.ts / fareSheet.ts / xlsxCodec.ts # avatar studio SVG/PNG helpers & fare XLSX/CSV codec
-│   │   ├── grokBotMotion.ts # Grok Bot motion engine: living idle, one-shot moves, shared rAF loop
+│   │   ├── wasm/            # lazy ES-worker/streaming WASM bridges (`loader.ts`, `qr.ts`, `admin.ts`, `studio.ts`, `member.ts`, `*Worker.ts`, gitignored `pkg/`)
+│   │   ├── grokBotStudio.ts / fareSheet.ts / xlsxCodec.ts # avatar studio SVG/PNG helpers & WASM-backed fare XLSX/CSV codec
+│   │   ├── grokBotMotion.ts # Grok Bot WASM motion wrapper: living idle, one-shot moves, shared rAF loop
 │   │   ├── notificationSync.ts # read-on-open, tray clearing (SW CLOSE_NOTIFICATIONS), gr:unread / gr:refresh events
 │   │   ├── appUpdate.ts     # SW registration + new-build detection (/version.json) for the update banner
 │   │   ├── webShare.ts      # native share sheet wrapper with WhatsApp/copy fallback
@@ -192,12 +206,13 @@
 │   └── gradle/              # Gradle 9.9.2 wrapper & version catalog
 ├── ios/
 │   ├── GraceRide.xcodeproj/ # Xcode app, WidgetKit extension & GraceRideUITests project + shared scheme
-│   ├── GraceRideKit/        # Zero-dependency local Swift Package (DTOs, URLSession/SSE/cookie/Keychain, OfflineActionQueue, GrokBotMotion, SeasonalTheme, domain, repositories, ViewModels + 46 unit tests across 12 suites)
-│   ├── GraceRide/           # Native SwiftUI iOS 17+ app (org.pjstatecm.graceride): Passkeys, Native Google Sign-In, APNs + tray sync, CoreLocation trip sharing, AVFoundation QR scanner, PhotosUI, EventKit, PDPA export, full member/staff parity, 77 WebP assets, 899 EN/zh-Hans strings in Localizable.xcstrings
+│   ├── GraceRideKit/        # Zero-dependency Swift 6 strict-concurrency SPM package (DTOs, URLSession/SSE/cookie/Keychain, OfflineActionQueue, GrokBotMotion, SeasonalTheme, ManagedTask, domain, repositories, ViewModels)
+│   ├── GraceRideFFI/        # Standalone SwiftPM wrapper over generated 3-slice `GraceRideFFI.xcframework` + `GraceRideCoreBridge.swift` & `GraceRideFFITests`
+│   ├── GraceRide/           # Native SwiftUI iOS 17+ app (Swift 6 strict concurrency, #available(iOS 26.0, *) Liquid Glass, Dark/Tinted AppIcons, Passkeys, Native Google Sign-In, APNs + tray sync, CoreLocation, AVFoundation QR scanner, PDPA export/erasure)
 │   ├── GraceRideUITests/    # XCTest UI launch/surface smoke target
 │   ├── GraceRideWidget/     # WidgetKit Next-Trip widget + MarkRideReadyIntent AppIntent (group.org.pjstatecm.graceride)
 │   └── fastlane/            # TestFlight lanes (Appfile, Fastfile, README.md) + Gemfile (Ruby 3.3)
-├── scripts/                 # backup.sh, restore.sh, restore_drill.sh, deploy_aic.sh, test_android_release.sh, setup_osrm_malaysia.sh, capacity_baseline.sh, generate_animated_icon_gifs.py
+├── scripts/                 # build_wasm.sh, check_wasm_budgets.mjs, build_mobile_ffi.sh, backup.sh, backup_cron.example, restore.sh, restore_drill.sh, deploy_aic.sh (w/ migration rollback guard), test_android_release.sh, setup_osrm_malaysia.sh, capacity_baseline.sh, generate_animated_icon_gifs.py
 ├── docs/
 │   ├── TECHNICAL.md         # authoritative technical reference (single-manual policy)
 │   ├── ANDROID.md           # consolidated native Android architecture, design system & test guide
@@ -226,6 +241,8 @@
 |---|---|
 | Start API (dev, auto-applies migrations) | `make dev-api` |
 | Start frontend (dev) | `make dev-web` |
+| Build WebAssembly modules (`qr`, `admin`, `studio`, `member`) | `make build-wasm` (or `./scripts/build_wasm.sh` + `scripts/check_wasm_budgets.mjs`) |
+| Build UniFFI Kotlin/Swift native bindings (`graceride-ffi`) | `make build-mobile-ffi` (or `./scripts/build_mobile_ffi.sh` + `swift test --package-path ios/GraceRideFFI`) |
 | Start Android debug | `cd android && ./gradlew :app:assembleDebug` |
 | Lint everything | `make lint` |
 | Lint Android | `make lint-android` |

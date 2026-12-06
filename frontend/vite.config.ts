@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
@@ -29,7 +30,29 @@ function versionManifest(): Plugin {
       if (!src.includes(SW_PLACEHOLDER)) {
         throw new Error(`Expected ${SW_PLACEHOLDER} placeholder in ${swPath}`);
       }
-      const assets = fs.readdirSync(path.join(outDir, 'assets'))
+      const assetsDir = path.join(outDir, 'assets');
+      const assetFiles = fs.existsSync(assetsDir)
+        ? fs.readdirSync(assetsDir).filter((name) => !name.endsWith('.br') && !name.endsWith('.gz'))
+        : [];
+      const compressibleExts = new Set(['.js', '.css', '.svg', '.json', '.txt', '.wasm']);
+      for (const name of assetFiles) {
+        if (!compressibleExts.has(path.extname(name))) continue;
+        const full = path.join(assetsDir, name);
+        const raw = fs.readFileSync(full);
+        if (raw.length < 1024) continue;
+        const br = brotliCompressSync(raw, {
+          params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 },
+        });
+        if (br.length < raw.length) {
+          fs.writeFileSync(`${full}.br`, br);
+        }
+        const gz = gzipSync(raw, { level: 9 });
+        if (gz.length < raw.length) {
+          fs.writeFileSync(`${full}.gz`, gz);
+        }
+      }
+      const assets = assetFiles
+        .filter((name) => !name.endsWith('.wasm'))
         .map((name) => `/assets/${name}`);
       if (!src.includes(SW_ASSETS_PLACEHOLDER)) {
         throw new Error(`Expected ${SW_ASSETS_PLACEHOLDER} in ${swPath}`);
@@ -47,6 +70,9 @@ function versionManifest(): Plugin {
 export default defineConfig({
   plugins: [react(), versionManifest()],
   define: { __APP_BUILD_ID__: JSON.stringify(BUILD_ID) },
+  worker: {
+    format: 'es',
+  },
   server: {
     port: 5173,
     proxy: { '/api': 'http://127.0.0.1:8080' },

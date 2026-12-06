@@ -30,42 +30,47 @@ public enum KlTime {
     public static let timeZone = TimeZone(identifier: "Asia/Kuala_Lumpur")!
 
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
-    private static let formatterLock = NSLock()
-    nonisolated(unsafe) private static var dateFormatters: [String: DateFormatter] = [:]
-    nonisolated(unsafe) private static let isoFractionalFormatter: ISO8601DateFormatter = {
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fmt
-    }()
-    nonisolated(unsafe) private static let isoFormatter: ISO8601DateFormatter = {
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime]
-        return fmt
-    }()
 
-    private static func cachedDateFormatter(format: String, locale: Locale) -> DateFormatter {
-        let key = "\(locale.identifier)|\(format)"
-        if let existing = dateFormatters[key] {
-            return existing
+    private final class FormatterStorage: @unchecked Sendable {
+        let lock = NSLock()
+        var dateFormatters: [String: DateFormatter] = [:]
+        let isoFractionalFormatter: ISO8601DateFormatter = {
+            let fmt = ISO8601DateFormatter()
+            fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return fmt
+        }()
+        let isoFormatter: ISO8601DateFormatter = {
+            let fmt = ISO8601DateFormatter()
+            fmt.formatOptions = [.withInternetDateTime]
+            return fmt
+        }()
+
+        func cachedDateFormatter(format: String, locale: Locale) -> DateFormatter {
+            let key = "\(locale.identifier)|\(format)"
+            if let existing = dateFormatters[key] {
+                return existing
+            }
+            let df = DateFormatter()
+            df.locale = locale
+            df.timeZone = KlTime.timeZone
+            df.calendar = Calendar(identifier: .gregorian)
+            df.dateFormat = format
+            dateFormatters[key] = df
+            return df
         }
-        let df = DateFormatter()
-        df.locale = locale
-        df.timeZone = timeZone
-        df.calendar = Calendar(identifier: .gregorian)
-        df.dateFormat = format
-        dateFormatters[key] = df
-        return df
     }
 
+    private static let storage = FormatterStorage()
+
     private static func parseFixed(_ format: String, string: String) -> Date? {
-        formatterLock.withLock {
-            cachedDateFormatter(format: format, locale: posixLocale).date(from: string)
+        storage.lock.withLock {
+            storage.cachedDateFormatter(format: format, locale: posixLocale).date(from: string)
         }
     }
 
     private static func formatDate(_ date: Date, format: String, locale: Locale = posixLocale) -> String {
-        formatterLock.withLock {
-            cachedDateFormatter(format: format, locale: locale).string(from: date)
+        storage.lock.withLock {
+            storage.cachedDateFormatter(format: format, locale: locale).string(from: date)
         }
     }
 
@@ -82,8 +87,8 @@ public enum KlTime {
         // ISO8601 with explicit timezone offset / Z
         if clean.hasSuffix("Z") || clean.range(of: #"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:?\d{2})$"#, options: .regularExpression) != nil {
             let isoText = clean.replacingOccurrences(of: " ", with: "T")
-            if let d = formatterLock.withLock({ isoFractionalFormatter.date(from: isoText) }) { return d }
-            if let d = formatterLock.withLock({ isoFormatter.date(from: isoText) }) { return d }
+            if let d = storage.lock.withLock({ storage.isoFractionalFormatter.date(from: isoText) }) { return d }
+            if let d = storage.lock.withLock({ storage.isoFormatter.date(from: isoText) }) { return d }
         }
 
         let normalized = clean.replacingOccurrences(of: "T", with: " ")

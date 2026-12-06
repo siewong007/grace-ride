@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -81,6 +82,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Spacer
@@ -108,6 +110,7 @@ import org.pjstatecm.graceride.platform.QrCodeCanvas
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.AdaptiveContentFrame
 import org.pjstatecm.graceride.ui.components.AdaptiveTwoColumnRow
+import org.pjstatecm.graceride.ui.components.GraceRideTimePickerDialog
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
 import org.pjstatecm.graceride.ui.components.SectionHeader
 import org.pjstatecm.graceride.ui.components.StatusPill
@@ -615,6 +618,8 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
     var driverRemindMins by remember { androidx.compose.runtime.mutableIntStateOf(60) }
     var quietStart by remember { mutableStateOf("") }
     var quietEnd by remember { mutableStateOf("") }
+    var pickQuietStart by remember { mutableStateOf(false) }
+    var pickQuietEnd by remember { mutableStateOf(false) }
     var hideLockDetails by remember { mutableStateOf(false) }
     var mutedCats by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -838,7 +843,15 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
             item {
                 SettingsSurfaceCard {
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = pushOptIn,
+                                role = Role.Switch,
+                                onValueChange = { dirty = true; pushOptIn = it },
+                            )
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -850,11 +863,19 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(checked = pushOptIn, onCheckedChange = { dirty = true; pushOptIn = it })
+                        Switch(checked = pushOptIn, onCheckedChange = null)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = whatsappOptIn,
+                                role = Role.Switch,
+                                onValueChange = { dirty = true; whatsappOptIn = it },
+                            )
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -873,11 +894,19 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                                 )
                             }
                         }
-                        Switch(checked = whatsappOptIn, onCheckedChange = { dirty = true; whatsappOptIn = it })
+                        Switch(checked = whatsappOptIn, onCheckedChange = null)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = hideLockDetails,
+                                role = Role.Switch,
+                                onValueChange = { dirty = true; hideLockDetails = it },
+                            )
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -889,7 +918,7 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(checked = hideLockDetails, onCheckedChange = { dirty = true; hideLockDetails = it })
+                        Switch(checked = hideLockDetails, onCheckedChange = null)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     val tgId = state.notifPrefs?.telegramChatId?.trim().orEmpty()
@@ -1025,19 +1054,65 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        OutlinedTextField(
-                            value = quietStart,
-                            onValueChange = { dirty = true; quietStart = it },
-                            label = { Text(stringResource(R.string.notif_pref_quiet_start)) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
+                        OutlinedButton(
+                            onClick = { pickQuietStart = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                "${stringResource(R.string.notif_pref_quiet_start)}: ${quietStart.ifBlank { "—" }}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { pickQuietEnd = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                "${stringResource(R.string.notif_pref_quiet_end)}: ${quietEnd.ifBlank { "—" }}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (quietStart.isNotBlank() || quietEnd.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                dirty = true
+                                quietStart = ""
+                                quietEnd = ""
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.notif_pref_quiet_hours) + " ✕")
+                        }
+                    }
+                    if (pickQuietStart) {
+                        val (h, m) = parseHhMm(quietStart, defaultHour = 22, defaultMin = 0)
+                        GraceRideTimePickerDialog(
+                            title = stringResource(R.string.notif_pref_quiet_start),
+                            initialHour = h,
+                            initialMinute = m,
+                            onConfirm = { hh, mm ->
+                                dirty = true
+                                quietStart = "%02d:%02d".format(hh, mm)
+                                pickQuietStart = false
+                            },
+                            onDismiss = { pickQuietStart = false },
                         )
-                        OutlinedTextField(
-                            value = quietEnd,
-                            onValueChange = { dirty = true; quietEnd = it },
-                            label = { Text(stringResource(R.string.notif_pref_quiet_end)) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
+                    }
+                    if (pickQuietEnd) {
+                        val (h, m) = parseHhMm(quietEnd, defaultHour = 7, defaultMin = 0)
+                        GraceRideTimePickerDialog(
+                            title = stringResource(R.string.notif_pref_quiet_end),
+                            initialHour = h,
+                            initialMinute = m,
+                            onConfirm = { hh, mm ->
+                                dirty = true
+                                quietEnd = "%02d:%02d".format(hh, mm)
+                                pickQuietEnd = false
+                            },
+                            onDismiss = { pickQuietEnd = false },
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1093,16 +1168,26 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                                         "${stringResource(R.string.notif_pref_push_device_mobile)} · ${dev.deviceLabel.ifBlank { dev.platform }}",
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
-                                    dev.lastDeliveredAt?.let { ts ->
-                                        Text(
-                                            stringResource(R.string.notif_pref_push_last_delivered, KlTime.display(ts)),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        dev.lastDeliveredAt?.let { ts ->
+                                            Text(
+                                                stringResource(R.string.notif_pref_push_last_delivered, KlTime.display(ts)),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { vm.deleteMobilePushToken(dev.id) },
+                                        enabled = !state.busy,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = stringResource(R.string.notif_pref_push_remove),
+                                            tint = MaterialTheme.colorScheme.error,
                                         )
                                     }
                                 }
                             }
-                        }
                         pushSubs.web.forEach { sub ->
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -1134,7 +1219,7 @@ fun NotificationSettingsScreen(container: AppContainer, nav: NavHostController) 
                                 }
                             }
                         }
-                        if (pushSubs.web.isNotEmpty()) {
+                        if (pushSubs.web.isNotEmpty() || pushSubs.mobile.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = vm::sendTestPush,
                                 enabled = !state.busy,
@@ -1210,6 +1295,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
     val backupCopiedMsg = stringResource(R.string.profile_backup_codes_copied)
     val googleLinkedMsg = stringResource(R.string.profile_google_linked_msg)
     val googleUnlinkedMsg = stringResource(R.string.profile_google_unlinked_msg)
+    val passwordSavedMsg = stringResource(R.string.profile_password_saved_msg)
     val pendingGoogle by container.pendingGoogleCallback.collectAsStateWithLifecycle()
     var pendingDeletePasskey by remember { mutableStateOf<PasskeyInfo?>(null) }
     var pendingDeleteBiometric by remember { mutableStateOf<BiometricInfo?>(null) }
@@ -1218,11 +1304,14 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
     var confirmUnlinkGoogle by remember { mutableStateOf(false) }
     var totpCodeInput by remember { mutableStateOf("") }
     var staffVerifyCodeInput by remember { mutableStateOf("") }
+    var currentPwInput by remember { mutableStateOf("") }
+    var newPwInput by remember { mutableStateOf("") }
+    var confirmPwInput by remember { mutableStateOf("") }
+    var pwValidationErr by remember { mutableStateOf<Int?>(null) }
+    var totpReauthInput by remember { mutableStateOf("") }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
-    if (state.totpSetup != null || state.backupCodes.isNotEmpty()) {
-        SecureScreenEffect()
-    }
+    SecureScreenEffect()
 
     val me = when (val a = authState) {
         is AuthState.SignedIn -> a.me
@@ -1275,6 +1364,14 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
             }
             "google_unlinked" -> {
                 snackbar.showSnackbar(googleUnlinkedMsg)
+                vm.clearMessage()
+            }
+            "password_saved" -> {
+                currentPwInput = ""
+                newPwInput = ""
+                confirmPwInput = ""
+                pwValidationErr = null
+                snackbar.showSnackbar(passwordSavedMsg)
                 vm.clearMessage()
             }
             else -> {}
@@ -1649,6 +1746,72 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                                 }
                             }
 
+                            SettingsSurfaceCard {
+                                Text(
+                                    stringResource(
+                                        if (me?.hasPassword == true) R.string.profile_password_change_title else R.string.profile_password_set_title,
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                if (me?.hasPassword == true) {
+                                    OutlinedTextField(
+                                        value = currentPwInput,
+                                        onValueChange = { currentPwInput = it; pwValidationErr = null },
+                                        label = { Text(stringResource(R.string.profile_current_password_label)) },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = newPwInput,
+                                    onValueChange = { newPwInput = it; pwValidationErr = null },
+                                    label = { Text(stringResource(R.string.profile_new_password_label)) },
+                                    supportingText = { Text(stringResource(R.string.password_min_length_hint)) },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = confirmPwInput,
+                                    onValueChange = { confirmPwInput = it; pwValidationErr = null },
+                                    label = { Text(stringResource(R.string.profile_confirm_password_label)) },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                pwValidationErr?.let { errId ->
+                                    Text(
+                                        stringResource(errId),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        when {
+                                            newPwInput.codePointCount(0, newPwInput.length) < 15 ->
+                                                pwValidationErr = R.string.password_too_short_local
+                                            newPwInput != confirmPwInput ->
+                                                pwValidationErr = R.string.password_mismatch_local
+                                            else -> vm.setPassword(
+                                                context = context,
+                                                current = currentPwInput.takeIf { me?.hasPassword == true },
+                                                newPassword = newPwInput,
+                                            )
+                                        }
+                                    },
+                                    enabled = !state.busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (me?.hasPassword == true) R.string.profile_password_change_btn else R.string.profile_password_set_btn,
+                                        ),
+                                    )
+                                }
+                            }
+
                             val exportDoneMsg = stringResource(R.string.profile_export_data_done)
                             OutlinedButton(
                                 onClick = { vm.exportMyData(context, exportDoneMsg) },
@@ -1742,7 +1905,7 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
                 TextButton(
                     onClick = {
                         confirmUnlinkGoogle = false
-                        vm.unlinkGoogle()
+                        vm.unlinkGoogle(context)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
@@ -1800,6 +1963,55 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
             },
             dismissButton = {
                 TextButton(onClick = { confirmRegenBackupCodes = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    if (state.totpReauthOpen) {
+        AlertDialog(
+            onDismissRequest = {
+                totpReauthInput = ""
+                vm.dismissTotpReauth()
+            },
+            properties = secureDialogProperties(),
+            title = { Text(stringResource(R.string.profile_totp_reauth_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text(
+                        stringResource(R.string.profile_totp_reauth_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = totpReauthInput,
+                        onValueChange = { totpReauthInput = it },
+                        label = { Text(stringResource(R.string.profile_verify_2fa_code)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.totpReauthError?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.submitTotpReauth(totpReauthInput) },
+                    enabled = totpReauthInput.isNotBlank() && !state.busy,
+                    colors = graceRidePrimaryButtonColors(),
+                ) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        totpReauthInput = ""
+                        vm.dismissTotpReauth()
+                    },
+                ) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -1871,4 +2083,11 @@ fun SecuritySettingsScreen(container: AppContainer, nav: NavHostController) {
             },
         )
     }
+}
+
+private fun parseHhMm(raw: String, defaultHour: Int, defaultMin: Int): Pair<Int, Int> {
+    val parts = raw.trim().split(":")
+    val h = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0..23 } ?: defaultHour
+    val m = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..59 } ?: defaultMin
+    return h to m
 }

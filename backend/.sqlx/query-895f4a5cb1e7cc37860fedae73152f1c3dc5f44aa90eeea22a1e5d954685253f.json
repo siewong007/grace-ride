@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_status\n           FROM workflow_transitions\n           WHERE workflow_key = $1 AND from_status = $2 AND is_active = TRUE\n           ORDER BY to_status ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "to_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workflow_transitions",
+            "name": "to_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "895f4a5cb1e7cc37860fedae73152f1c3dc5f44aa90eeea22a1e5d954685253f"
+}

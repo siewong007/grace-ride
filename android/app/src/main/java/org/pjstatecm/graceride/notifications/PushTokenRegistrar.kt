@@ -54,6 +54,13 @@ object PushTokenRegistrar {
         }
     }
 
+    fun savePendingToken(store: SecureStore?, token: String, provider: String = "fcm") {
+        val clean = token.trim()
+        if (clean.isEmpty() || store == null) return
+        store.putString(KEY_TOKEN, clean)
+        store.putString(KEY_PROVIDER, provider)
+    }
+
     suspend fun syncIfAuthenticated(
         context: Context,
         community: CommunityRepository,
@@ -61,9 +68,14 @@ object PushTokenRegistrar {
         authState: AuthState,
     ) {
         if (authState !is AuthState.SignedIn) return
-        if (!isFirebaseConfigured(context)) return
-        val token = fetchFcmToken() ?: return
-        onNewToken(token = token, provider = "fcm", community = community, store = store)
+        val pendingToken = withContext(Dispatchers.IO) { currentToken(store) }
+        val pendingProvider = withContext(Dispatchers.IO) {
+            store?.getString(KEY_PROVIDER)?.trim()?.takeIf { it.isNotEmpty() } ?: "fcm"
+        }
+        val fcmToken = if (isFirebaseConfigured(context)) fetchFcmToken() else null
+        val tokenToSync = fcmToken ?: pendingToken ?: return
+        val providerToSync = if (fcmToken != null) "fcm" else pendingProvider
+        onNewToken(token = tokenToSync, provider = providerToSync, community = community, store = store)
     }
 
     suspend fun registerUnifiedPushEndpoint(
@@ -94,26 +106,14 @@ object PushTokenRegistrar {
             if (prev != null && prev != clean && !prev.isBlank()) {
                 runCatching { community.unregisterMobileToken(prev) }
             }
-            if (prev != clean || prevProv != provider) {
-                community.registerMobileToken(
-                    MobilePushTokenReq(
-                        platform = "android",
-                        provider = provider,
-                        token = clean,
-                        device_label = deviceLabel(),
-                    ),
-                )
-            } else {
-                // Refresh registration timestamp silently if token unchanged.
-                community.registerMobileToken(
-                    MobilePushTokenReq(
-                        platform = "android",
-                        provider = provider,
-                        token = clean,
-                        device_label = deviceLabel(),
-                    ),
-                )
-            }
+            community.registerMobileToken(
+                MobilePushTokenReq(
+                    platform = "android",
+                    provider = provider,
+                    token = clean,
+                    device_label = deviceLabel(),
+                ),
+            )
         }
     }
 }

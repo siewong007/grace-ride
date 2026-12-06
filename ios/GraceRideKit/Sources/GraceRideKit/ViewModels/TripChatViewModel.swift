@@ -6,8 +6,8 @@ import Observation
 public final class TripChatViewModel {
     private let container: AppContainer
     public let rideId: Int64
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    private var sheetVisible: Bool = true
+    private let realtimeTask = ManagedTask()
+    private var sheetVisible: Bool = false
 
     public private(set) var loading: Bool = true
     public private(set) var sending: Bool = false
@@ -16,26 +16,25 @@ public final class TripChatViewModel {
     public private(set) var members: [String] = []
     public private(set) var reactionsAllowed: [String] = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
     public private(set) var messages: [ChatMessageDto] = []
+    public private(set) var unreadCount: Int = 0
     public private(set) var error: String?
+
+    private var readCursorKey: String { "chat_last_read_\(rideId)" }
 
     public init(container: AppContainer, rideId: Int64, startObservers: Bool = true) {
         self.container = container
         self.rideId = rideId
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream {
                     guard let self else { break }
-                    if self.sheetVisible && (ev == .chat || ev == .resume) {
+                    if ev == .chat || ev == .resume {
                         await self.load(silent: true)
                     }
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
     }
 
     public func setSheetVisible(_ visible: Bool) async {
@@ -43,7 +42,24 @@ public final class TripChatViewModel {
         sheetVisible = visible
         if becameVisible {
             await load(silent: !messages.isEmpty)
+            if let maxId = messages.last?.id, maxId > 0 {
+                markUpToRead(maxId)
+                _ = try? await container.rides.markChatRead(id: rideId, upTo: maxId)
+            }
         }
+    }
+
+    private func currentReadCursor() -> Int64 {
+        guard let raw = container.secureStore.getString(readCursorKey) else { return 0 }
+        return Int64(raw) ?? 0
+    }
+
+    private func markUpToRead(_ maxId: Int64) {
+        let prev = currentReadCursor()
+        if maxId > prev {
+            container.secureStore.putString(readCursorKey, String(maxId))
+        }
+        unreadCount = 0
     }
 
     public func load(silent: Bool = false) async {
@@ -62,8 +78,16 @@ public final class TripChatViewModel {
             }
             messages = thread.messages
             error = nil
-            if sheetVisible, let maxId = thread.messages.last?.id, maxId > 0 {
-                _ = try? await container.rides.markChatRead(id: rideId, upTo: maxId)
+            if sheetVisible {
+                if let maxId = thread.messages.last?.id, maxId > 0 {
+                    markUpToRead(maxId)
+                    _ = try? await container.rides.markChatRead(id: rideId, upTo: maxId)
+                } else {
+                    unreadCount = 0
+                }
+            } else {
+                let cursor = currentReadCursor()
+                unreadCount = thread.messages.filter { !$0.mine && $0.id > cursor }.count
             }
         } catch let e as ApiException {
             loading = false

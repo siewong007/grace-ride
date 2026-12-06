@@ -20,6 +20,7 @@ import {
   useAction,
 } from '../components/ui';
 import { fmtAgo, rm, SETTLEMENT_STATUS, SHARE_STATUS, toCents, useFormatT } from '../format';
+import { StatusHistoryDrawer } from '../components/StatusHistoryDrawer';
 import { useTranslation } from 'react-i18next';
 
 interface ShareRow {
@@ -82,7 +83,7 @@ export default function Settlements() {
   const page = Math.max(1, Number(params.get('page') ?? '1') || 1);
   const pageSize = Number(params.get('limit') ?? '25') || 25;
   const pagingQs = `?page=${page}&limit=${pageSize}`;
-  const { data, error, loading } = useApi<PaginatedSettlements | SettlementSummary[]>(
+  const { data, error, loading, reload } = useApi<PaginatedSettlements | SettlementSummary[]>(
     `/settlements${pagingQs}`,
   );
 
@@ -105,11 +106,11 @@ export default function Settlements() {
           }
         />
 
-        <ErrorBox error={error} />
+        <ErrorBox error={error} onRetry={reload} />
 
         {loading ? (
           <Spinner />
-        ) : !items.length ? (
+        ) : error && !items.length ? null : !items.length ? (
           <EmptyState title={t('none')} />
         ) : (
           <>
@@ -649,10 +650,10 @@ export function SettlementDetail() {
   const { t } = useTranslation('settlements');
   const { id } = useParams();
   const { can } = useAuth();
-  const { data: s, error } = useApi<Settlement>(id ? `/settlements/${id}` : null);
+  const { data: s, error, reload } = useApi<Settlement>(id ? `/settlements/${id}` : null);
   // A member who only pays shares reaches a bill from My costs and cannot open the bills list.
   const backTo = can('settlements') || can('admin_bills') ? '/settlements' : '/costs';
-  if (error) return <ErrorBox error={error} />;
+  if (error) return <Page width="medium"><ErrorBox error={error} onRetry={reload} /></Page>;
   if (!s) return <Spinner />;
 
   const canEdit = s.can_manage;
@@ -764,6 +765,7 @@ export function SettlementDetail() {
               </div>
             )}
           </Card>
+          <StatusHistoryDrawer entityType="settlement" entityId={s.id} />
         </Card>
       </div>
     </Page>

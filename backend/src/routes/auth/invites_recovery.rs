@@ -152,7 +152,7 @@ pub(super) async fn invite_preview(
 }
 
 /// Version of the terms and privacy notice in `frontend/src/locales/terms.*.ts`. Raise it
-/// when their meaning changes (and the column default in a new migration, see 0004): every
+/// when their meaning changes (and the column default in a new migration): every
 /// member who agreed to an older version is asked to opt in again.
 pub const TERMS_VERSION: i32 = 4;
 
@@ -279,7 +279,18 @@ pub(super) async fn invite_accept(
             // used to burn the single-use link and then report a misleading error.
             check_phone(lang, req.phone.as_deref().unwrap_or(""))?;
         }
-        if !joined_email.contains('@') {
+        if !joined_email.contains('@') || joined_email.len() > 254 {
+            return Err(bad(lang, ErrorKey::EmailInvalid));
+        }
+        let Some((local, domain)) = joined_email.split_once('@') else {
+            return Err(bad(lang, ErrorKey::EmailInvalid));
+        };
+        if local.is_empty()
+            || domain.is_empty()
+            || !domain.contains('.')
+            || domain.starts_with('.')
+            || domain.ends_with('.')
+        {
             return Err(bad(lang, ErrorKey::EmailInvalid));
         }
         let (exists,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE email=$1")
@@ -374,6 +385,16 @@ pub(super) async fn invite_accept(
             .bind(inv_id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id=$1)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE users SET terms_accepted_at=$1, terms_version=$2 WHERE id=$3")
             .bind(now())
             .bind(TERMS_VERSION)
@@ -412,6 +433,9 @@ pub(super) async fn invite_accept(
         id
     };
     tx.commit().await?;
+    if kind == "recovery" {
+        crate::stream::revoke_user(uid);
+    }
     let jar = create_session(&st, jar, uid, false).await?;
     if kind != "recovery" {
         // A new profile can do nothing until it is approved, so tell the people who approve it.

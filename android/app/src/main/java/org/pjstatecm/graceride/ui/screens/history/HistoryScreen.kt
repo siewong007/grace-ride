@@ -227,6 +227,7 @@ private fun formatMonthLabel(ym: String): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(container: AppContainer, nav: NavHostController) {
+    org.pjstatecm.graceride.ui.SecureScreenEffect()
     val vm: HistoryViewModel = viewModel(factory = HistoryViewModel.factory(container))
     val state by vm.state.collectAsStateWithLifecycle()
     val authState by container.auth.state.collectAsStateWithLifecycle()

@@ -1729,12 +1729,14 @@ async fn admin_live_map_with_driver_location() {
         .fetch_one(&st.db)
         .await
         .unwrap();
+    let mut tx = begin_bypass_workflow(&st.db).await;
     sqlx::query("UPDATE rides SET status='in_progress', driver_id=$1 WHERE id=$2")
         .bind(driver_id)
         .bind(ride_id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     sqlx::query(
         "INSERT INTO driver_locations (driver_id, lat, lng) VALUES ($1, 3.1, 101.6)
          ON CONFLICT (driver_id) DO UPDATE SET lat=EXCLUDED.lat, lng=EXCLUDED.lng",
@@ -2261,8 +2263,8 @@ async fn request_bodies_and_uploads_are_bounded() {
     assert_eq!(normal.status, StatusCode::OK, "{}", normal.json);
 
     // Uploads keep their own, larger limit.
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    png.extend(std::iter::repeat_n(0u8, 2 * 1024 * 1024));
+    let big_payload = vec![0u8; 2 * 1024 * 1024];
+    let png = valid_png_bytes(Some(&big_payload));
     let boundary = "XgrBOUNDARY";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.png\"\r\nContent-Type: image/png\r\n\r\n"
@@ -2298,8 +2300,7 @@ async fn request_bodies_and_uploads_are_bounded() {
             .await
             .unwrap();
     }
-    let mut small = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    small.extend_from_slice(&[0u8; 32]);
+    let small = valid_png_bytes(None);
     let boundary = "XgrB2";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"r.png\"\r\nContent-Type: image/png\r\n\r\n"

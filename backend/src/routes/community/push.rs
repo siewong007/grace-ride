@@ -286,20 +286,23 @@ pub(super) async fn push_test(
     State(st): State<AppState>,
     u: CurrentUser,
 ) -> AppResult<Json<Value>> {
-    let signer = crate::web_push::load_vapid_signer(&st.db)
-        .await
-        .ok_or_else(|| bad(u.lang, ErrorKey::InvalidAction))?;
+    let secrets = crate::notifications::outbox::load_alert_secrets(&st.db).await;
     let subs: Vec<(i64, String, String, String)> = sqlx::query_as(
         "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id=$1",
     )
     .bind(u.id)
     .fetch_all(&st.db)
     .await?;
-    if subs.is_empty() {
+    let mob_tokens: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT id, provider, token FROM mobile_push_tokens WHERE user_id=$1")
+            .bind(u.id)
+            .fetch_all(&st.db)
+            .await?;
+    if subs.is_empty() && mob_tokens.is_empty() {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
 
-    let total = subs.len();
+    let total = subs.len() + mob_tokens.len();
     let title = t(u.lang, "测试推送通知", "Test push notification");
     let body = t(
         u.lang,
@@ -308,47 +311,105 @@ pub(super) async fn push_test(
     );
     let subject = crate::util::vapid_subject();
     let mut delivered = 0usize;
-    for (sub_id, endpoint, p256dh, auth) in subs {
-        if !crate::util::validate_push_endpoint(&endpoint, st.cfg.dev_mode).await {
-            continue;
+    if let Some(signer) = secrets.vapid_signer.as_ref() {
+        for (sub_id, endpoint, p256dh, auth) in subs {
+            if !crate::util::validate_push_endpoint(&endpoint, st.cfg.dev_mode).await {
+                continue;
+            }
+            let Some((target_endpoint, client)) =
+                crate::notifications::build_pinned_client_with_url(&endpoint, st.cfg.dev_mode)
+                    .await
+            else {
+                continue;
+            };
+            match crate::web_push::send_push_message(
+                &client,
+                signer,
+                &subject,
+                &target_endpoint,
+                &p256dh,
+                &auth,
+                title,
+                body,
+                "/me",
+            )
+            .await
+            {
+                crate::web_push::PushOutcome::Delivered => {
+                    delivered += 1;
+                    let _ = sqlx::query(
+                        "UPDATE push_subscriptions SET last_delivered_at=$1 WHERE id=$2",
+                    )
+                    .bind(now())
+                    .bind(sub_id)
+                    .execute(&st.db)
+                    .await;
+                }
+                crate::web_push::PushOutcome::Gone => {
+                    let _ = sqlx::query("DELETE FROM push_subscriptions WHERE id=$1")
+                        .bind(sub_id)
+                        .execute(&st.db)
+                        .await;
+                }
+                crate::web_push::PushOutcome::RateLimited(_)
+                | crate::web_push::PushOutcome::Retryable(_)
+                | crate::web_push::PushOutcome::Skipped
+                | crate::web_push::PushOutcome::Failed(_) => {}
+            }
         }
-        let Some((target_endpoint, client)) =
-            crate::notifications::build_pinned_client_with_url(&endpoint, st.cfg.dev_mode).await
-        else {
-            continue;
+    }
+
+    let mob_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default();
+    let payload = crate::notifications::mobile_push::MobilePushPayload {
+        title,
+        body,
+        link: "/me",
+        category: "general",
+        priority: "normal",
+        tag: "test-push",
+        badge_count: None,
+    };
+    for (tok_id, provider, token) in mob_tokens {
+        let outcome = if provider == "fcm" {
+            if let Some(fcm) = secrets.fcm.as_ref() {
+                crate::notifications::mobile_push::send_fcm(&mob_client, fcm, &token, &payload)
+                    .await
+            } else {
+                crate::web_push::PushOutcome::Skipped
+            }
+        } else if provider == "apns" {
+            if let Some(apns) = secrets.apns.as_ref() {
+                crate::notifications::mobile_push::send_apns(&mob_client, apns, &token, &payload)
+                    .await
+            } else {
+                crate::web_push::PushOutcome::Skipped
+            }
+        } else if provider == "unifiedpush" {
+            crate::notifications::outbox::send_unifiedpush(&token, &payload, st.cfg.dev_mode).await
+        } else {
+            crate::web_push::PushOutcome::Skipped
         };
-        match crate::web_push::send_push_message(
-            &client,
-            &signer,
-            &subject,
-            &target_endpoint,
-            &p256dh,
-            &auth,
-            title,
-            body,
-            "/me",
-        )
-        .await
-        {
+        match outcome {
             crate::web_push::PushOutcome::Delivered => {
                 delivered += 1;
                 let _ =
-                    sqlx::query("UPDATE push_subscriptions SET last_delivered_at=$1 WHERE id=$2")
+                    sqlx::query("UPDATE mobile_push_tokens SET last_delivered_at=$1 WHERE id=$2")
                         .bind(now())
-                        .bind(sub_id)
+                        .bind(tok_id)
                         .execute(&st.db)
                         .await;
             }
             crate::web_push::PushOutcome::Gone => {
-                let _ = sqlx::query("DELETE FROM push_subscriptions WHERE id=$1")
-                    .bind(sub_id)
+                let _ = sqlx::query("DELETE FROM mobile_push_tokens WHERE id=$1")
+                    .bind(tok_id)
                     .execute(&st.db)
                     .await;
             }
-            crate::web_push::PushOutcome::RateLimited(_)
-            | crate::web_push::PushOutcome::Retryable(_)
-            | crate::web_push::PushOutcome::Skipped
-            | crate::web_push::PushOutcome::Failed(_) => {}
+            _ => {}
         }
     }
     Ok(Json(
@@ -400,11 +461,12 @@ pub(super) async fn register_mobile_token(
     }
     let label: String = req.device_label.trim().chars().take(80).collect();
     sqlx::query(
-        "INSERT INTO mobile_push_tokens (user_id, platform, provider, token, device_label, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6)
+        "INSERT INTO mobile_push_tokens (user_id, platform, provider, token, device_label, created_at, session_token)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (token) DO UPDATE
          SET user_id=excluded.user_id, platform=excluded.platform, provider=excluded.provider,
-             device_label=excluded.device_label, created_at=excluded.created_at",
+             device_label=excluded.device_label, created_at=excluded.created_at,
+             session_token=excluded.session_token",
     )
     .bind(u.id)
     .bind(platform)
@@ -412,6 +474,7 @@ pub(super) async fn register_mobile_token(
     .bind(token)
     .bind(label)
     .bind(now())
+    .bind(&u.session_id)
     .execute(&st.db)
     .await?;
     sqlx::query(

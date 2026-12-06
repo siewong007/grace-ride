@@ -26,13 +26,20 @@ export interface Live {
   }[];
 }
 
-export function AdminLiveContent({ showCountPill = false }: { showCountPill?: boolean }) {
+export function AdminLiveContent({
+  showCountPill = false,
+  liveState,
+}: {
+  showCountPill?: boolean;
+  liveState?: { data: Live | null; error: string | null; loading: boolean; reload?: () => void };
+}) {
   const { t } = useTranslation('admin');
   const ft = useFormatT();
   const [focusPoint, setFocusPoint] = useState<{ lat: number; lng: number } | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  const { data, error, loading } = useApi<Live>('/admin/live', 15000);
+  const ownApi = useApi<Live>(liveState ? null : '/admin/live', 15000);
+  const { data, error, loading } = liveState ?? ownApi;
 
   const stale = (s: string | null) =>
     !s || Date.now() - parseLocal(s).getTime() > 2 * 60 * 1000;
@@ -58,7 +65,7 @@ export function AdminLiveContent({ showCountPill = false }: { showCountPill?: bo
 
   return (
     <div className="stack">
-      <ErrorBox error={error} />
+      <ErrorBox error={error} onRetry={liveState?.reload ?? ownApi.reload} />
       {showCountPill && (
         <div className="row end">
           <Pill tone="teal">
@@ -138,7 +145,7 @@ export function AdminLiveContent({ showCountPill = false }: { showCountPill?: bo
 
 export default function AdminLive() {
   const { t } = useTranslation('admin');
-  const { data } = useApi<Live>('/admin/live', 15000);
+  const liveState = useApi<Live>('/admin/live', 15000);
 
   return (
     <Page>
@@ -148,11 +155,11 @@ export default function AdminLive() {
         back={ADMIN_HOME}
         actions={
           <Pill tone="teal">
-            {data?.drivers.length ?? 0} / {data?.max ?? 10} {t('live.drivers')}
+            {liveState.data?.drivers.length ?? 0} / {liveState.data?.max ?? 10} {t('live.drivers')}
           </Pill>
         }
       />
-      <AdminLiveContent />
+      <AdminLiveContent liveState={liveState} />
     </Page>
   );
 }

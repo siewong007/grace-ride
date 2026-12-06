@@ -1,9 +1,10 @@
 -- 恩典同行 Grace Ride — canonical database schema
 --
 -- Single baseline schema migration (`0001_init.sql`). Reference data (system
--- settings, default service areas, built-in groups, starter help guides) lives
--- in `backend/seed.sql`, applied right after migrations (`lib.rs`). Dev/test
--- demo fixtures live in `backend/src/seed/`.
+-- settings, Code Setup groups/items, setting definitions, feature flags,
+-- workflow transitions, default service areas, built-in groups, starter help
+-- guides) lives in `backend/seed.sql`, applied right after migrations (`lib.rs`).
+-- Dev/test demo fixtures live in `backend/src/seed/`.
 --
 -- Migration policy:
 --   • Put new incremental changes in numbered files `0002_<name>.sql`, `0003_…`.
@@ -76,6 +77,24 @@ EXCEPTION WHEN invalid_text_representation THEN
 END
 $$;
 
+-- Convert legacy text to a JSONB array, resetting invalid/non-array payloads to [].
+CREATE OR REPLACE FUNCTION pg_temp.as_jsonb_array(v text, what text) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+    parsed jsonb;
+BEGIN
+    parsed := v::jsonb;
+    IF jsonb_typeof(parsed) <> 'array' THEN
+        RAISE WARNING '% is not a JSON array; resetting to []', what;
+        RETURN '[]'::jsonb;
+    END IF;
+    RETURN parsed;
+EXCEPTION WHEN invalid_text_representation THEN
+    RAISE WARNING '% is not valid JSON; resetting to []', what;
+    RETURN '[]'::jsonb;
+END
+$$;
+
 -- =====================================================================
 -- 2. Canonical Table Definitions (Final Production Shape)
 -- =====================================================================
@@ -112,7 +131,7 @@ CREATE TABLE IF NOT EXISTS users (
     spare_seats                BIGINT NOT NULL DEFAULT 1,
     lang                       TEXT NOT NULL DEFAULT 'zh' CHECK (lang IN ('zh', 'en')),
     terms_accepted_at          TEXT,
-    terms_version              INTEGER NOT NULL DEFAULT 3,
+    terms_version              INTEGER NOT NULL DEFAULT 4,
     readiness_prompt_mins      BIGINT NOT NULL DEFAULT 45,
     gate_wait_mins             BIGINT NOT NULL DEFAULT 5,
     auto_lock_mins             BIGINT NOT NULL DEFAULT 0,
@@ -127,6 +146,13 @@ CREATE TABLE IF NOT EXISTS users (
     last_privileged_at         TEXT,
     demo_batch                 TEXT,
     created_at                 TEXT NOT NULL DEFAULT (app_now()),
+    phone_norm                 TEXT GENERATED ALWAYS AS (
+        CASE
+            WHEN regexp_replace(phone, '[^0-9]', '', 'g') LIKE '0%'
+                THEN '60' || substring(regexp_replace(phone, '[^0-9]', '', 'g') from 2)
+            ELSE regexp_replace(phone, '[^0-9]', '', 'g')
+        END
+    ) VIRTUAL,
     CONSTRAINT chk_users_phone CHECK (
         phone = '' OR (length(trim(phone)) >= 10 AND length(trim(phone)) <= 20)
     ),
@@ -139,21 +165,119 @@ CREATE TABLE IF NOT EXISTS users (
     CONSTRAINT fk_users_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
+-- --- Code Setup, Typed Settings, Feature Flags & Workflow ---
+
+CREATE TABLE IF NOT EXISTS code_groups (
+    group_key        TEXT PRIMARY KEY CHECK (group_key ~ '^[a-z][a-z0-9_]{1,47}$'),
+    name_en          TEXT NOT NULL,
+    name_zh          TEXT NOT NULL,
+    name_ms          TEXT NOT NULL DEFAULT '',
+    description_en   TEXT NOT NULL DEFAULT '',
+    description_zh   TEXT NOT NULL DEFAULT '',
+    is_system        BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_custom     BOOLEAN NOT NULL DEFAULT TRUE,
+    allow_deactivate BOOLEAN NOT NULL DEFAULT TRUE,
+    meta_schema      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at       TEXT NOT NULL DEFAULT (app_now()),
+    updated_by       BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS code_items (
+    group_key      TEXT NOT NULL REFERENCES code_groups(group_key) ON DELETE RESTRICT,
+    code           TEXT NOT NULL CHECK (code ~ '^[a-z0-9][a-z0-9_-]{0,47}$'),
+    label_en       TEXT NOT NULL,
+    label_zh       TEXT NOT NULL,
+    label_ms       TEXT NOT NULL DEFAULT '',
+    description_en TEXT NOT NULL DEFAULT '',
+    description_zh TEXT NOT NULL DEFAULT '',
+    icon           TEXT NOT NULL DEFAULT '',
+    color_token    TEXT NOT NULL DEFAULT '',
+    sort_order     INTEGER NOT NULL DEFAULT 0,
+    is_default     BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active      BOOLEAN NOT NULL DEFAULT TRUE,
+    is_system      BOOLEAN NOT NULL DEFAULT FALSE,
+    parent_code    TEXT,
+    metadata       JSONB NOT NULL DEFAULT '{}'::jsonb,
+    effective_from TEXT,
+    effective_to   TEXT,
+    updated_at     TEXT NOT NULL DEFAULT (app_now()),
+    updated_by     BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY (group_key, code),
+    FOREIGN KEY (group_key, parent_code) REFERENCES code_items(group_key, code) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS setting_definitions (
+    key            TEXT PRIMARY KEY CHECK (key ~ '^[a-z][a-z0-9_]{1,63}$'),
+    category       TEXT NOT NULL DEFAULT 'system' CHECK (category IN ('retention', 'security', 'operations', 'appearance', 'alerts', 'system')),
+    value_type     TEXT NOT NULL CHECK (value_type IN ('int', 'bool', 'text', 'code', 'json')),
+    code_group     TEXT REFERENCES code_groups(group_key) ON DELETE RESTRICT,
+    default_value  TEXT NOT NULL,
+    min_val        BIGINT,
+    max_val        BIGINT,
+    is_public      BOOLEAN NOT NULL DEFAULT FALSE,
+    label_en       TEXT NOT NULL,
+    label_zh       TEXT NOT NULL,
+    description_en TEXT NOT NULL DEFAULT '',
+    description_zh TEXT NOT NULL DEFAULT '',
+    sort_order     INTEGER NOT NULL DEFAULT 0,
+    CHECK ((value_type = 'code') = (code_group IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS feature_flags (
+    flag_key          TEXT PRIMARY KEY CHECK (flag_key ~ '^[a-z][a-z0-9_.-]{1,63}$'),
+    enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+    label_en          TEXT NOT NULL,
+    label_zh          TEXT NOT NULL,
+    description_en    TEXT NOT NULL DEFAULT '',
+    description_zh    TEXT NOT NULL DEFAULT '',
+    rollout_group_ids JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(rollout_group_ids) = 'array'),
+    updated_at        TEXT NOT NULL DEFAULT (app_now()),
+    updated_by        BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_transitions (
+    workflow_key    TEXT NOT NULL CHECK (workflow_key IN (
+        'ride', 'reimbursement', 'event', 'settlement', 'settlement_share',
+        'event_plan_draft', 'ride_change_draft', 'help_ticket', 'recovery_request'
+    )),
+    from_status     TEXT NOT NULL,
+    to_status       TEXT NOT NULL,
+    required_perm   TEXT NOT NULL DEFAULT '',
+    requires_reason BOOLEAN NOT NULL DEFAULT FALSE,
+    auto_notify     BOOLEAN NOT NULL DEFAULT TRUE,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    description_en  TEXT NOT NULL DEFAULT '',
+    description_zh  TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (workflow_key, from_status, to_status)
+);
+
+CREATE TABLE IF NOT EXISTS entity_status_history (
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('ride', 'reimbursement', 'event', 'settlement')),
+    entity_id   BIGINT NOT NULL,
+    from_status TEXT,
+    to_status   TEXT NOT NULL,
+    changed_by  BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reason      TEXT NOT NULL DEFAULT '',
+    changed_at  TEXT NOT NULL DEFAULT (app_now())
+);
+
 CREATE TABLE IF NOT EXISTS vehicles (
-    id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-    user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    model         TEXT NOT NULL,
-    color         TEXT NOT NULL,
-    plate         TEXT NOT NULL,
-    seats         BIGINT NOT NULL DEFAULT 4,
-    vehicle_type  TEXT NOT NULL DEFAULT 'standard' CHECK (vehicle_type IN ('standard', 'other')),
-    is_active     BIGINT NOT NULL DEFAULT 1,
-    wheelchair_ok BIGINT NOT NULL DEFAULT 0,
-    low_step      BIGINT NOT NULL DEFAULT 0,
-    child_seat    BIGINT NOT NULL DEFAULT 0,
-    demo_batch    TEXT,
-    created_at    TEXT NOT NULL DEFAULT (app_now()),
-    updated_at    TEXT NOT NULL DEFAULT (app_now()),
+    id                 BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id            BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    model              TEXT NOT NULL,
+    color              TEXT NOT NULL,
+    plate              TEXT NOT NULL,
+    seats              BIGINT NOT NULL DEFAULT 4,
+    vehicle_type       TEXT NOT NULL DEFAULT 'standard',
+    vehicle_type_group TEXT GENERATED ALWAYS AS ('vehicle_type') STORED,
+    is_active          BIGINT NOT NULL DEFAULT 1,
+    wheelchair_ok      BIGINT NOT NULL DEFAULT 0,
+    low_step           BIGINT NOT NULL DEFAULT 0,
+    child_seat         BIGINT NOT NULL DEFAULT 0,
+    demo_batch         TEXT,
+    created_at         TEXT NOT NULL DEFAULT (app_now()),
+    updated_at         TEXT NOT NULL DEFAULT (app_now()),
     CONSTRAINT chk_vehicle_seats CHECK (seats >= 1 AND seats <= 9),
     CONSTRAINT chk_vehicle_color CHECK (length(trim(color)) >= 1),
     CONSTRAINT chk_vehicle_plate CHECK (length(trim(plate)) >= 1),
@@ -203,7 +327,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS auth_challenges (
     id         TEXT PRIMARY KEY,
     user_id    BIGINT NOT NULL,
-    kind       TEXT NOT NULL, -- reg | auth | reauth | bio_reg | bio_login | bio_reauth | google_totp
+    kind       TEXT NOT NULL, -- reg | auth | reauth | bio_reg | bio_login | bio_reauth | google_totp | passkey_reset | google_native
     state      TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (app_now())
 );
@@ -254,6 +378,15 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
     created_at TEXT NOT NULL DEFAULT (app_now())
 );
 
+CREATE TABLE IF NOT EXISTS passkey_resets (
+    user_id      BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    requested_by BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    approved_by  BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    token_hash   TEXT UNIQUE,
+    expires_at   TEXT NOT NULL,
+    CHECK ((approved_by IS NULL) = (token_hash IS NULL))
+);
+
 -- --- Geography, Groups & Families ---
 
 CREATE TABLE IF NOT EXISTS areas (
@@ -272,6 +405,58 @@ CREATE TABLE IF NOT EXISTS area_fares (
     CONSTRAINT chk_area_fares_order CHECK (area_a_id <= area_b_id),
     CONSTRAINT uq_area_fares_pair UNIQUE (area_a_id, area_b_id)
 );
+
+DO $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('grace_ride_btree_gist_install', 0));
+    BEGIN
+        CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA public;
+    EXCEPTION WHEN insufficient_privilege OR undefined_file OR duplicate_object OR unique_violation THEN
+        NULL;
+    END;
+END $$;
+
+DO $$
+DECLARE
+    has_gist boolean;
+BEGIN
+    SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'btree_gist') INTO has_gist;
+    IF to_regclass(format('%I.area_fare_history', current_schema())) IS NULL THEN
+        IF has_gist THEN
+            EXECUTE '
+                CREATE TABLE area_fare_history (
+                    area_a_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+                    area_b_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+                    valid_period DATERANGE NOT NULL,
+                    amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
+                    updated_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
+                    created_at   TEXT NOT NULL DEFAULT (app_now()),
+                    CONSTRAINT chk_area_fare_history_order CHECK (area_a_id <= area_b_id),
+                    CONSTRAINT chk_area_fare_history_range CHECK (
+                        NOT isempty(valid_period) AND lower(valid_period) IS NOT NULL
+                        AND lower_inc(valid_period) AND NOT upper_inc(valid_period)
+                    ),
+                    PRIMARY KEY (area_a_id, area_b_id, valid_period WITHOUT OVERLAPS)
+                )';
+        ELSE
+            EXECUTE '
+                CREATE TABLE area_fare_history (
+                    area_a_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+                    area_b_id    BIGINT NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+                    valid_period DATERANGE NOT NULL,
+                    amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
+                    updated_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
+                    created_at   TEXT NOT NULL DEFAULT (app_now()),
+                    CONSTRAINT chk_area_fare_history_order CHECK (area_a_id <= area_b_id),
+                    CONSTRAINT chk_area_fare_history_range CHECK (
+                        NOT isempty(valid_period) AND lower(valid_period) IS NOT NULL
+                        AND lower_inc(valid_period) AND NOT upper_inc(valid_period)
+                    ),
+                    PRIMARY KEY (area_a_id, area_b_id, valid_period)
+                )';
+        END IF;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS driver_areas (
     user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -367,7 +552,8 @@ CREATE TABLE IF NOT EXISTS area_photos (
 CREATE TABLE IF NOT EXISTS events (
     id                 BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     title              TEXT NOT NULL,
-    kind               TEXT NOT NULL DEFAULT 'other', -- badminton | bowling | kayak | walk | other
+    kind               TEXT NOT NULL DEFAULT 'other',
+    kind_group         TEXT GENERATED ALWAYS AS ('event_kind') STORED,
     icon               TEXT,
     description        TEXT NOT NULL DEFAULT '',
     starts_at          TEXT NOT NULL,
@@ -386,7 +572,6 @@ CREATE TABLE IF NOT EXISTS events (
     reminder_sent      BIGINT NOT NULL DEFAULT 0,
     demo_batch         TEXT,
     created_at         TEXT NOT NULL DEFAULT (app_now()),
-    CONSTRAINT chk_events_kind CHECK (kind IN ('badminton', 'bowling', 'kayak', 'walk', 'other')),
     CONSTRAINT chk_events_capacity CHECK (capacity >= 0),
     CONSTRAINT chk_events_cost_note CHECK (length(cost_note) <= 100),
     CONSTRAINT fk_events_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
@@ -429,8 +614,8 @@ CREATE TABLE IF NOT EXISTS event_plan_drafts (
     version         BIGINT NOT NULL DEFAULT 1,
     label           TEXT NOT NULL DEFAULT '',
     status          TEXT NOT NULL DEFAULT 'draft',
-    assignments     TEXT NOT NULL DEFAULT '[]',
-    visitors        TEXT NOT NULL DEFAULT '[]',
+    assignments     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    visitors        JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_by      BIGINT REFERENCES users(id) ON DELETE SET NULL,
     updated_by      BIGINT REFERENCES users(id) ON DELETE SET NULL,
     locked_by       BIGINT REFERENCES users(id) ON DELETE SET NULL,
@@ -465,8 +650,17 @@ CREATE TABLE IF NOT EXISTS plan_visitors (
 -- --- Rides, Trips, Live Tracking & Passes ---
 
 CREATE TABLE IF NOT EXISTS trips (
-    id         BIGINT PRIMARY KEY,
-    created_at TEXT NOT NULL DEFAULT (app_now())
+    id           BIGINT PRIMARY KEY,
+    driver_id    BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    vehicle_id   BIGINT REFERENCES vehicles(id) ON DELETE SET NULL,
+    event_id     BIGINT REFERENCES events(id) ON DELETE SET NULL,
+    leg          TEXT NOT NULL DEFAULT 'outbound',
+    status       TEXT NOT NULL DEFAULT 'planned',
+    estimated_km DOUBLE PRECISION,
+    started_at   TEXT,
+    completed_at TEXT,
+    created_at   TEXT NOT NULL DEFAULT (app_now()),
+    updated_at   TEXT NOT NULL DEFAULT (app_now())
 );
 
 CREATE TABLE IF NOT EXISTS rides (
@@ -480,6 +674,7 @@ CREATE TABLE IF NOT EXISTS rides (
     destination                TEXT NOT NULL DEFAULT '',
     seats                      BIGINT NOT NULL DEFAULT 1,
     assistance                 TEXT NOT NULL DEFAULT '',
+    assistance_group           TEXT GENERATED ALWAYS AS (CASE WHEN assistance = '' THEN NULL ELSE 'ride_assistance' END) STORED,
     notes                      TEXT NOT NULL DEFAULT '',
     status                     TEXT NOT NULL DEFAULT 'pending_driver',
     trip_id                    BIGINT,
@@ -517,9 +712,6 @@ CREATE TABLE IF NOT EXISTS rides (
         'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show', 'alt_transport'
     )),
     CONSTRAINT chk_rides_seats CHECK (seats >= 1 AND seats <= 15),
-    CONSTRAINT chk_rides_assistance CHECK (
-        assistance IN ('', 'wheelchair', 'stroller', 'oxygen', 'other')
-    ),
     CONSTRAINT fk_rides_demo_batch FOREIGN KEY (demo_batch) REFERENCES demo_batches(batch) ON DELETE SET NULL
 );
 
@@ -715,7 +907,7 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
 
 CREATE TABLE IF NOT EXISTS user_notification_prefs (
     user_id            BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    muted_categories   TEXT NOT NULL DEFAULT '[]',
+    muted_categories   JSONB NOT NULL DEFAULT '[]'::jsonb,
     quiet_hours_start  TEXT NOT NULL DEFAULT '',
     quiet_hours_end    TEXT NOT NULL DEFAULT '',
     hide_lock_details  BIGINT NOT NULL DEFAULT 0,
@@ -853,6 +1045,7 @@ CREATE TABLE IF NOT EXISTS reimbursements (
     event_id            BIGINT REFERENCES events(id) ON DELETE SET NULL,
     destination_area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL,
     trip_type           TEXT NOT NULL DEFAULT 'standard',
+    trip_type_group     TEXT GENERATED ALWAYS AS (CASE WHEN trip_type IS NULL OR trip_type = '' THEN NULL ELSE 'reimb_trip_type' END) STORED,
     kind                TEXT NOT NULL DEFAULT 'grab',
     plan_visitor_id     BIGINT REFERENCES plan_visitors(id) ON DELETE RESTRICT,
     special_reason      TEXT NOT NULL DEFAULT '',
@@ -873,6 +1066,7 @@ CREATE TABLE IF NOT EXISTS reimbursements (
     demo_batch          TEXT,
     created_at          TEXT NOT NULL DEFAULT (app_now()),
     updated_at          TEXT NOT NULL DEFAULT (app_now()),
+    effective_paid_at   TEXT GENERATED ALWAYS AS (COALESCE(NULLIF(paid_at, ''), updated_at, created_at)) VIRTUAL,
     CONSTRAINT chk_reimbursements_status CHECK (
         status IN ('pending', 'returned', 'rejected', 'approved', 'paid')
     ),
@@ -1019,6 +1213,13 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS calendar_token_hash TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_color TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_icon TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_privileged_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_norm TEXT GENERATED ALWAYS AS (
+    CASE
+        WHEN regexp_replace(phone, '[^0-9]', '', 'g') LIKE '0%'
+            THEN '60' || substring(regexp_replace(phone, '[^0-9]', '', 'g') from 2)
+        ELSE regexp_replace(phone, '[^0-9]', '', 'g')
+    END
+) VIRTUAL;
 
 DO $$
 BEGIN
@@ -1026,10 +1227,10 @@ BEGIN
         SELECT 1 FROM information_schema.columns
         WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'terms_version'
     ) THEN
-        ALTER TABLE users ADD COLUMN terms_version INTEGER NOT NULL DEFAULT 3;
+        ALTER TABLE users ADD COLUMN terms_version INTEGER NOT NULL DEFAULT 4;
         UPDATE users SET terms_version = 1 WHERE terms_accepted_at IS NOT NULL;
     ELSE
-        ALTER TABLE users ALTER COLUMN terms_version SET DEFAULT 3;
+        ALTER TABLE users ALTER COLUMN terms_version SET DEFAULT 4;
     END IF;
 
     IF NOT EXISTS (
@@ -1044,7 +1245,8 @@ END $$;
 
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS id BIGINT GENERATED BY DEFAULT AS IDENTITY;
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS is_active BIGINT NOT NULL DEFAULT 1;
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT 'standard' CHECK (vehicle_type IN ('standard', 'other'));
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT 'standard';
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_type_group TEXT GENERATED ALWAYS AS ('vehicle_type') STORED;
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS wheelchair_ok BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS low_step BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS child_seat BIGINT NOT NULL DEFAULT 0;
@@ -1079,6 +1281,14 @@ BEGIN
     ) THEN
         ALTER TABLE vehicles DROP CONSTRAINT chk_vehicle_seats;
     END IF;
+
+    FOR pk_name IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'vehicles'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%vehicle_type%'
+    LOOP
+        EXECUTE format('ALTER TABLE vehicles DROP CONSTRAINT %I', pk_name);
+    END LOOP;
 END $$;
 
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS locked_at TEXT;
@@ -1107,6 +1317,8 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS icon TEXT;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS series_id TEXT;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS mileage_claimable BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS area_id BIGINT REFERENCES areas(id) ON DELETE SET NULL;
+ALTER TABLE events DROP CONSTRAINT IF EXISTS chk_events_kind;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS kind_group TEXT GENERATED ALWAYS AS ('event_kind') STORED;
 
 DO $$
 BEGIN
@@ -1162,7 +1374,7 @@ END $$;
 
 ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';
-ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS visitors TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS visitors JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS locked_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE event_plan_drafts ADD COLUMN IF NOT EXISTS locked_at TEXT;
@@ -1187,6 +1399,19 @@ ALTER TABLE rides ADD COLUMN IF NOT EXISTS mileage_receipt_needed BIGINT NOT NUL
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS supper_choice TEXT NOT NULL DEFAULT 'unspecified'
     CHECK (supper_choice IN ('unspecified', 'supper', 'direct_home'));
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS reimbursement_excluded BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE rides DROP CONSTRAINT IF EXISTS chk_rides_assistance;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS assistance_group TEXT
+    GENERATED ALWAYS AS (CASE WHEN assistance = '' THEN NULL ELSE 'ride_assistance' END) STORED;
+
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS driver_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS vehicle_id BIGINT REFERENCES vehicles(id) ON DELETE SET NULL;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS event_id BIGINT REFERENCES events(id) ON DELETE SET NULL;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS leg TEXT NOT NULL DEFAULT 'outbound';
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'planned';
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS estimated_km DOUBLE PRECISION;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS started_at TEXT;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS completed_at TEXT;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT (app_now());
 
 DO $$
 BEGIN
@@ -1247,6 +1472,12 @@ ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS batch_id BIGINT REFERENCES p
 ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS plan_visitor_id BIGINT;
 ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS special_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS requested_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE reimbursements DROP CONSTRAINT IF EXISTS chk_reimbursements_trip_type;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS trip_type_group TEXT
+    GENERATED ALWAYS AS (CASE WHEN trip_type IS NULL OR trip_type = '' THEN NULL ELSE 'reimb_trip_type' END) STORED;
+ALTER TABLE reimbursements ADD COLUMN IF NOT EXISTS effective_paid_at TEXT GENERATED ALWAYS AS (
+    COALESCE(NULLIF(paid_at, ''), updated_at, created_at)
+) VIRTUAL;
 
 UPDATE reimbursements r
 SET event_id = rd.event_id
@@ -1272,6 +1503,36 @@ BEGIN
             ALTER COLUMN group_ids TYPE jsonb
             USING pg_temp.as_jsonb(group_ids, 'invites.group_ids of invite ' || id);
         ALTER TABLE invites ALTER COLUMN group_ids SET DEFAULT '[]'::jsonb;
+    END IF;
+
+    IF (SELECT data_type FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'event_plan_drafts'
+          AND column_name = 'assignments') = 'text' THEN
+        ALTER TABLE event_plan_drafts ALTER COLUMN assignments DROP DEFAULT;
+        ALTER TABLE event_plan_drafts
+            ALTER COLUMN assignments TYPE jsonb
+            USING pg_temp.as_jsonb_array(assignments, 'event_plan_drafts.assignments of draft ' || id);
+        ALTER TABLE event_plan_drafts ALTER COLUMN assignments SET DEFAULT '[]'::jsonb;
+    END IF;
+
+    IF (SELECT data_type FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'event_plan_drafts'
+          AND column_name = 'visitors') = 'text' THEN
+        ALTER TABLE event_plan_drafts ALTER COLUMN visitors DROP DEFAULT;
+        ALTER TABLE event_plan_drafts
+            ALTER COLUMN visitors TYPE jsonb
+            USING pg_temp.as_jsonb_array(visitors, 'event_plan_drafts.visitors of draft ' || id);
+        ALTER TABLE event_plan_drafts ALTER COLUMN visitors SET DEFAULT '[]'::jsonb;
+    END IF;
+
+    IF (SELECT data_type FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'user_notification_prefs'
+          AND column_name = 'muted_categories') = 'text' THEN
+        ALTER TABLE user_notification_prefs ALTER COLUMN muted_categories DROP DEFAULT;
+        ALTER TABLE user_notification_prefs
+            ALTER COLUMN muted_categories TYPE jsonb
+            USING pg_temp.as_jsonb_array(muted_categories, 'user_notification_prefs.muted_categories of user ' || user_id);
+        ALTER TABLE user_notification_prefs ALTER COLUMN muted_categories SET DEFAULT '[]'::jsonb;
     END IF;
 END $$;
 
@@ -1358,7 +1619,8 @@ BEGIN
         SELECT conname FROM pg_constraint
         WHERE conrelid = 'auth_challenges'::regclass AND contype = 'c'
           AND conname = 'chk_auth_challenges_kind'
-          AND pg_get_constraintdef(oid) NOT LIKE '%google_totp%'
+          AND (pg_get_constraintdef(oid) NOT LIKE '%passkey_reset%'
+               OR pg_get_constraintdef(oid) NOT LIKE '%google_native%')
     LOOP
         EXECUTE format('ALTER TABLE auth_challenges DROP CONSTRAINT %I', c.conname);
     END LOOP;
@@ -1702,7 +1964,7 @@ SELECT pg_temp.add_check('vehicles', 'chk_vehicles_child_seat', $$child_seat IN 
 SELECT pg_temp.add_check('sessions', 'chk_sessions_mfa_ok', $$mfa_ok IN (0, 1)$$);
 SELECT pg_temp.add_check('sessions', 'chk_sessions_expires_at_format', $$expires_at ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$'$$);
 SELECT pg_temp.add_check('auth_challenges', 'chk_auth_challenges_kind',
-    $$kind IN ('reg', 'auth', 'reauth', 'bio_reg', 'bio_login', 'bio_reauth', 'google_totp')$$);
+    $$kind IN ('reg', 'auth', 'reauth', 'bio_reg', 'bio_login', 'bio_reauth', 'google_totp', 'passkey_reset', 'google_native')$$);
 SELECT pg_temp.add_check('recovery_requests', 'chk_recovery_requests_status',
     $$status IN ('pending', 'awaiting_second', 'approved', 'rejected', 'superseded')$$);
 SELECT pg_temp.add_check('oauth_states', 'chk_oauth_states_purpose',
@@ -1733,6 +1995,11 @@ SELECT pg_temp.add_check('event_signups', 'chk_event_signups_self_transport', $$
 
 SELECT pg_temp.add_check('event_plan_drafts', 'chk_event_plan_drafts_status',
     $$status IN ('draft', 'pending_approval', 'approved', 'returned', 'superseded')$$);
+SELECT pg_temp.add_check('event_plan_drafts', 'chk_event_plan_drafts_assignments_array', $$jsonb_typeof(assignments) = 'array'$$);
+SELECT pg_temp.add_check('event_plan_drafts', 'chk_event_plan_drafts_visitors_array', $$jsonb_typeof(visitors) = 'array'$$);
+
+SELECT pg_temp.add_check('trips', 'chk_trips_leg', $$leg IN ('outbound', 'return')$$);
+SELECT pg_temp.add_check('trips', 'chk_trips_status', $$status IN ('planned', 'in_progress', 'completed', 'cancelled')$$);
 
 SELECT pg_temp.add_check('rides', 'chk_rides_needs_attention', $$needs_attention IN (0, 1)$$);
 SELECT pg_temp.add_check('rides', 'chk_rides_reminder_sent', $$reminder_sent IN (0, 1)$$);
@@ -1757,6 +2024,7 @@ SELECT pg_temp.add_check('notification_deliveries', 'chk_notif_deliveries_status
 SELECT pg_temp.add_check('notification_deliveries', 'chk_notif_deliveries_priority',
     $$priority IN ('urgent', 'normal', 'low')$$);
 SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_hide_lock', $$hide_lock_details IN (0, 1)$$);
+SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_muted_array', $$jsonb_typeof(muted_categories) = 'array'$$);
 SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_tg_blocked', $$telegram_blocked IN (0, 1)$$);
 SELECT pg_temp.add_check('user_notification_prefs', 'chk_user_notif_prefs_driver_mins', $$driver_remind_mins BETWEEN 15 AND 180$$);
 SELECT pg_temp.add_check('mobile_push_tokens', 'chk_mobile_push_platform', $$platform IN ('android', 'ios')$$);
@@ -1769,8 +2037,6 @@ SELECT pg_temp.add_check('payout_batches', 'chk_payout_batches_totals', $$total_
 SELECT pg_temp.add_check('payout_batches', 'chk_payout_batches_dual_control', $$paid_by IS NULL OR paid_by <> created_by$$);
 
 SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_kind', $$kind IN ('grab', 'mileage', 'visitor_special')$$);
-SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_trip_type',
-    $$trip_type IS NULL OR trip_type IN ('standard', 'supper', 'direct_return')$$);
 SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_payee_verified', $$payee_verified IN (0, 1)$$);
 SELECT pg_temp.add_check('reimbursements', 'chk_reimbursements_requester_not_payer',
     $$paid_by IS NULL OR requested_by IS NULL OR paid_by <> requested_by$$);
@@ -1788,6 +2054,108 @@ SELECT pg_temp.add_check('settlement_items', 'chk_settlement_items_amount', $$am
 SELECT pg_temp.add_check('settlement_shares', 'chk_settlement_shares_status',
     $$status IN ('unpaid', 'pending', 'confirmed', 'needs_info')$$);
 SELECT pg_temp.add_check('settlement_shares', 'chk_settlement_shares_paid_nonneg', $$paid_cents >= 0$$);
+
+-- 4b. Replay-Safe Foreign Keys (Role Permissions & Code Setup Composite FKs)
+INSERT INTO permission_catalog (permission)
+SELECT DISTINCT permission FROM role_permissions
+ON CONFLICT DO NOTHING;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'role_permissions'::regclass AND conname = 'fk_role_permissions_permission'
+    ) THEN
+        ALTER TABLE role_permissions
+            ADD CONSTRAINT fk_role_permissions_permission
+            FOREIGN KEY (permission) REFERENCES permission_catalog(permission) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'role_permissions'::regclass AND conname = 'fk_role_permissions_permission' AND NOT convalidated
+    ) THEN
+        BEGIN
+            ALTER TABLE role_permissions VALIDATE CONSTRAINT fk_role_permissions_permission;
+        EXCEPTION WHEN foreign_key_violation THEN
+            RAISE WARNING 'rows in role_permissions break fk_role_permissions_permission: new rows checked';
+        END;
+    END IF;
+END $$;
+
+DO $$
+DECLARE
+    has_codes boolean;
+    pair record;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'events'::regclass AND conname = 'fk_events_kind_code'
+    ) THEN
+        ALTER TABLE events
+            ADD CONSTRAINT fk_events_kind_code
+            FOREIGN KEY (kind_group, kind) REFERENCES code_items(group_key, code)
+            ON UPDATE RESTRICT ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'rides'::regclass AND conname = 'fk_rides_assistance_code'
+    ) THEN
+        ALTER TABLE rides
+            ADD CONSTRAINT fk_rides_assistance_code
+            FOREIGN KEY (assistance_group, assistance) REFERENCES code_items(group_key, code)
+            ON UPDATE RESTRICT ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'vehicles'::regclass AND conname = 'fk_vehicles_type_code'
+    ) THEN
+        ALTER TABLE vehicles
+            ADD CONSTRAINT fk_vehicles_type_code
+            FOREIGN KEY (vehicle_type_group, vehicle_type) REFERENCES code_items(group_key, code)
+            ON UPDATE RESTRICT ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'reimbursements'::regclass AND conname = 'fk_reimbursements_trip_type_code'
+    ) THEN
+        ALTER TABLE reimbursements
+            ADD CONSTRAINT fk_reimbursements_trip_type_code
+            FOREIGN KEY (trip_type_group, trip_type) REFERENCES code_items(group_key, code)
+            ON UPDATE RESTRICT ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    -- Validate immediately when code_items is populated or the child table is empty;
+    -- otherwise `backend/seed.sql` seeds code_items and validates them right after migrations.
+    SELECT EXISTS (SELECT 1 FROM code_items) INTO has_codes;
+    FOR pair IN
+        SELECT * FROM (
+            VALUES
+                ('events', 'fk_events_kind_code'),
+                ('rides', 'fk_rides_assistance_code'),
+                ('vehicles', 'fk_vehicles_type_code'),
+                ('reimbursements', 'fk_reimbursements_trip_type_code')
+        ) AS t(tbl, cname)
+    LOOP
+        IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = pair.tbl::regclass AND conname = pair.cname AND NOT convalidated
+        ) THEN
+            IF has_codes OR NOT (
+                CASE pair.tbl
+                    WHEN 'events' THEN EXISTS (SELECT 1 FROM events)
+                    WHEN 'rides' THEN EXISTS (SELECT 1 FROM rides)
+                    WHEN 'vehicles' THEN EXISTS (SELECT 1 FROM vehicles)
+                    WHEN 'reimbursements' THEN EXISTS (SELECT 1 FROM reimbursements)
+                END
+            ) THEN
+                BEGIN
+                    EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', pair.tbl, pair.cname);
+                EXCEPTION WHEN foreign_key_violation THEN
+                    RAISE WARNING 'rows in % break %: new rows checked, existing ones need review', pair.tbl, pair.cname;
+                END;
+            END IF;
+        END IF;
+    END LOOP;
+END $$;
 
 -- =====================================================================
 -- 5. Functions & Triggers (Search-Path Pinned for Restore Safety)
@@ -1828,6 +2196,342 @@ BEGIN
             FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE;
     END IF;
 END $$;
+
+-- Keep first-class `trips` summary columns synchronized with linked `rides`.
+CREATE OR REPLACE FUNCTION refresh_trip_summary(tid bigint) RETURNS void
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    d_id     bigint;
+    v_id     bigint;
+    e_id     bigint;
+    v_leg    text;
+    v_status text;
+    v_start  text;
+    v_done   text;
+    cnt      bigint;
+BEGIN
+    IF tid IS NULL THEN
+        RETURN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM trips WHERE id = tid) THEN
+        RETURN;
+    END IF;
+
+    SELECT COUNT(*),
+           MAX(r.driver_id) FILTER (WHERE r.driver_id IS NOT NULL),
+           MAX(r.event_id) FILTER (WHERE r.event_id IS NOT NULL),
+           COALESCE(MAX(r.leg), 'outbound'),
+           MIN(r.started_at),
+           CASE
+               WHEN BOOL_OR(r.status = 'in_progress') THEN 'in_progress'
+               WHEN BOOL_OR(r.status IN ('confirmed', 'pending_driver_confirm', 'pending_approval', 'pending_passenger', 'pending_driver')) THEN 'planned'
+               WHEN BOOL_OR(r.status = 'completed') THEN 'completed'
+               ELSE 'cancelled'
+           END,
+           CASE
+               WHEN NOT BOOL_OR(r.status IN ('in_progress', 'confirmed', 'pending_driver_confirm', 'pending_approval', 'pending_passenger', 'pending_driver'))
+                    AND BOOL_OR(r.status = 'completed')
+                   THEN MAX(r.completed_at)
+               ELSE NULL
+           END
+    INTO cnt, d_id, e_id, v_leg, v_start, v_status, v_done
+    FROM rides r
+    WHERE r.trip_id = tid;
+
+    IF cnt = 0 THEN
+        RETURN;
+    END IF;
+
+    IF d_id IS NOT NULL THEN
+        SELECT id INTO v_id FROM vehicles WHERE user_id = d_id AND is_active = 1 LIMIT 1;
+    END IF;
+
+    UPDATE trips
+    SET driver_id = d_id,
+        vehicle_id = v_id,
+        event_id = e_id,
+        leg = v_leg,
+        status = v_status,
+        started_at = v_start,
+        completed_at = v_done,
+        updated_at = app_now()
+    WHERE id = tid;
+END
+$$;
+
+DO $$
+DECLARE
+    t record;
+BEGIN
+    FOR t IN SELECT id FROM trips LOOP
+        PERFORM refresh_trip_summary(t.id);
+    END LOOP;
+END $$;
+
+CREATE OR REPLACE FUNCTION rides_sync_trip_summary() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.trip_id IS NOT NULL AND OLD.trip_id IS DISTINCT FROM NEW.trip_id THEN
+        PERFORM refresh_trip_summary(OLD.trip_id);
+    END IF;
+    IF NEW.trip_id IS NOT NULL THEN
+        PERFORM refresh_trip_summary(NEW.trip_id);
+    END IF;
+    RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_rides_sync_trip_summary ON rides;
+CREATE TRIGGER trg_rides_sync_trip_summary
+    AFTER INSERT OR UPDATE OF trip_id, driver_id, status, started_at, completed_at ON rides
+    FOR EACH ROW EXECUTE FUNCTION rides_sync_trip_summary();
+
+-- Declarative workflow transition guard & status history triggers.
+CREATE OR REPLACE FUNCTION wf_guard_transition() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    wf_key text := TG_ARGV[0];
+BEGIN
+    IF NEW.status IS NOT DISTINCT FROM OLD.status THEN
+        RETURN NEW;
+    END IF;
+    IF COALESCE(current_setting('app.bypass_workflow', true), '') = '1' THEN
+        RETURN NEW;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM workflow_transitions
+        WHERE workflow_key = wf_key
+          AND from_status = OLD.status
+          AND to_status = NEW.status
+          AND is_active
+    ) THEN
+        RAISE EXCEPTION 'illegal % status transition: % -> %', wf_key, OLD.status, NEW.status
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION wf_record_status_history() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    etype    text := TG_ARGV[0];
+    actor    bigint;
+    v_reason text := '';
+    v_from   text := NULL;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.status IS NOT DISTINCT FROM OLD.status THEN
+            RETURN NULL;
+        END IF;
+        v_from := OLD.status;
+    END IF;
+
+    BEGIN
+        actor := NULLIF(current_setting('app.actor_id', true), '')::BIGINT;
+    EXCEPTION WHEN invalid_text_representation THEN
+        actor := NULL;
+    END;
+
+    IF actor IS NULL THEN
+        IF etype = 'ride' THEN
+            IF TG_OP = 'INSERT' THEN
+                actor := NEW.passenger_id;
+            ELSIF NEW.approved_by IS DISTINCT FROM OLD.approved_by THEN
+                actor := NEW.approved_by;
+            END IF;
+        ELSIF etype = 'reimbursement' THEN
+            IF TG_OP = 'INSERT' THEN
+                actor := COALESCE(NEW.requested_by, NEW.user_id);
+            ELSE
+                actor := COALESCE(NEW.paid_by, NEW.reviewed_by);
+            END IF;
+        ELSIF etype = 'event' AND TG_OP = 'INSERT' THEN
+            actor := NEW.created_by;
+        ELSIF etype = 'settlement' AND TG_OP = 'INSERT' THEN
+            actor := NEW.created_by;
+        END IF;
+    END IF;
+
+    v_reason := COALESCE(NULLIF(current_setting('app.status_reason', true), ''), '');
+    IF v_reason = '' THEN
+        IF etype = 'ride' THEN
+            v_reason := COALESCE(NEW.attention_reason, '');
+        ELSIF etype = 'reimbursement' THEN
+            v_reason := COALESCE(NEW.review_note, '');
+        END IF;
+    END IF;
+
+    INSERT INTO entity_status_history (entity_type, entity_id, from_status, to_status, changed_by, reason, changed_at)
+    VALUES (etype, NEW.id, v_from, NEW.status, actor, v_reason, app_now());
+    RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_rides_wf_guard ON rides;
+CREATE TRIGGER trg_rides_wf_guard
+    BEFORE UPDATE OF status ON rides
+    FOR EACH ROW EXECUTE FUNCTION wf_guard_transition('ride');
+
+DROP TRIGGER IF EXISTS trg_rides_wf_history ON rides;
+CREATE TRIGGER trg_rides_wf_history
+    AFTER INSERT OR UPDATE OF status ON rides
+    FOR EACH ROW EXECUTE FUNCTION wf_record_status_history('ride');
+
+DROP TRIGGER IF EXISTS trg_reimbursements_wf_guard ON reimbursements;
+CREATE TRIGGER trg_reimbursements_wf_guard
+    BEFORE UPDATE OF status ON reimbursements
+    FOR EACH ROW EXECUTE FUNCTION wf_guard_transition('reimbursement');
+
+DROP TRIGGER IF EXISTS trg_reimbursements_wf_history ON reimbursements;
+CREATE TRIGGER trg_reimbursements_wf_history
+    AFTER INSERT OR UPDATE OF status ON reimbursements
+    FOR EACH ROW EXECUTE FUNCTION wf_record_status_history('reimbursement');
+
+DROP TRIGGER IF EXISTS trg_events_wf_guard ON events;
+CREATE TRIGGER trg_events_wf_guard
+    BEFORE UPDATE OF status ON events
+    FOR EACH ROW EXECUTE FUNCTION wf_guard_transition('event');
+
+DROP TRIGGER IF EXISTS trg_events_wf_history ON events;
+CREATE TRIGGER trg_events_wf_history
+    AFTER INSERT OR UPDATE OF status ON events
+    FOR EACH ROW EXECUTE FUNCTION wf_record_status_history('event');
+
+DROP TRIGGER IF EXISTS trg_settlements_wf_guard ON settlements;
+CREATE TRIGGER trg_settlements_wf_guard
+    BEFORE UPDATE OF status ON settlements
+    FOR EACH ROW EXECUTE FUNCTION wf_guard_transition('settlement');
+
+DROP TRIGGER IF EXISTS trg_settlements_wf_history ON settlements;
+CREATE TRIGGER trg_settlements_wf_history
+    AFTER INSERT OR UPDATE OF status ON settlements
+    FOR EACH ROW EXECUTE FUNCTION wf_record_status_history('settlement');
+
+-- Effective-dated area fares (`area_fare_history`) backfill & sync trigger.
+INSERT INTO area_fare_history (area_a_id, area_b_id, valid_period, amount_cents, created_at)
+SELECT f.area_a_id,
+       f.area_b_id,
+       daterange(
+           CASE
+               WHEN f.updated_at ~ '^\d{4}-\d{2}-\d{2}' THEN left(f.updated_at, 10)::date
+               ELSE CURRENT_DATE
+           END,
+           NULL,
+           '[)'
+       ),
+       f.amount_cents,
+       f.updated_at
+FROM area_fares f
+WHERE NOT EXISTS (
+    SELECT 1 FROM area_fare_history h
+    WHERE h.area_a_id = f.area_a_id AND h.area_b_id = f.area_b_id
+);
+
+CREATE OR REPLACE FUNCTION area_fares_sync_history() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    eff_date date;
+    actor    bigint;
+    raw_date text;
+BEGIN
+    raw_date := NULLIF(current_setting('app.fare_effective_date', true), '');
+    IF raw_date IS NOT NULL AND raw_date ~ '^\d{4}-\d{2}-\d{2}$' THEN
+        eff_date := raw_date::date;
+    ELSE
+        eff_date := CURRENT_DATE;
+    END IF;
+
+    BEGIN
+        actor := NULLIF(current_setting('app.actor_id', true), '')::BIGINT;
+    EXCEPTION WHEN invalid_text_representation THEN
+        actor := NULL;
+    END;
+
+    IF TG_OP = 'DELETE' THEN
+        DELETE FROM area_fare_history
+        WHERE area_a_id = OLD.area_a_id AND area_b_id = OLD.area_b_id
+          AND lower(valid_period) >= eff_date AND upper(valid_period) IS NULL;
+        UPDATE area_fare_history
+        SET valid_period = daterange(lower(valid_period), eff_date, '[)')
+        WHERE area_a_id = OLD.area_a_id AND area_b_id = OLD.area_b_id
+          AND lower(valid_period) < eff_date AND upper(valid_period) IS NULL;
+        RETURN NULL;
+    END IF;
+
+    DELETE FROM area_fare_history
+    WHERE area_a_id = NEW.area_a_id AND area_b_id = NEW.area_b_id
+      AND lower(valid_period) >= eff_date;
+
+    UPDATE area_fare_history
+    SET valid_period = daterange(lower(valid_period), eff_date, '[)')
+    WHERE area_a_id = NEW.area_a_id AND area_b_id = NEW.area_b_id
+      AND lower(valid_period) < eff_date
+      AND (upper(valid_period) IS NULL OR upper(valid_period) > eff_date);
+
+    INSERT INTO area_fare_history (area_a_id, area_b_id, valid_period, amount_cents, updated_by, created_at)
+    VALUES (NEW.area_a_id, NEW.area_b_id, daterange(eff_date, NULL, '[)'), NEW.amount_cents, actor, app_now());
+    RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_area_fares_sync_history ON area_fares;
+CREATE TRIGGER trg_area_fares_sync_history
+    AFTER INSERT OR UPDATE OR DELETE ON area_fares
+    FOR EACH ROW EXECUTE FUNCTION area_fares_sync_history();
+
+-- PostgreSQL LISTEN/NOTIFY config invalidation triggers.
+CREATE OR REPLACE FUNCTION notify_config_changed() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    PERFORM pg_notify(
+        'gr_config_changed',
+        json_build_object(
+            'schema', current_schema(),
+            'table', TG_TABLE_NAME,
+            'op', TG_OP
+        )::text
+    );
+    RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_code_groups_notify ON code_groups;
+CREATE TRIGGER trg_code_groups_notify
+    AFTER INSERT OR UPDATE OR DELETE ON code_groups
+    FOR EACH STATEMENT EXECUTE FUNCTION notify_config_changed();
+
+DROP TRIGGER IF EXISTS trg_code_items_notify ON code_items;
+CREATE TRIGGER trg_code_items_notify
+    AFTER INSERT OR UPDATE OR DELETE ON code_items
+    FOR EACH STATEMENT EXECUTE FUNCTION notify_config_changed();
+
+DROP TRIGGER IF EXISTS trg_feature_flags_notify ON feature_flags;
+CREATE TRIGGER trg_feature_flags_notify
+    AFTER INSERT OR UPDATE OR DELETE ON feature_flags
+    FOR EACH STATEMENT EXECUTE FUNCTION notify_config_changed();
+
+DROP TRIGGER IF EXISTS trg_system_settings_notify ON system_settings;
+CREATE TRIGGER trg_system_settings_notify
+    AFTER INSERT OR UPDATE OR DELETE ON system_settings
+    FOR EACH STATEMENT EXECUTE FUNCTION notify_config_changed();
+
+DROP TRIGGER IF EXISTS trg_workflow_transitions_notify ON workflow_transitions;
+CREATE TRIGGER trg_workflow_transitions_notify
+    AFTER INSERT OR UPDATE OR DELETE ON workflow_transitions
+    FOR EACH STATEMENT EXECUTE FUNCTION notify_config_changed();
 
 -- Re-arm passenger and driver reminders when `driver_id` or `pickup_at` changes.
 CREATE OR REPLACE FUNCTION rides_rearm_reminder() RETURNS trigger
@@ -1972,6 +2676,13 @@ DROP INDEX IF EXISTS idx_reimb_live_ride;
 DROP INDEX IF EXISTS idx_oauth_states_created_at;
 DROP INDEX IF EXISTS idx_reimbursements_plan_visitor;
 
+-- Code Setup, workflow history & effective-dated fare history
+CREATE UNIQUE INDEX IF NOT EXISTS uq_code_items_one_default ON code_items (group_key) WHERE is_default;
+CREATE INDEX IF NOT EXISTS idx_code_items_active_order ON code_items (group_key, sort_order, code) WHERE is_active;
+CREATE INDEX IF NOT EXISTS idx_entity_status_history_lookup ON entity_status_history (entity_type, entity_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_entity_status_history_changed_at ON entity_status_history (entity_type, changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_area_fare_history_pair_lower ON area_fare_history (area_a_id, area_b_id, lower(valid_period) DESC);
+
 -- Auth, members, credentials & vehicles
 CREATE INDEX IF NOT EXISTS idx_demo_batch_users ON users(demo_batch) WHERE demo_batch IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_users_terms_accepted ON users(terms_accepted_at) WHERE terms_accepted_at IS NOT NULL;
@@ -2064,6 +2775,8 @@ CREATE INDEX IF NOT EXISTS idx_plan_visitors_event_seats ON plan_visitors(event_
 CREATE INDEX IF NOT EXISTS idx_rides_driver ON rides(driver_id);
 CREATE INDEX IF NOT EXISTS idx_rides_passenger ON rides(passenger_id);
 CREATE INDEX IF NOT EXISTS idx_rides_trip ON rides(trip_id);
+CREATE INDEX IF NOT EXISTS idx_trips_driver_status ON trips(driver_id, status) WHERE driver_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_trips_event ON trips(event_id) WHERE event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_rides_event ON rides(event_id) WHERE event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_rides_event_status ON rides(event_id, status) WHERE event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_rides_event_active ON rides(event_id, status, driver_id) WHERE event_id IS NOT NULL;
@@ -2125,6 +2838,7 @@ CREATE INDEX IF NOT EXISTS idx_visitor_sessions_expires ON visitor_sessions(expi
 CREATE INDEX IF NOT EXISTS idx_notifications_keyset ON notifications(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_cat ON notifications(user_id, category, id DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread_keyset ON notifications(user_id, id DESC) WHERE read_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_notifications_entity_unread ON notifications(entity_type, entity_id) WHERE read_at IS NULL AND entity_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
 CREATE INDEX IF NOT EXISTS idx_notifications_read_at ON notifications(read_at) WHERE read_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_demo_batch_notifications ON notifications(demo_batch) WHERE demo_batch IS NOT NULL;

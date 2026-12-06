@@ -14,24 +14,6 @@ import errorsEn from './locales/errors.en';
 import errorsZh from './locales/errors.zh';
 import type { Ride } from './components/RideCard';
 
-vi.mock('jspdf', () => ({
-  default: class {
-    setFont() {}
-    setFontSize() {}
-    splitTextToSize(s: string) {
-      return s.split('\n');
-    }
-    getTextWidth(s: string) {
-      return s.length * 2;
-    }
-    text() {}
-    setFillColor() {}
-    rect() {}
-    addPage() {}
-    save() {}
-  },
-}));
-
 describe('audit regression fixes', () => {
   afterEach(() => {
     vi.restoreAllMocks();

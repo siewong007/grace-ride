@@ -13,6 +13,7 @@ public struct AvatarEditorSheet: View {
     @State private var selectedBgShape: String
     @State private var selectedIcon: String
     @State private var selectedPhoto: PhotosPickerItem?
+    @State private var cropImage: UIImage?
 
     public init(
         container: AppContainer,
@@ -116,9 +117,24 @@ public struct AvatarEditorSheet: View {
                         .onChange(of: selectedPhoto) { _, item in
                             guard let item else { return }
                             Task {
-                                if let prep = try? await ImageUploadPrep.prepare(from: item, prefix: "avatar"),
-                                   await vm.saveAvatarPhoto(data: prep.data, filename: prep.fileName, mime: prep.mimeType, avatarColor: encodedColor) {
-                                    dismiss()
+                                if let data = try? await item.loadTransferable(type: Data.self),
+                                   let ui = UIImage(data: data) {
+                                    cropImage = ui
+                                }
+                            }
+                        }
+                        .sheet(isPresented: Binding(
+                            get: { cropImage != nil },
+                            set: { if !$0 { cropImage = nil } }
+                        )) {
+                            if let ui = cropImage {
+                                AvatarCropSheet(image: ui, lang: lang) { croppedData in
+                                    cropImage = nil
+                                    Task {
+                                        if await vm.saveAvatarPhoto(data: croppedData, filename: "avatar.jpg", mime: "image/jpeg", avatarColor: encodedColor) {
+                                            dismiss()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -339,6 +355,124 @@ public struct GrokBotStudioScreen: View {
         if await vm.saveAvatarStyle(avatarIcon: spec.encode(), avatarColor: bg) {
             Haptics.success()
             notice = L10n.tr("studio_avatar_saved", lang: lang)
+        }
+    }
+}
+
+private struct AvatarCropSheet: View {
+    let image: UIImage
+    let lang: String
+    let onCropped: (Data) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                GeometryReader { geo in
+                    let side = min(geo.size.width, geo.size.height, 280)
+                    ZStack {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .scaleEffect(scale)
+                            .offset(offset)
+                            .frame(width: side, height: side)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(GrColors.primary, lineWidth: 2))
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { v in
+                                        offset = CGSize(width: lastOffset.width + v.translation.width, height: lastOffset.height + v.translation.height)
+                                    }
+                                    .onEnded { _ in lastOffset = offset }
+                            )
+                            .gesture(
+                                MagnificationGesture()
+                                    .onChanged { val in scale = min(max(1.0, val), 4.0) }
+                            )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(height: 300)
+
+                Slider(value: $scale, in: 1.0...4.0)
+                    .padding(.horizontal)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle(L10n.tr("profile_edit_avatar", lang: lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.tr("common_cancel", lang: lang)) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.tr("common_save", lang: lang)) {
+                        if let data = renderCroppedJPEG() {
+                            onCropped(data)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func renderCroppedJPEG() -> Data? {
+        let size = CGSize(width: 512, height: 512)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let img = renderer.image { ctx in
+            let rect = CGRect(origin: .zero, size: size)
+            ctx.cgContext.addEllipse(in: rect)
+            ctx.cgContext.clip()
+            let aspect = max(size.width / max(image.size.width, 1), size.height / max(image.size.height, 1)) * scale
+            let drawW = image.size.width * aspect
+            let drawH = image.size.height * aspect
+            let factor = size.width / 280.0
+            let drawX = (size.width - drawW) / 2.0 + offset.width * factor
+            let drawY = (size.height - drawH) / 2.0 + offset.height * factor
+            image.draw(in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+        }
+        return img.jpegData(compressionQuality: 0.85)
+    }
+}
+
+public struct LicensesScreen: View {
+    public let container: AppContainer
+    @State private var packages: [LicensePackageDto] = []
+    @State private var loading = true
+
+    public init(container: AppContainer) {
+        self.container = container
+    }
+
+    public var body: some View {
+        let lang = container.lang
+        List {
+            if loading {
+                ProgressView()
+            } else if packages.isEmpty {
+                Text(L10n.tr("licenses_builtin_notice", lang: lang))
+                    .font(GrTypography.body)
+                    .foregroundStyle(GrColors.muted)
+            } else {
+                ForEach(packages) { pkg in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(pkg.name) \(pkg.version)").font(GrTypography.bodyMedium)
+                        Text(pkg.license).font(GrTypography.caption).foregroundStyle(GrColors.muted)
+                    }
+                }
+            }
+        }
+        .navigationTitle(L10n.tr("licenses_title", lang: lang))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            loading = true
+            packages = (try? await container.api.thirdPartyLicenses()) ?? []
+            loading = false
         }
     }
 }

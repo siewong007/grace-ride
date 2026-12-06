@@ -173,7 +173,7 @@ public final class ProfileViewModel {
     public func setLang(_ newLang: String) async {
         container.lang = newLang
         lang = container.lang
-        try? await container.community.updateProfile(ProfileUpdateReq(lang: container.lang))
+        _ = try? await container.community.updateProfile(ProfileUpdateReq(lang: container.lang))
         try? await container.auth.refresh(throwOnError: false)
         me = container.auth.me
     }

@@ -168,6 +168,7 @@ pub async fn run_reminders(db: &PgPool) -> anyhow::Result<()> {
     }
     run_step!("ride_reminders", ride_reminders(db));
     run_step!("event_reminders", event_reminders(db));
+    run_step!("settlement_due_reminders", settlement_due_reminders(db));
     run_step!("alert_unmatched_24h", alert_unmatched_24h(db));
     run_step!("escalate_unmatched", escalate_unmatched(db));
     run_step!("expire_stale_requests", expire_stale_requests(db));
@@ -449,25 +450,93 @@ async fn event_reminders(db: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn alert_unmatched_24h(db: &PgPool) -> anyhow::Result<()> {
-    let rows: Vec<(i64, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
-        "SELECT r.id, p.name, r.pickup_at, e.created_by, g.name
-         FROM rides r
-         JOIN users p ON p.id = r.passenger_id
-         LEFT JOIN events e ON e.id = r.event_id
-         LEFT JOIN groups g ON g.id = r.as_group_id
-         WHERE r.status = 'pending_driver'
-           AND r.pickup_at > $1
-           AND r.pickup_at <= $2
+async fn settlement_due_reminders(db: &PgPool) -> anyhow::Result<()> {
+    let today = crate::util::today_local().format("%Y-%m-%d").to_string();
+    let tomorrow = (crate::util::today_local() + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let dedup_cutoff = ts_in(-48 * 60);
+    let rows: Vec<(i64, i64, String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT s.id, sh.user_id, s.title, s.payee_name, s.due_date, sh.amount_cents, sh.paid_cents
+         FROM settlement_shares sh
+         JOIN settlements s ON s.id = sh.settlement_id
+         WHERE s.status = 'published'
+           AND s.due_date IS NOT NULL
+           AND s.due_date >= $1
+           AND s.due_date <= $2
+           AND sh.status IN ('unpaid', 'needs_info')
+           AND sh.amount_cents > sh.paid_cents
            AND NOT EXISTS (
                SELECT 1 FROM notifications n
-               WHERE n.entity_type = 'ride'
-                 AND n.entity_id = r.id
-                 AND n.event_type = 'unmatched_24h'
+               WHERE n.user_id = sh.user_id
+                 AND n.event_type = 'settlement_due'
+                 AND n.entity_type = 'settlement'
+                 AND n.entity_id = s.id
+                 AND n.created_at >= $3
            )",
+    )
+    .bind(&today)
+    .bind(&tomorrow)
+    .bind(&dedup_cutoff)
+    .fetch_all(db)
+    .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let batch: Vec<BatchNotifItem> = rows
+        .into_iter()
+        .map(|(sid, uid, title, payee, due, amt, paid)| {
+            let owing = (amt - paid).max(0);
+            let rm = crate::util::fmt_rm(owing);
+            BatchNotifItem {
+                user_id: uid,
+                title_zh: "分摊即将到期".into(),
+                title_en: "Cost split due soon".into(),
+                body_zh: format!("{title} · 待付 {rm} · 请于 {due} 前付给 {payee}"),
+                body_en: format!("{title} · {rm} remaining · Pay {payee} by {due}"),
+                link: "/costs".into(),
+                meta: NotifMeta {
+                    category: "cost",
+                    event_type: "settlement_due".into(),
+                    priority: "normal",
+                    entity_type: "settlement",
+                    entity_id: Some(sid),
+                    tag: format!("settlement-due-{sid}"),
+                },
+            }
+        })
+        .collect();
+    notify_batch(db, batch).await;
+    Ok(())
+}
+
+async fn alert_unmatched_24h(db: &PgPool) -> anyhow::Result<()> {
+    let stamp = now();
+    let rows: Vec<(i64, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+        "WITH claimed AS (
+             UPDATE rides
+             SET alert_24h_sent_at = $3
+             WHERE status = 'pending_driver'
+               AND pickup_at > $1
+               AND pickup_at <= $2
+               AND alert_24h_sent_at IS NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM notifications n
+                   WHERE n.entity_type = 'ride'
+                     AND n.entity_id = rides.id
+                     AND n.event_type = 'unmatched_24h'
+               )
+             RETURNING id, passenger_id, pickup_at, event_id, as_group_id
+         )
+         SELECT c.id, p.name, c.pickup_at, e.created_by, g.name
+         FROM claimed c
+         JOIN users p ON p.id = c.passenger_id
+         LEFT JOIN events e ON e.id = c.event_id
+         LEFT JOIN groups g ON g.id = c.as_group_id",
     )
     .bind(ts_in(12 * 60))
     .bind(ts_in(24 * 60))
+    .bind(&stamp)
     .fetch_all(db)
     .await?;
 
@@ -757,6 +826,22 @@ async fn housekeeping(db: &PgPool, cfg: &Config) -> anyhow::Result<()> {
         .bind(now())
         .execute(db)
         .await?;
+    sqlx::query("DELETE FROM passkey_resets WHERE expires_at < $1")
+        .bind(now())
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM invites WHERE expires_at < $1")
+        .bind(ts_in(-30 * 24 * 60))
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM caregiver_passes WHERE closed_at IS NOT NULL AND closed_at < $1")
+        .bind(ts_in(-30 * 24 * 60))
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM entity_status_history WHERE changed_at < $1")
+        .bind(ts_in(-audit_days * 24 * 60))
+        .execute(db)
+        .await?;
 
     if inactive_account_days >= 90 {
         let user_cutoff = ts_in(-inactive_account_days * 24 * 60);
@@ -899,7 +984,7 @@ pub async fn purge_orphan_files(db: &PgPool, upload_dir: &std::path::Path) -> an
                   OR sr.snapshot->'shares' @> jsonb_build_array(jsonb_build_object('proof_file_id', f.id))
            )
            AND NOT EXISTS (SELECT 1 FROM help_replies hr WHERE hr.file_id = f.id)
-           AND NOT EXISTS (SELECT 1 FROM reimbursements r WHERE r.receipt_file_id = f.id)
+           AND NOT EXISTS (SELECT 1 FROM reimbursements r WHERE r.receipt_file_id = f.id OR r.paid_proof_file_id = f.id)
            AND NOT EXISTS (
                SELECT 1 FROM guide_workflows gw
                WHERE gw.steps @> jsonb_build_array(jsonb_build_object('image_file_id', f.id))
@@ -932,7 +1017,7 @@ pub async fn purge_orphan_files(db: &PgPool, upload_dir: &std::path::Path) -> an
                       OR sr.snapshot->'shares' @> jsonb_build_array(jsonb_build_object('proof_file_id', f.id))
                )
                AND NOT EXISTS (SELECT 1 FROM help_replies hr WHERE hr.file_id = f.id)
-               AND NOT EXISTS (SELECT 1 FROM reimbursements r WHERE r.receipt_file_id = f.id)
+               AND NOT EXISTS (SELECT 1 FROM reimbursements r WHERE r.receipt_file_id = f.id OR r.paid_proof_file_id = f.id)
                AND NOT EXISTS (
                    SELECT 1 FROM guide_workflows gw
                    WHERE gw.steps @> jsonb_build_array(jsonb_build_object('image_file_id', f.id))

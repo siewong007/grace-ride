@@ -20,6 +20,7 @@ pub enum RidesError {
     StartTripFirst,
     PassengerAlreadyPickedUp,
     NoShowTooEarly,
+    RideStartTooEarly,
     InvalidLocation,
     MaxLiveDriversReached { live: i64, limit: i64 },
     RideStatusChanged,
@@ -112,6 +113,11 @@ pub fn render(lang: Lang, key: RidesError) -> String {
             lang,
             "接送时间未到，不能记录为未到场；请先开始行程并等候乘客",
             "Pickup time has not passed yet; start the trip and wait for the passenger before recording a no-show",
+        ),
+        RidesError::RideStartTooEarly => pair(
+            lang,
+            "该接送距出发超过 48 小时，暂不能提前开始行程。",
+            "This ride is more than 48 hours away and cannot be started yet.",
         ),
         RidesError::InvalidLocation => pair(lang, "位置无效", "Invalid location"),
         RidesError::MaxLiveDriversReached { live, limit } => match lang {

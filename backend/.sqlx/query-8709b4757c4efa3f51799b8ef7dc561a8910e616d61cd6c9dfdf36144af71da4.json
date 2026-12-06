@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ci.is_system AS item_system, ci.is_default AS cur_default, ci.is_active AS cur_active,\n                  ci.sort_order AS cur_sort, ci.metadata::text AS \"cur_meta!\",\n                  cg.allow_deactivate\n           FROM code_items ci\n           JOIN code_groups cg ON cg.group_key = ci.group_key\n           WHERE ci.group_key = $1 AND ci.code = $2\n           FOR UPDATE OF ci",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_system",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_items",
+            "name": "is_system"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "cur_default",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_items",
+            "name": "is_default"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cur_active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_items",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "cur_sort",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "code_items",
+            "name": "sort_order"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "cur_meta!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "allow_deactivate",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "code_groups",
+            "name": "allow_deactivate"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "8709b4757c4efa3f51799b8ef7dc561a8910e616d61cd6c9dfdf36144af71da4"
+}

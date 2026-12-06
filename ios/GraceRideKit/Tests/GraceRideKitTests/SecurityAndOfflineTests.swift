@@ -316,10 +316,10 @@ final class SecurityAndOfflineTests: XCTestCase {
         container.offlineCache.write(userId: 7, key: "rides_upcoming", value: ["ride-77"])
         OfflineSnapshotStore.save(store: store, userId: 7, rides: [ride])
 
-        var logoutBodyData: Data?
+        let logoutBodyData = LockedBox<Data?>(nil)
         MockURLProtocol.setHandler { req in
             if let body = req.httpBody {
-                logoutBodyData = body
+                logoutBodyData.withValue { $0 = body }
             } else if let stream = req.httpBodyStream {
                 stream.open()
                 var data = Data()
@@ -329,7 +329,7 @@ final class SecurityAndOfflineTests: XCTestCase {
                     if n > 0 { data.append(buf, count: n) } else { break }
                 }
                 stream.close()
-                logoutBodyData = data
+                logoutBodyData.withValue { $0 = data }
             }
             let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (resp, Data(#"{"ok":true}"#.utf8))
@@ -337,7 +337,7 @@ final class SecurityAndOfflineTests: XCTestCase {
         await container.auth.logout()
         try? await Task.sleep(nanoseconds: 50_000_000)
 
-        let bodyJson = logoutBodyData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let bodyJson = logoutBodyData.value.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         XCTAssertTrue(bodyJson.contains("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"))
         XCTAssertNil(container.auth.storedApnsToken())
         XCTAssertNil(container.offlineCache.read([String].self, userId: 7, key: "rides_upcoming"))

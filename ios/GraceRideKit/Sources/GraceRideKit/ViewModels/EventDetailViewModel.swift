@@ -6,8 +6,8 @@ import Observation
 public final class EventDetailViewModel {
     private let container: AppContainer
     public let eventId: Int64
-    nonisolated(unsafe) private var realtimeTask: Task<Void, Never>?
-    nonisolated(unsafe) private var networkTask: Task<Void, Never>?
+    private let realtimeTask = ManagedTask()
+    private let networkTask = ManagedTask()
 
     public private(set) var loading: Bool = true
     public private(set) var refreshing: Bool = false
@@ -22,29 +22,28 @@ public final class EventDetailViewModel {
     public private(set) var actionNotice: EventActionNotice?
     public private(set) var checkinResult: CheckinResp?
     public private(set) var scanMemberResult: ScanMemberResp?
+    public private(set) var signups: [EventSignupDto] = []
+    public private(set) var visitors: [VisitorPassDto] = []
+    public private(set) var checkinInfo: CheckinInfoDto?
+    public private(set) var lastVisitorURL: String?
 
     public init(container: AppContainer, eventId: Int64, startObservers: Bool = true) {
         self.container = container
         self.eventId = eventId
         if startObservers {
-            realtimeTask = Task { [weak self] in
+            realtimeTask.replace(Task { [weak self] in
                 let stream = container.realtimeStream.events()
                 for await ev in stream where ev != .resume {
                     await self?.refresh()
                 }
-            }
-            networkTask = Task { [weak self] in
+            })
+            networkTask.replace(Task { [weak self] in
                 let stream = container.networkMonitor.onlineStream()
                 for await online in stream where online {
                     await self?.refresh()
                 }
-            }
+            })
         }
-    }
-
-    deinit {
-        realtimeTask?.cancel()
-        networkTask?.cancel()
     }
 
     public func load() async {
@@ -216,5 +215,86 @@ public final class EventDetailViewModel {
         checkinResult = nil
         scanMemberResult = nil
         checkinError = nil
+    }
+
+    public func loadOrganizerExtras(event: EventItem) async {
+        if event.canSeeSignups || event.canManage {
+            if let rows = try? await container.api.eventSignups(id: eventId) {
+                signups = rows
+            }
+        }
+        if event.attendanceEnabled && (event.canManage || event.canSeeSignups) {
+            checkinInfo = try? await container.api.eventCheckinInfo(id: eventId)
+        }
+        if container.isFeatureEnabled("feature.visitor_passes") && (event.mySignup != nil || event.canManage) {
+            if let list = try? await container.api.eventVisitors(id: eventId) {
+                visitors = list
+            }
+        }
+    }
+
+    public func toggleAttendance(userId: Int64, attended: Bool) async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            _ = try await container.api.markAttendance(id: eventId, MarkAttendanceReq(userId: userId, attended: attended))
+            if let rows = try? await container.api.eventSignups(id: eventId) {
+                signups = rows
+            }
+        } catch let e as ApiException {
+            message = e.message
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    public func createVisitor(_ req: CreateVisitorPassReq) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            let res = try await container.api.createEventVisitor(id: eventId, req)
+            lastVisitorURL = res.url
+            visitors = (try? await container.api.eventVisitors(id: eventId)) ?? visitors
+            return true
+        } catch let e as ApiException {
+            message = e.message
+            return false
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
+    }
+
+    public func reissueVisitor(id: Int64) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let res = try await container.api.reissueVisitorPass(id: id)
+            lastVisitorURL = res.url
+            visitors = (try? await container.api.eventVisitors(id: eventId)) ?? visitors
+        } catch let e as ApiException {
+            message = e.message
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    public func revokeVisitor(id: Int64) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await container.api.revokeVisitorPass(id: id)
+            visitors = (try? await container.api.eventVisitors(id: eventId)) ?? visitors
+        } catch let e as ApiException {
+            message = e.message
+        } catch {
+            message = error.localizedDescription
+        }
     }
 }

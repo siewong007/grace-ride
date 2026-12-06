@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError, post, useApi } from '../../api';
 import { useAuth } from '../../auth';
+import { useFeatures } from '../../codes';
 import { canApprovePlan } from '../../perms';
 import {
   Button,
@@ -50,17 +51,22 @@ import {
 } from '../../components/ui';
 import PostEventReimbursementModal from '../../components/events/PostEventReimbursementModal';
 import { fmtDateTime, fmtTime, RIDE_STATUS, useFormatT } from '../../format';
-import { copyCanvasToClipboard, downloadDataUrl, renderPlanToCanvas, sanitizeFilename } from './planImageExport';
+import { copyCanvasToClipboard, downloadDataUrl, exportPlanAsPdf, renderPlanToCanvas, sanitizeFilename } from './planImageExport';
 import {
   applyLastTime,
   applyMatchReturnDrivers,
+  arrangePlanLocal,
   ArrangeResult,
+  ArrangeScenarioSummary,
+  ArrangeStrategy,
   changesOf,
+  compareArrangeScenariosLocal,
   Draft,
   draftEntries,
   DraftVisitorEntry,
   driverLoad,
   mergeEffectiveVisitors,
+  optimizeStopOrderLocal,
   Plan,
   PlanDraft,
   PlanRide,
@@ -84,6 +90,8 @@ export default function PlanTransport() {
   const toast = useToast();
   const confirm = useConfirm();
   const { can, me } = useAuth();
+  const { isEnabled } = useFeatures();
+  const allowAutoArrange = isEnabled('feature.auto_arrange');
   const canUpdate = can('admin_plan', 'update');
   const canEditRides = can('admin_rides', 'update');
   const { data, error, loading, reload } = useApi<Plan>(`/admin/events/${id}/plan`);
@@ -102,8 +110,12 @@ export default function PlanTransport() {
   const [reasons, setReasons] = useState<Record<number, Reason>>({});
   const [noRoom, setNoRoom] = useState<Set<number>>(new Set());
   const [arranging, setArranging] = useState(false);
+  const [arrangeStrategy, setArrangeStrategy] = useState<ArrangeStrategy>('balanced');
+  const [arrangeBaselineDraft, setArrangeBaselineDraft] = useState<Draft | null>(null);
+  const [scenarioSummaries, setScenarioSummaries] = useState<ArrangeScenarioSummary[] | null>(null);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [lastArrangeResult, setLastArrangeResult] = useState<ArrangeResult | null>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
   const [showPostEventReimb, setShowPostEventReimb] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -119,11 +131,51 @@ export default function PlanTransport() {
   const [visitorsExpanded, setVisitorsExpanded] = useState<boolean | null>(null);
   // Visitors are saved straight away in Live mode, or stored inside draftVisitors in Draft mode.
   const [visitors, setVisitors] = useState<PlanVisitor[] | null>(null);
+  const [carRoutes, setCarRoutes] = useState<Record<number, { names: string[]; mins: number }>>({});
+  useEffect(() => {
+    import('../../wasm/admin').then((m) => m.ensureAdminWasm()).catch(() => undefined);
+  }, []);
   const reloadVisitors = useCallback(() => {
     api<{ visitors: PlanVisitor[] }>(`/admin/events/${id}/plan/visitors`)
       .then((r) => setVisitors(r.visitors))
       .catch(() => undefined);
   }, [id]);
+
+  useEffect(() => {
+    if (!data) {
+      setCarRoutes({});
+      return;
+    }
+    let cancelled = false;
+    const computeRoutes = async () => {
+      const next: Record<number, { names: string[]; mins: number }> = {};
+      for (const driver of data.drivers) {
+        const assigned = data.rides.filter((r) => draft[r.id] === driver.id && r.point != null);
+        const legRides = assigned.some((r) => r.leg !== 'return')
+          ? assigned.filter((r) => r.leg !== 'return')
+          : assigned;
+        if (legRides.length < 2) continue;
+        try {
+          const opt = await optimizeStopOrderLocal({
+            points: legRides.map((r) => r.point!),
+            stops: legRides.map((_, idx) => idx),
+          });
+          if (cancelled) return;
+          next[driver.id] = {
+            names: opt.order.map((idx) => legRides[idx]?.passenger.name).filter((n): n is string => Boolean(n)),
+            mins: Math.max(1, Math.round(opt.total_seconds / 60)),
+          };
+        } catch {
+          // Skip preview if coordinates cannot be ordered locally
+        }
+      }
+      if (!cancelled) setCarRoutes(next);
+    };
+    void computeRoutes();
+    return () => {
+      cancelled = true;
+    };
+  }, [data, draft]);
 
   const allDrafts = useMemo<PlanDraft[]>(() => {
     if (data?.drafts && data.drafts.length > 0) return data.drafts;
@@ -201,7 +253,27 @@ export default function PlanTransport() {
     : true;
   const canEditBoard = canUpdate && !lockedByOther && draftStatusEditable;
 
-  // Visibility-aware 3-minute lock heartbeat while editing a locked draft version.
+  // Visibility-aware 3-minute lock heartbeat while editing a locked draft version,
+  // plus best-effort lock release when navigating away from the planning board.
+  const heldLockRef = useRef<{ eventId: string; draftId: number } | null>(null);
+  useEffect(() => {
+    if (id && activeDraft?.id != null && isMyLock) {
+      heldLockRef.current = { eventId: id, draftId: activeDraft.id };
+    } else {
+      heldLockRef.current = null;
+    }
+  }, [id, activeDraft?.id, isMyLock]);
+  useEffect(() => {
+    return () => {
+      const held = heldLockRef.current;
+      if (!held) return;
+      fetch(`/api/admin/events/${held.eventId}/plan/drafts/${held.draftId}/lock`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+  }, []);
   useEffect(() => {
     const lockedId = activeDraft?.id;
     if (!lockedId || !isMyLock || !id) return;
@@ -245,6 +317,7 @@ export default function PlanTransport() {
           ? (data.draft ?? null)
           : (allDrafts.find((d) => d.id === nextKey) ?? null);
       setSelectedDraftKey(nextKey);
+      setArrangeBaselineDraft(null);
       applySelectionToBoard(data, nextTarget);
       const nextParams = new URLSearchParams(searchParams);
       if (nextKey === 'live') nextParams.set('draft', 'live');
@@ -376,10 +449,20 @@ export default function PlanTransport() {
     if (!canEditBoard) return;
     setArranging(true);
     try {
-      const res = await post<ArrangeResult>(`/admin/events/${plan.event.id}/plan/arrange`, {
-        draft: draftEntries(plan, draft),
-      });
+      let res: ArrangeResult;
+      try {
+        res = await arrangePlanLocal(plan, draft, activeVisitorsForLoad, arrangeStrategy);
+        compareArrangeScenariosLocal(plan, draft, activeVisitorsForLoad)
+          .then(setScenarioSummaries)
+          .catch(() => setScenarioSummaries(null));
+      } catch {
+        setScenarioSummaries(null);
+        res = await post<ArrangeResult>(`/admin/events/${plan.event.id}/plan/arrange`, {
+          draft: draftEntries(plan, draft),
+        });
+      }
       setLastArrangeResult(res);
+      setArrangeBaselineDraft(draft);
       if (res.placed.length > 0) {
         ensureLock();
         setUndoStack((s) => [...s.slice(-24), draft]);
@@ -394,6 +477,35 @@ export default function PlanTransport() {
       if (res.placed.length > 0 || res.unplaced.length > 0) {
         setDiagnosisOpen(true);
       }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setArranging(false);
+    }
+  };
+
+  const applyScenarioStrategy = async (strategy: ArrangeStrategy) => {
+    if (!canEditBoard) return;
+    setArrangeStrategy(strategy);
+    setArranging(true);
+    try {
+      const baseDraft = arrangeBaselineDraft ?? draft;
+      const res = await arrangePlanLocal(plan, baseDraft, activeVisitorsForLoad, strategy);
+      setLastArrangeResult(res);
+      if (res.placed.length > 0) {
+        ensureLock();
+      }
+      setUndoStack((s) => [...s.slice(-24), draft]);
+      setDraft({ ...baseDraft, ...Object.fromEntries(res.placed.map((p) => [p.ride_id, p.driver_id])) });
+      setReasons(Object.fromEntries(res.placed.map((p) => [p.ride_id, p])));
+      setNoRoom(new Set(res.unplaced));
+      const strategyLabel =
+        strategy === 'min_cars'
+          ? t('arrangeStrategyMinCars')
+          : strategy === 'min_detour'
+            ? t('arrangeStrategyMinDetour')
+            : t('arrangeStrategyBalanced');
+      toast.success(t('arrangeScenarioApplied', { strategy: strategyLabel, placed: res.placed.length }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -428,6 +540,7 @@ export default function PlanTransport() {
 
   const resetAll = () => {
     if (!canEditBoard) return;
+    setArrangeBaselineDraft(null);
     setUndoStack((s) => [...s.slice(-24), draft]);
     setDraft(savedDraft(plan));
     if (activeDraft) setDraftVisitors([]);
@@ -542,7 +655,7 @@ export default function PlanTransport() {
     if (!ok) return;
     setBusy(true);
     try {
-      if (activeDraft?.id != null && visitorsDirty) {
+      if (activeDraft?.id != null && dirty) {
         await api(`/admin/events/${plan.event.id}/plan/drafts/${activeDraft.id}`, {
           method: 'PUT',
           body: {
@@ -721,7 +834,7 @@ export default function PlanTransport() {
         t: (k, o) => String(t(k as never, o as never)),
         formatT: (k, o) => String(ft(k as never, o as never)),
         scale: 2,
-        isApproved: plan.draft?.status === 'approved' || (!dirty && plan.event.status === 'confirmed'),
+        isApproved: (activeDraft ? activeDraft.status === 'approved' : plan.draft?.status === 'approved') || (!dirty && plan.event.status === 'confirmed'),
       });
       const url = canvas.toDataURL('image/png');
       setPreviewDataUrl(url);
@@ -739,6 +852,24 @@ export default function PlanTransport() {
     downloadDataUrl(previewDataUrl, filename);
   };
 
+  const handleDownloadPdf = async () => {
+    setPdfExporting(true);
+    try {
+      await exportPlanAsPdf({
+        plan,
+        draft,
+        t: (k, o) => String(t(k as never, o as never)),
+        formatT: (k, o) => String(ft(k as never, o as never)),
+        scale: 2,
+        isApproved: (activeDraft ? activeDraft.status === 'approved' : plan.draft?.status === 'approved') || (!dirty && plan.event.status === 'confirmed'),
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPdfExporting(false);
+    }
+  };
+
   const handleCopyImage = async () => {
     if (!previewDataUrl) return;
     try {
@@ -748,7 +879,7 @@ export default function PlanTransport() {
         t: (k, o) => String(t(k as never, o as never)),
         formatT: (k, o) => String(ft(k as never, o as never)),
         scale: 2,
-        isApproved: plan.draft?.status === 'approved' || (!dirty && plan.event.status === 'confirmed'),
+        isApproved: (activeDraft ? activeDraft.status === 'approved' : plan.draft?.status === 'approved') || (!dirty && plan.event.status === 'confirmed'),
       });
       const success = await copyCanvasToClipboard(canvas);
       if (success) {
@@ -949,15 +1080,31 @@ export default function PlanTransport() {
               <div className="btn-row">
                 {canUpdate && (
                   <>
-                    <Button
-                      variant="secondary"
-                      icon={<Sparkles size={16} />}
-                      onClick={autoArrange}
-                      loading={arranging}
-                      disabled={!canEditBoard || unassigned.length === 0 || arranging}
-                    >
-                      {t('autoArrange')}
-                    </Button>
+                    {allowAutoArrange && (
+                      <>
+                        <select
+                          className="input"
+                          aria-label={t('arrangeStrategyLabel')}
+                          value={arrangeStrategy}
+                          onChange={(e) => setArrangeStrategy(e.target.value as ArrangeStrategy)}
+                          disabled={!canEditBoard || arranging}
+                          style={{ width: 'auto' }}
+                        >
+                          <option value="balanced">{t('arrangeStrategyBalanced')}</option>
+                          <option value="min_cars">{t('arrangeStrategyMinCars')}</option>
+                          <option value="min_detour">{t('arrangeStrategyMinDetour')}</option>
+                        </select>
+                        <Button
+                          variant="secondary"
+                          icon={<Sparkles size={16} />}
+                          onClick={autoArrange}
+                          loading={arranging}
+                          disabled={!canEditBoard || unassigned.length === 0 || arranging}
+                        >
+                          {t('autoArrange')}
+                        </Button>
+                      </>
+                    )}
                     <Button variant="secondary" icon={<Save size={16} />} onClick={saveDraft} disabled={!canEditBoard || busy} loading={busy}>
                       {t('saveDraft')}
                     </Button>
@@ -1179,6 +1326,11 @@ export default function PlanTransport() {
                       <SeatBar used={load.seats} cap={d.cap} over={load.over} label={t('seats', { used: load.seats, cap: d.cap })} />
                     </div>
                     {d.other_seats > 0 && <p className="plan-note">{t('otherRides', { count: d.other_seats })}</p>}
+                    {carRoutes[d.id] && (
+                      <p className="plan-note" title={carRoutes[d.id].names.join(' → ')}>
+                        {t('routeOrderPreview', { count: carRoutes[d.id].names.length, mins: carRoutes[d.id].mins })}
+                      </p>
+                    )}
                     {load.over && <p className="plan-note is-bad">{t('overLimit')}</p>}
                     <div className="plan-driver-rides">
                       {mine.length === 0 && carVisitors.length === 0 ? <p className="plan-drop-hint">{t('dropHere')}</p> : mine.map(card)}
@@ -1306,13 +1458,22 @@ export default function PlanTransport() {
               />
             </div>
             <div className="row wrap between gap-sm">
-              <div className="row gap-xs">
+              <div className="row wrap gap-xs">
                 <Button
                   variant="primary"
                   icon={<Download size={16} />}
                   onClick={handleDownloadImage}
                 >
                   {t('downloadImage')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<Download size={16} />}
+                  onClick={handleDownloadPdf}
+                  loading={pdfExporting}
+                  disabled={pdfExporting}
+                >
+                  {t('downloadPdf')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -1407,7 +1568,10 @@ export default function PlanTransport() {
           reasons={reasons}
           noRoom={noRoom}
           lastResult={lastArrangeResult}
+          scenarios={scenarioSummaries}
+          activeStrategy={arrangeStrategy}
           canUpdate={canEditBoard}
+          onApplyScenario={canEditBoard ? applyScenarioStrategy : undefined}
           onAssign={(rideId, driverId) => {
             ensureLock();
             setUndoStack((s) => [...s.slice(-24), draft]);
@@ -1536,7 +1700,10 @@ function DiagnosisDrawerModal({
   reasons,
   noRoom,
   lastResult,
+  scenarios,
+  activeStrategy,
   canUpdate,
+  onApplyScenario,
   onAssign,
   onClose,
 }: {
@@ -1545,7 +1712,10 @@ function DiagnosisDrawerModal({
   reasons: Record<number, Reason>;
   noRoom: Set<number>;
   lastResult?: ArrangeResult | null;
+  scenarios?: ArrangeScenarioSummary[] | null;
+  activeStrategy?: ArrangeStrategy;
   canUpdate: boolean;
+  onApplyScenario?: (strategy: ArrangeStrategy) => void;
   onAssign: (rideId: number, driverId: number | null) => void;
   onClose: () => void;
 }) {
@@ -1572,6 +1742,45 @@ function DiagnosisDrawerModal({
         <p className="muted small">{t('diagnosisDesc')}</p>
         {lastResult && lastResult.approximate > 0 && (
           <Pill tone="info">{t('autoArrangeApprox', { count: lastResult.approximate })}</Pill>
+        )}
+        {scenarios && scenarios.length > 0 && (
+          <div className="row wrap gap-xs" aria-label={t('arrangeStrategyLabel')}>
+            {scenarios.map((s) => {
+              const label =
+                s.strategy === 'min_cars'
+                  ? t('arrangeStrategyMinCars')
+                  : s.strategy === 'min_detour'
+                    ? t('arrangeStrategyMinDetour')
+                    : t('arrangeStrategyBalanced');
+              const summary = t('arrangeScenarioSummary', {
+                cars: s.cars_used,
+                placed: s.placed_count,
+                km: s.estimated_detour_km.toFixed(1),
+              });
+              const pill = (
+                <Pill tone={s.strategy === activeStrategy ? 'success' : 'info'}>
+                  {label}
+                  {' · '}
+                  {summary}
+                </Pill>
+              );
+              return onApplyScenario ? (
+                <button
+                  key={s.strategy}
+                  type="button"
+                  title={t('arrangeScenarioApplyHint')}
+                  aria-label={`${label} · ${summary}`}
+                  aria-pressed={s.strategy === activeStrategy}
+                  style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
+                  onClick={() => onApplyScenario(s.strategy)}
+                >
+                  {pill}
+                </button>
+              ) : (
+                <span key={s.strategy}>{pill}</span>
+              );
+            })}
+          </div>
         )}
 
         {/* Top metrics summary */}

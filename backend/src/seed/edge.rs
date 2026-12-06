@@ -1,9 +1,10 @@
 use chrono::{Duration, NaiveDate, Weekday};
 use sqlx::PgPool;
+use std::path::Path;
 
 use super::bootstrap::insert_reference_data;
 use super::helpers::{
-    ensure_demo_batches, insert_member, next_weekday, sync_identity_sequences, Rng,
+    ensure_demo_batches, insert_member, next_weekday, sync_identity_sequences, Rng, MINIMAL_PNG,
 };
 use super::{DEMO_PASSWORD, EDGE_BATCH, SIMULATED_TOTP_SECRET};
 use crate::routes::auth::hash_password;
@@ -28,6 +29,12 @@ use crate::util::{now, today_local};
 ///   edgedisabled@example.org (disabled member)
 ///   edgeen@example.org      (lang='en', terms not accepted)
 pub async fn seed_edge(db: &PgPool) -> anyhow::Result<()> {
+    seed_edge_with_uploads(db, None).await
+}
+
+/// Like [`seed_edge`], and when `uploads_dir` is provided, writes minimal PNG artifacts
+/// for all seeded edge `files` rows so `/api/files/{id}` downloads succeed end-to-end.
+pub async fn seed_edge_with_uploads(db: &PgPool, uploads_dir: Option<&Path>) -> anyhow::Result<()> {
     insert_reference_data(db).await?;
     ensure_demo_batches(db).await?;
     let pw = hash_password(DEMO_PASSWORD).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -861,6 +868,9 @@ pub async fn seed_edge(db: &PgPool) -> anyhow::Result<()> {
     }
 
     // --- files used as reimbursement / settlement receipts ---
+    if let Some(dir) = uploads_dir {
+        std::fs::create_dir_all(dir)?;
+    }
     let edge_files = [
         (
             20001i64,
@@ -912,16 +922,23 @@ pub async fn seed_edge(db: &PgPool) -> anyhow::Result<()> {
         ),
     ];
     for (id, owner_id, stored_name, mime, original_name, size) in edge_files {
+        let actual_size = if let Some(dir) = uploads_dir {
+            std::fs::write(dir.join(stored_name), MINIMAL_PNG)?;
+            MINIMAL_PNG.len() as i64
+        } else {
+            size
+        };
         sqlx::query(
             "INSERT INTO files (id, owner_id, stored_name, mime, original_name, size, demo_batch, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING",
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (id) DO UPDATE SET stored_name=EXCLUDED.stored_name, size=EXCLUDED.size",
         )
         .bind(id)
         .bind(owner_id)
         .bind(stored_name)
         .bind(mime)
         .bind(original_name)
-        .bind(size)
+        .bind(actual_size)
         .bind(EDGE_BATCH)
         .bind(&now)
         .execute(db)

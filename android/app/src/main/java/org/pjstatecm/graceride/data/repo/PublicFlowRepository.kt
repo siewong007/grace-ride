@@ -7,6 +7,9 @@ import org.pjstatecm.graceride.data.api.InviteAcceptReq
 import org.pjstatecm.graceride.data.api.InvitePreviewDto
 import org.pjstatecm.graceride.data.api.LicensePackageDto
 import org.pjstatecm.graceride.data.api.OkResponse
+import org.pjstatecm.graceride.data.api.PasskeyResetFinishReq
+import org.pjstatecm.graceride.data.api.PasskeyResetStartReq
+import org.pjstatecm.graceride.data.api.PasskeyStart
 import org.pjstatecm.graceride.data.api.ReadinessReq
 import org.pjstatecm.graceride.data.api.RecoveryRequestIn
 import org.pjstatecm.graceride.data.api.RideLocationDto
@@ -14,6 +17,7 @@ import org.pjstatecm.graceride.data.api.TurnstileConfigDto
 import org.pjstatecm.graceride.data.api.VisitClaimReq
 import org.pjstatecm.graceride.data.api.VisitPreviewDto
 import org.pjstatecm.graceride.data.api.VisitRideDto
+import org.pjstatecm.graceride.data.api.apiJson
 import org.pjstatecm.graceride.data.api.publicApiCall
 
 /**
@@ -68,4 +72,18 @@ class PublicFlowRepository(private val apiProvider: ApiProvider) {
 
     suspend fun thirdPartyLicenses(): List<LicensePackageDto> =
         publicApiCall { api.thirdPartyLicenses() }
+
+    suspend fun passkeyResetStart(token: String): PasskeyStart =
+        publicApiCall { api.passkeyResetStart(PasskeyResetStartReq(token = token)) }
+
+    suspend fun passkeyResetFinish(challengeId: String, token: String, credentialJson: String): OkResponse =
+        publicApiCall {
+            api.passkeyResetFinish(
+                PasskeyResetFinishReq(
+                    challenge_id = challengeId,
+                    token = token,
+                    credential = apiJson.parseToJsonElement(credentialJson),
+                ),
+            )
+        }
 }

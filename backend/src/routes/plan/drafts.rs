@@ -51,7 +51,7 @@ pub(super) struct DraftRow {
 }
 
 pub(super) const DRAFT_SELECT: &str =
-    "SELECT d.id, d.event_id, d.version, d.label, d.status, d.assignments, d.visitors,
+    "SELECT d.id, d.event_id, d.version, d.label, d.status, d.assignments::text AS assignments, d.visitors::text AS visitors,
         d.created_by, u0.name AS created_by_name,
         d.updated_by, u1.name AS updated_by_name,
         d.submitted_by, u2.name AS submitted_by_name, d.submitted_at,
@@ -420,20 +420,23 @@ pub(super) async fn create_draft(
     .await?;
     let next_version = max_ver + 1;
 
-    let (cloned_assignments, cloned_visitors): (Option<String>, Option<String>) =
-        if let Some(src_id) = req.clone_from_draft_id {
-            let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT assignments, visitors FROM event_plan_drafts WHERE id = $1 AND event_id = $2",
+    let (cloned_assignments, cloned_visitors): (Option<String>, Option<String>) = if let Some(
+        src_id,
+    ) =
+        req.clone_from_draft_id
+    {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT assignments::text, visitors::text FROM event_plan_drafts WHERE id = $1 AND event_id = $2",
         )
         .bind(src_id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-            let (a, v) = row.ok_or_else(|| bad(u.lang, ErrorKey::PlanDraftNotFound))?;
-            (Some(a), Some(v))
-        } else {
-            (None, None)
-        };
+        let (a, v) = row.ok_or_else(|| bad(u.lang, ErrorKey::PlanDraftNotFound))?;
+        (Some(a), Some(v))
+    } else {
+        (None, None)
+    };
 
     let assignments_json = if let Some(a) = &req.assignments {
         serde_json::to_string(a).unwrap_or_else(|_| "[]".to_string())
@@ -468,7 +471,7 @@ pub(super) async fn create_draft(
              created_by, updated_by, locked_by, locked_at, lock_expires_at,
              created_at, updated_at
          )
-         VALUES ($1, $2, $3, 'draft', $4, $5, $6, $6, $6, $7, $8, $7, $7)
+         VALUES ($1, $2, $3, 'draft', $4::jsonb, $5::jsonb, $6, $6, $6, $7, $8, $7, $7)
          RETURNING id",
     )
     .bind(id)
@@ -547,7 +550,7 @@ pub(super) async fn update_draft(
         Option<String>,
         Option<String>,
     )> = sqlx::query_as(
-        "SELECT d.status, d.label, d.assignments, d.visitors,
+        "SELECT d.status, d.label, d.assignments::text, d.visitors::text,
                     d.locked_by, u.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users u ON u.id = d.locked_by
@@ -587,7 +590,7 @@ pub(super) async fn update_draft(
 
     sqlx::query(
         "UPDATE event_plan_drafts
-         SET label = $1, assignments = $2, visitors = $3,
+         SET label = $1, assignments = $2::jsonb, visitors = $3::jsonb,
              updated_by = $4, updated_at = $5,
              locked_by = $4, locked_at = $5, lock_expires_at = $6
          WHERE id = $7 AND event_id = $8",
@@ -868,7 +871,7 @@ pub(super) async fn save_draft(
         Option<String>,
     )> = if let Some(did) = req.draft_id {
         sqlx::query_as(
-            "SELECT d.id, d.status, d.label, d.visitors, d.locked_by, u.name, d.lock_expires_at
+            "SELECT d.id, d.status, d.label, d.visitors::text, d.locked_by, u.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users u ON u.id = d.locked_by
              WHERE d.id = $1 AND d.event_id = $2
@@ -882,7 +885,7 @@ pub(super) async fn save_draft(
         .map(Some)?
     } else {
         sqlx::query_as(
-            "SELECT d.id, d.status, d.label, d.visitors, d.locked_by, u.name, d.lock_expires_at
+            "SELECT d.id, d.status, d.label, d.visitors::text, d.locked_by, u.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users u ON u.id = d.locked_by
              WHERE d.event_id = $1 AND d.status IN ('draft', 'returned')
@@ -922,7 +925,7 @@ pub(super) async fn save_draft(
         let next_visitors = visitors_opt.unwrap_or(cur_visitors);
         sqlx::query(
             "UPDATE event_plan_drafts
-             SET status = $1, label = $2, assignments = $3, visitors = $4,
+             SET status = $1, label = $2, assignments = $3::jsonb, visitors = $4::jsonb,
                  updated_by = $5, updated_at = $6,
                  locked_by = $5, locked_at = $6, lock_expires_at = $7
              WHERE id = $8 AND event_id = $9",
@@ -955,7 +958,7 @@ pub(super) async fn save_draft(
                  created_by, updated_by, locked_by, locked_at, lock_expires_at,
                  created_at, updated_at
              )
-             VALUES ($1, $2, $3, 'draft', $4, $5, $6, $6, $6, $7, $8, $7, $7)
+             VALUES ($1, $2, $3, 'draft', $4::jsonb, $5::jsonb, $6, $6, $6, $7, $8, $7, $7)
              RETURNING id",
         )
         .bind(id)
@@ -1048,7 +1051,7 @@ pub(super) async fn request_approval(
         Option<String>,
     )> = if let Some(did) = req.draft_id {
         sqlx::query_as(
-            "SELECT d.id, d.status, d.label, d.assignments, d.visitors,
+            "SELECT d.id, d.status, d.label, d.assignments::text, d.visitors::text,
                     d.locked_by, u.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users u ON u.id = d.locked_by
@@ -1063,7 +1066,7 @@ pub(super) async fn request_approval(
         .map(Some)?
     } else {
         sqlx::query_as(
-            "SELECT d.id, d.status, d.label, d.assignments, d.visitors,
+            "SELECT d.id, d.status, d.label, d.assignments::text, d.visitors::text,
                     d.locked_by, u.name, d.lock_expires_at
              FROM event_plan_drafts d
              LEFT JOIN users u ON u.id = d.locked_by
@@ -1105,8 +1108,8 @@ pub(super) async fn request_approval(
             "UPDATE event_plan_drafts
              SET status = 'pending_approval',
                  label = $1,
-                 assignments = $2,
-                 visitors = $3,
+                 assignments = $2::jsonb,
+                 visitors = $3::jsonb,
                  submitted_by = $4,
                  submitted_at = $5,
                  updated_by = $4,
@@ -1142,7 +1145,7 @@ pub(super) async fn request_approval(
                  created_by, updated_by, submitted_by, submitted_at,
                  created_at, updated_at
              )
-             VALUES ($1, $2, $3, 'pending_approval', $4, $5, $6, $6, $6, $7, $7, $7)
+             VALUES ($1, $2, $3, 'pending_approval', $4::jsonb, $5::jsonb, $6, $6, $6, $7, $7, $7)
              RETURNING id",
         )
         .bind(id)

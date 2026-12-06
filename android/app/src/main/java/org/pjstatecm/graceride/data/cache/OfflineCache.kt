@@ -153,10 +153,8 @@ class OfflineCache(
 
         val plain = try {
             String(unseal(filename, sealed), Charsets.UTF_8)
-        } catch (e: Exception) {
-            if (e is GeneralSecurityException || e is ProviderException) {
-                resetCorruptKey()
-            }
+        } catch (_: Exception) {
+            // Evict only the corrupt file rather than resetting the keystore key for all cached entries.
             memory.remove(filename)
             cacheDir?.let { dir ->
                 synchronized(fileLock) {

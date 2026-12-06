@@ -7,24 +7,6 @@ import {
   formatInclusivePeriodEnd,
 } from './reportExport';
 
-vi.mock('jspdf', () => ({
-  default: class {
-    setFont() {}
-    setFontSize() {}
-    splitTextToSize(s: string) {
-      return [s];
-    }
-    getTextWidth() {
-      return 10;
-    }
-    text() {}
-    setFillColor() {}
-    rect() {}
-    addPage() {}
-    save() {}
-  },
-}));
-
 describe('reportExport helpers', () => {
   it('neutralizes formula-injection prefixes and escapes commas/quotes', () => {
     expect(escapeCsv('=SUM(A1:A2)')).toBe("'=SUM(A1:A2)");
@@ -62,6 +44,14 @@ describe('reportExport helpers', () => {
   });
 
   it('exports multi-section PDFs without throwing', async () => {
+    let capturedBlob: Blob | null = null;
+    window.URL.createObjectURL = vi.fn((b: Blob) => {
+      capturedBlob = b;
+      return 'blob:test';
+    });
+    window.URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
     await expect(
       exportReportPdf({
         fileBase: 'pdf-test',
@@ -75,6 +65,12 @@ describe('reportExport helpers', () => {
         ],
       }),
     ).resolves.toBeUndefined();
+
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(capturedBlob).not.toBeNull();
+    const text = new TextDecoder('latin1').decode(new Uint8Array(await capturedBlob!.arrayBuffer()));
+    expect(text.startsWith('%PDF-1.')).toBe(true);
+    clickSpy.mockRestore();
   });
 
   it('converts half-open month boundaries to inclusive dates while preserving inclusive dates', () => {

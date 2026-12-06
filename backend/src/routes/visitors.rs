@@ -210,22 +210,28 @@ pub async fn event_moved(db: &PgPool, event_id: i64, starts_at: &str) -> AppResu
         return Ok(());
     }
     let mut pass_ids = Vec::with_capacity(open.len());
+    let mut froms = Vec::with_capacity(open.len());
     let mut untils = Vec::with_capacity(open.len());
+    let n = now();
     for (pass, pickup) in open {
+        let opens = shift(&pickup, -OPENS_BEFORE_HOURS);
+        let valid_from = if opens < n { n.clone() } else { opens };
         let latest = if pickup.as_str() > starts_at {
             pickup
         } else {
             starts_at.to_string()
         };
         pass_ids.push(pass);
+        froms.push(valid_from);
         untils.push(shift(&latest, CLOSES_AFTER_HOURS));
     }
     sqlx::query(
-        "UPDATE visitor_passes vp SET valid_until = u.until
-         FROM UNNEST($1::BIGINT[], $2::TEXT[]) AS u(id, until)
+        "UPDATE visitor_passes vp SET valid_from = u.vfrom, valid_until = u.until
+         FROM UNNEST($1::BIGINT[], $2::TEXT[], $3::TEXT[]) AS u(id, vfrom, until)
          WHERE vp.id = u.id",
     )
     .bind(&pass_ids)
+    .bind(&froms)
     .bind(&untils)
     .execute(db)
     .await?;
@@ -566,6 +572,13 @@ async fn create_pass(
     Path(event_id): Path<i64>,
     Json(req): Json<InviteIn>,
 ) -> AppResult<Json<Value>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.visitor_passes", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     require(&u, Page::Rides, Act::Create)?;
     if !can_see_event(&st, &u, event_id).await? {
         return Err(forbidden(u.lang, ErrorKey::CannotViewEvent));
@@ -638,10 +651,12 @@ async fn create_pass(
     };
     let valid_until = shift(&latest, CLOSES_AFTER_HOURS);
 
-    let (assistance, notes) = crate::routes::rides::normalize_assistance(
+    let (assistance, notes) = crate::routes::rides::resolve_assistance(
+        &st,
         req.assistance.as_deref().unwrap_or_default(),
         req.notes.as_deref().unwrap_or_default(),
-    );
+    )
+    .await;
     let mut tx = st.db.begin().await?;
     let tx_ev_status: Option<String> =
         sqlx::query_scalar("SELECT status FROM events WHERE id=$1 FOR SHARE")
@@ -860,6 +875,13 @@ async fn reissue(
     u: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
+    if !st
+        .codes
+        .is_feature_enabled("feature.visitor_passes", &u.group_scope)
+        .await
+    {
+        return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
+    }
     let old = managed_pass(&st, &u, id).await?;
     // Closing the old link and making the new one is one step, and only the first of two
     // quick presses gets to close it, so there is never more than one working link.

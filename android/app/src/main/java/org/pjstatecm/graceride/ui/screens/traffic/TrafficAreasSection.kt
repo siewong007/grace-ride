@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,10 +49,12 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -600,6 +603,7 @@ private fun AreaFaresPane(
     var parseError by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     var importStatusBanner by remember { mutableStateOf<String?>(null) }
+    var matrixMode by remember { mutableStateOf(false) }
     val view = LocalView.current
 
     val canUpdateFares = me?.can("admin_fares", "update") == true
@@ -818,6 +822,17 @@ private fun AreaFaresPane(
                             Text(stringResource(R.string.traffic_fare_import_action))
                         }
                     }
+                    if (state.areas.isNotEmpty()) {
+                        OutlinedButton(onClick = { matrixMode = !matrixMode }) {
+                            Icon(
+                                if (matrixMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(Spacing.xxs))
+                            Text(stringResource(if (matrixMode) R.string.traffic_fare_view_list else R.string.traffic_fare_view_matrix))
+                        }
+                    }
                 }
             }
 
@@ -841,7 +856,87 @@ private fun AreaFaresPane(
                 }
             }
 
-            if (filteredFares.isEmpty()) {
+            if (matrixMode && state.areas.isNotEmpty()) {
+                item {
+                    val activeAreas = remember(state.areas) { state.areas.filter { it.active } }
+                    val fareLookup = remember(state.areaFares) {
+                        buildMap {
+                            state.areaFares.forEach { f ->
+                                val a = minOf(f.areaA.id, f.areaB.id)
+                                val b = maxOf(f.areaA.id, f.areaB.id)
+                                put(a to b, f)
+                            }
+                        }
+                    }
+                    val hScroll = rememberScrollState()
+                    OutlinedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(hScroll)
+                                .padding(Spacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.width(104.dp))
+                                activeAreas.forEach { col ->
+                                    Text(
+                                        col.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(78.dp).padding(4.dp),
+                                    )
+                                }
+                            }
+                            activeAreas.forEach { rowArea ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        rowArea.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(104.dp).padding(end = 4.dp),
+                                    )
+                                    activeAreas.forEach { colArea ->
+                                        val key = minOf(rowArea.id, colArea.id) to maxOf(rowArea.id, colArea.id)
+                                        val existing = fareLookup[key]
+                                        Surface(
+                                            onClick = {
+                                                if (canUpdateFares) {
+                                                    isEditingFare = existing != null
+                                                    areaAId = rowArea.id
+                                                    areaBId = colArea.id
+                                                    amountText = existing?.let { Money.plainDecimal(it.amountCents) }.orEmpty()
+                                                    showEditDialog = true
+                                                }
+                                            },
+                                            enabled = canUpdateFares,
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (existing != null) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            modifier = Modifier.width(78.dp).height(38.dp),
+                                        ) {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    existing?.let { Money.plainDecimal(it.amountCents) } ?: "—",
+                                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (filteredFares.isEmpty()) {
                 item {
                     EmptyView(text = stringResource(R.string.traffic_fare_empty))
                 }

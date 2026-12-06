@@ -4,7 +4,7 @@
 mod common;
 use common::schema;
 
-use crate::common::upload_png;
+use crate::common::{upload_png, valid_png_bytes};
 use axum::{
     body::Body,
     http::{header, HeaderMap, Method, Request, StatusCode},
@@ -1088,8 +1088,7 @@ async fn uploads_are_sniffed_and_access_controlled() {
     let r = upload(&app, &owner, "image/png", b"<script>alert(1)</script>").await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    png.extend_from_slice(&[0u8; 32]);
+    let png = valid_png_bytes(None);
     let r = upload(&app, &owner, "application/octet-stream", &png).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     assert_eq!(r.json["mime"], "image/png");
@@ -2247,8 +2246,7 @@ async fn reimbursement_flow_claim_approve_pay() {
     let transport = login(&st, "transport@example.org").await;
     let finance = login(&st, "finance@example.org").await;
 
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    png.extend_from_slice(&[0u8; 32]);
+    let png = valid_png_bytes(None);
     let boundary = "XgrBOUNDARY";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"r.png\"\r\nContent-Type: image/png\r\n\r\n"

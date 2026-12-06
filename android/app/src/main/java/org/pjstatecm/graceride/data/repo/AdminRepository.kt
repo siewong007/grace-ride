@@ -2,7 +2,14 @@ package org.pjstatecm.graceride.data.repo
 
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import org.pjstatecm.graceride.data.api.AdminCodeGroupDto
+import org.pjstatecm.graceride.data.api.AdminCodesRespDto
+import org.pjstatecm.graceride.data.api.AdminCreateCodeItemReq
 import org.pjstatecm.graceride.data.api.AdminDashboardStatsDto
+import org.pjstatecm.graceride.data.api.AdminFeatureFlagDto
+import org.pjstatecm.graceride.data.api.AdminFeaturesRespDto
+import org.pjstatecm.graceride.data.api.AdminUpdateCodeItemReq
+import org.pjstatecm.graceride.data.api.UpdateFeatureFlagReq
 import org.pjstatecm.graceride.data.api.AdminInviteDto
 import org.pjstatecm.graceride.data.api.AdminRolesRespDto
 import org.pjstatecm.graceride.data.api.AdminUsersPageDto
@@ -193,4 +200,25 @@ class AdminRepository(
 
     suspend fun setGroupMembers(id: Long, userIds: List<Long>): Result<Unit> =
         runSuspendCatching { apiCall(bus) { api.setGroupMembers(id, GroupMembersReq(userIds)) }; Unit }
+
+    suspend fun adminCodes(): Result<AdminCodesRespDto> =
+        runSuspendCatching { apiCall(bus) { api.adminCodes() } }
+
+    suspend fun createAdminCode(groupKey: String, req: AdminCreateCodeItemReq): Result<Unit> =
+        runSuspendCatching { apiCall(bus) { api.adminCreateCode(groupKey, req) }; Unit }
+
+    suspend fun updateAdminCode(groupKey: String, code: String, req: AdminUpdateCodeItemReq): Result<Unit> =
+        runSuspendCatching { apiCall(bus) { api.adminUpdateCode(groupKey, code, req) }; Unit }
+
+    suspend fun deleteAdminCode(groupKey: String, code: String): Result<Unit> =
+        runSuspendCatching { apiCall(bus) { api.adminDeleteCode(groupKey, code) }; Unit }
+
+    suspend fun adminFeatures(): Result<AdminFeaturesRespDto> =
+        runSuspendCatching { apiCall(bus) { api.adminFeatures() } }
+
+    suspend fun updateAdminFeature(flagKey: String, enabled: Boolean, rolloutGroupIds: List<Long>? = null): Result<Unit> =
+        runSuspendCatching {
+            apiCall(bus) { api.adminUpdateFeature(flagKey, UpdateFeatureFlagReq(enabled, rolloutGroupIds)) }
+            Unit
+        }
 }

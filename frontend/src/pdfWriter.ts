@@ -1,11 +1,14 @@
 /**
  * One small drawing surface for the app's PDF exports (A4, millimetres).
  *
- * jsPDF's built-in fonts only know Latin letters, so Chinese would come out as garbage. When
- * any text is not Latin the pages are drawn on a canvas instead, using the device's own fonts,
- * and placed in the PDF as images (the text is then not selectable, but it is right). Latin-only
- * exports keep real, selectable PDF text. Callers lay out the page the same way for both.
+ * PDF Base-14 fonts (Helvetica) only support WinAnsi/CP1252 characters, so CJK text would
+ * render as `?`. When any text is outside WinAnsi the pages are rasterized onto a 200 DPI
+ * canvas using the device's own system fonts and embedded into an A4 PDF container via WASM
+ * (`DCTDecode`). WinAnsi-only exports keep selectable vector PDF text and compressed FlateDecode
+ * content streams. Callers use the exact same layout API for both modes.
  */
+import { triggerBlobDownload } from './lib/download';
+import { ensureAdminWasm, runBuildJpegPdfWasmAsync, runBuildVectorPdfWasmAsync } from './wasm/admin';
 
 export interface TextOptions {
   /** Point size; defaults to 11. */
@@ -28,6 +31,7 @@ export interface PdfWriter {
   band(x: number, y: number, w: number, h: number): void;
   addPage(): void;
   save(filename: string): void;
+  saveAsync(filename: string): Promise<void>;
 }
 
 const PAGE_W = 210;
@@ -52,46 +56,93 @@ export function isLatin(s: string): boolean {
   return true;
 }
 
-export async function createPdfWriter(texts: string[]): Promise<PdfWriter> {
-  const { default: jsPDF } = await import('jspdf');
-  return texts.every(isLatin) ? vectorWriter(new jsPDF()) : canvasWriter(jsPDF);
+type AdminWasmModule = Awaited<ReturnType<typeof ensureAdminWasm>>;
+
+interface WrapResult {
+  lines: string[];
+  widths_mm: number[];
+  height_mm: number;
 }
 
-type Doc = InstanceType<typeof import('jspdf').default>;
+type VectorOp =
+  | { op: 'band'; x: number; y: number; w: number; h: number }
+  | {
+      op: 'text';
+      lines: string[];
+      widths_mm: number[];
+      x: number;
+      y: number;
+      size: number;
+      bold: boolean;
+      align: 'left' | 'right';
+    };
 
-function vectorWriter(doc: Doc): PdfWriter {
-  const lineH = (size: number) => size * MM_PER_PT * LINE;
+interface VectorPage {
+  ops: VectorOp[];
+}
+
+export async function createPdfWriter(texts: string[]): Promise<PdfWriter> {
+  const mod = await ensureAdminWasm();
+  return texts.every(isLatin) ? vectorWriter(mod) : canvasWriter(mod);
+}
+
+function vectorWriter(mod: AdminWasmModule): PdfWriter {
+  const pages: VectorPage[] = [{ ops: [] }];
+
   return {
     width: PAGE_W,
     height: PAGE_H,
     text(s, x, y, { size = 11, bold = false, maxWidth, maxLines, align = 'left' } = {}) {
-      doc.setFont('helvetica', bold ? 'bold' : 'normal');
-      doc.setFontSize(size);
-      let lines: string[] = maxWidth ? doc.splitTextToSize(s, maxWidth) : [s];
-      if (maxLines && lines.length > maxLines) {
-        lines = lines.slice(0, maxLines);
-        lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s+\S*$/, '')}…`;
-      }
-      lines.forEach((ln, i) => {
-        const w = align === 'right' ? doc.getTextWidth(ln) : 0;
-        // jsPDF positions the baseline, so move down by about one font size.
-        doc.text(ln, x - w, y + size * MM_PER_PT + i * lineH(size));
+      const wrapped = JSON.parse(
+        mod.pdf_measure_wrap_json(s, size, bold, maxWidth ?? undefined, maxLines ?? undefined),
+      ) as WrapResult;
+      pages[pages.length - 1].ops.push({
+        op: 'text',
+        lines: wrapped.lines,
+        widths_mm: wrapped.widths_mm,
+        x,
+        y,
+        size,
+        bold,
+        align,
       });
-      return lines.length * lineH(size);
+      return wrapped.height_mm;
     },
     band(x, y, w, h) {
-      doc.setFillColor(245, 245, 245);
-      doc.rect(x, y, w, h, 'F');
+      pages[pages.length - 1].ops.push({ op: 'band', x, y, w, h });
     },
-    addPage: () => void doc.addPage(),
-    save: (filename) => void doc.save(filename),
+    addPage() {
+      pages.push({ ops: [] });
+    },
+    save(filename) {
+      const bytes = mod.pdf_build_vector(JSON.stringify(pages));
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), filename);
+    },
+    async saveAsync(filename) {
+      const bytes = await runBuildVectorPdfWasmAsync(JSON.stringify(pages));
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), filename);
+    },
   };
 }
 
 const SCALE = 8; // canvas pixels per mm (about 200 dpi)
 const FONT = '"PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Hiragino Sans GB", "Heiti SC", sans-serif';
 
-function canvasWriter(JsPdf: typeof import('jspdf').default): PdfWriter {
+function decodeDataUrlBytes(dataUrl: string): Uint8Array {
+  const b64 = dataUrl.replace(/^data:[^,]*,/, '');
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function canvasWriter(mod: AdminWasmModule): PdfWriter {
   const pages: HTMLCanvasElement[] = [];
   let ctx: CanvasRenderingContext2D;
   const newPage = () => {
@@ -151,12 +202,22 @@ function canvasWriter(JsPdf: typeof import('jspdf').default): PdfWriter {
     },
     addPage: newPage,
     save(filename) {
-      const doc = new JsPdf({ unit: 'mm', format: 'a4' });
-      pages.forEach((canvas, i) => {
-        if (i > 0) doc.addPage();
-        doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, PAGE_W, PAGE_H);
-      });
-      doc.save(filename);
+      const jpegPages = pages.map((canvas) => decodeDataUrlBytes(canvas.toDataURL('image/jpeg', 0.92)));
+      const widths = Uint32Array.from(pages, (c) => c.width);
+      const heights = Uint32Array.from(pages, (c) => c.height);
+      const bytes = mod.pdf_build_jpeg_pages(jpegPages, widths, heights);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), filename);
+    },
+    async saveAsync(filename) {
+      const jpegPages = pages.map((canvas) => decodeDataUrlBytes(canvas.toDataURL('image/jpeg', 0.92)));
+      const widths = Uint32Array.from(pages, (c) => c.width);
+      const heights = Uint32Array.from(pages, (c) => c.height);
+      const bytes = await runBuildJpegPdfWasmAsync(jpegPages, widths, heights);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), filename);
     },
   };
 }

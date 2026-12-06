@@ -90,6 +90,7 @@ pub(super) async fn create_group(
         Err(e) => return Err(e.into()),
     };
     tx.commit().await?;
+    st.session_cache.clear();
     audit(
         &st.db,
         Some(u.id),
@@ -150,6 +151,7 @@ pub(super) async fn update_group(
         Err(e) => return Err(e.into()),
     }
     tx.commit().await?;
+    st.session_cache.clear();
     audit(&st.db, Some(u.id), "group.update", "group", Some(id), name).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -173,6 +175,7 @@ pub(super) async fn delete_group(
         .bind(id)
         .fetch_one(&st.db)
         .await?;
+    st.session_cache.clear();
     audit(&st.db, Some(u.id), "group.delete", "group", Some(id), name).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -245,6 +248,9 @@ pub(super) async fn set_group_members(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    for uid in old.iter().chain(req.user_ids.iter()) {
+        st.session_cache.invalidate_user(*uid);
+    }
     let added: Vec<i64> = req
         .user_ids
         .iter()

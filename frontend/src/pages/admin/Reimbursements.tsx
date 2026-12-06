@@ -28,6 +28,7 @@ import {
 import { useTableParams } from '../../components/tableState';
 import { useExportAll } from '../../components/useExportAll';
 import { fmtDateTime, fmtDay, REIMB_STATUS, rm, todayStr, useFormatT } from '../../format';
+import { StatusHistoryDrawer } from '../../components/StatusHistoryDrawer';
 import type { Reimb } from '../Reimbursements';
 import { ADMIN_HOME, useStaffNav } from '../../staffNav';
 import { isPayoutEligible } from '../../payoutEligibility';
@@ -513,6 +514,7 @@ function ReviewModal({
               {t('reimb.ride', { time: fmtDateTime(r.ride_at, ft) })}
             </p>
           )}
+          <StatusHistoryDrawer entityType="reimbursement" entityId={r.id} />
           {r.payee_phone && (
             <div className="row wrap gap-xs small">
               <span className="muted">{t('reimb.phone')}:</span>

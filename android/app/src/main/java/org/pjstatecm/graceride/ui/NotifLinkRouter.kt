@@ -16,6 +16,7 @@ object NotifLinkRouter {
     private val eventEditRe = Regex("^/events/(\\d+)/edit$")
     private val eventCheckinRe = Regex("^/events/(\\d+)/checkin$")
     private val inviteTokenRe = Regex("^/invite/([^/]+)$")
+    private val resetPasskeyTokenRe = Regex("^/reset-passkey/([^/]+)$")
     private val visitTokenRe = Regex("^/visit/([^/]+)$")
     private val careTokenRe = Regex("^/care/([^/]+)$")
     private val settlementDetailRe = Regex("^/settlements/(\\d+)$")
@@ -45,7 +46,8 @@ object NotifLinkRouter {
         val host = uri.host?.lowercase() ?: return null
         val rawPath = uri.rawPath.orEmpty().ifEmpty { "/" }
         val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
-        val candidate = rawPath + query
+        val fragment = uri.rawFragment?.takeIf { it.isNotBlank() }?.let { "#$it" }.orEmpty()
+        val candidate = rawPath + query + fragment
         if (Routes.sanitizeCleanPath(candidate) == null) return null
         return when {
             scheme == "graceride" && host == "open" -> candidate
@@ -237,6 +239,29 @@ object NotifLinkRouter {
         val clean = Routes.sanitizeCleanPath(raw) ?: return null
         inviteTokenRe.find(clean)?.let {
             return AppRoute.Invite(decodeQueryValue(it.groupValues[1], plusAsSpace = false))
+        }
+        resetPasskeyTokenRe.find(clean)?.let {
+            return AppRoute.ResetPasskey(decodeQueryValue(it.groupValues[1], plusAsSpace = false))
+        }
+        if (clean == "/reset-passkey") {
+            val fragmentToken = raw.substringAfter('#', "").trim().takeIf { it.isNotEmpty() }
+            val queryPart = raw.substringBefore('#').substringAfter('?', "")
+            val queryToken = if (queryPart.isBlank()) {
+                null
+            } else {
+                queryPart.split('&').firstNotNullOfOrNull { kv ->
+                    val idx = kv.indexOf('=')
+                    if (idx > 0 && kv.substring(0, idx) == "token") {
+                        decodeQueryValue(kv.substring(idx + 1)).trim().takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    }
+                }
+            }
+            val token = fragmentToken ?: queryToken
+            if (!token.isNullOrBlank()) {
+                return AppRoute.ResetPasskey(token)
+            }
         }
         visitTokenRe.find(clean)?.let {
             return AppRoute.Visit(decodeQueryValue(it.groupValues[1], plusAsSpace = false))
