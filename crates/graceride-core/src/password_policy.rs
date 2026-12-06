@@ -8,7 +8,6 @@
 //! - Spaces, printable ASCII, and Unicode allowed; NO composition rules.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 #[cfg(feature = "unicode-nfc")]
 use unicode_normalization::UnicodeNormalization;
@@ -209,7 +208,26 @@ const CONTEXT_SERVICE_TERMS: &[&str] = &[
     "八打灵神恩堂",
 ];
 
-const QWERTY_STREAM: &str = "qwertyuiopasdfghjklzxcvbnm";
+const QWERTY_POS: [u8; 128] = {
+    let mut table = [u8::MAX; 128];
+    let stream = b"qwertyuiopasdfghjklzxcvbnm";
+    let mut i = 0;
+    while i < stream.len() {
+        table[stream[i] as usize] = i as u8;
+        i += 1;
+    }
+    table
+};
+
+fn equals_collapsed_ascii_alnum(raw: &str, collapsed: &str) -> bool {
+    let mut cb = collapsed.bytes();
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() && cb.next() != Some(b.to_ascii_lowercase()) {
+            return false;
+        }
+    }
+    cb.next().is_none()
+}
 
 fn collapse_ascii_alnum(s: &str) -> String {
     s.chars()
@@ -254,27 +272,42 @@ fn is_mostly_sequential(chars: &[char]) -> bool {
     }
     let mut seq_steps = 0usize;
     let total_steps = chars.len() - 1;
-    let lower_chars: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
-    for pair in lower_chars.windows(2) {
-        let a = pair[0] as u32;
-        let b = pair[1] as u32;
+    let mut prev = chars[0].to_ascii_lowercase();
+    for &raw_cur in &chars[1..] {
+        let cur = raw_cur.to_ascii_lowercase();
+        let a = prev as u32;
+        let b = cur as u32;
         if b == a + 1 || a == b + 1 {
             seq_steps += 1;
-            continue;
-        }
-        if let (Some(ia), Some(ib)) = (QWERTY_STREAM.find(pair[0]), QWERTY_STREAM.find(pair[1])) {
-            if ib == ia + 1 || ia == ib + 1 {
+        } else if (a as usize) < 128 && (b as usize) < 128 {
+            let ia = QWERTY_POS[a as usize];
+            let ib = QWERTY_POS[b as usize];
+            if ia != u8::MAX && ib != u8::MAX && ia.abs_diff(ib) == 1 {
                 seq_steps += 1;
             }
         }
+        prev = cur;
     }
     seq_steps * 4 >= total_steps * 3
 }
 
 fn contains_service_term(lower: &str, collapsed: &str) -> bool {
     CONTEXT_SERVICE_TERMS.iter().any(|term| {
-        let term_collapsed = collapse_ascii_alnum(term);
-        lower.contains(term) || (!term_collapsed.is_empty() && collapsed.contains(&term_collapsed))
+        if lower.contains(term) {
+            return true;
+        }
+        let mut buf = [0u8; 32];
+        let mut len = 0usize;
+        for b in term.bytes() {
+            if b.is_ascii_alphanumeric() && len < buf.len() {
+                buf[len] = b.to_ascii_lowercase();
+                len += 1;
+            }
+        }
+        len > 0
+            && std::str::from_utf8(&buf[..len])
+                .ok()
+                .is_some_and(|t| collapsed.contains(t))
     })
 }
 
@@ -337,10 +370,9 @@ pub fn validate_new_password(
     let collapsed = collapse_ascii_alnum(&normalized);
     let digits_only: String = normalized.chars().filter(|c| c.is_ascii_digit()).collect();
 
-    if COMMON_BREACHED_PASSWORDS
-        .iter()
-        .any(|&b| lower == b || (!collapsed.is_empty() && collapsed == collapse_ascii_alnum(b)))
-    {
+    if COMMON_BREACHED_PASSWORDS.iter().any(|&b| {
+        lower == b || (!collapsed.is_empty() && equals_collapsed_ascii_alnum(b, &collapsed))
+    }) {
         return Err(PasswordPolicyError::Compromised(CompromiseReason::Breached));
     }
 
@@ -352,8 +384,18 @@ pub fn validate_new_password(
         return Err(PasswordPolicyError::Compromised(CompromiseReason::UserInfo));
     }
 
-    let unique_chars: HashSet<char> = chars.iter().copied().collect();
-    if unique_chars.len() < 4 || is_cyclic_repeat(&chars) {
+    let mut uniq = ['\0'; 4];
+    let mut uniq_len = 0usize;
+    for &ch in &chars {
+        if !uniq[..uniq_len].contains(&ch) {
+            uniq[uniq_len] = ch;
+            uniq_len += 1;
+            if uniq_len == 4 {
+                break;
+            }
+        }
+    }
+    if uniq_len < 4 || is_cyclic_repeat(&chars) {
         return Err(PasswordPolicyError::Compromised(CompromiseReason::Repeated));
     }
 

@@ -1020,23 +1020,40 @@ pub(super) async fn return_ride_draft(
         .execute(&mut *tx)
         .await?;
 
-    let prev: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT status, submitted_by, created_by
-         FROM ride_change_drafts
-         WHERE id = $1 AND ride_id = $2
-         FOR UPDATE",
+    let prev: Option<(
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT d.status, d.submitted_by, d.created_by,
+                d.locked_by, lbu.name, d.lock_expires_at
+         FROM ride_change_drafts d
+         LEFT JOIN users lbu ON lbu.id = d.locked_by
+         WHERE d.id = $1 AND d.ride_id = $2
+         FOR UPDATE OF d",
     )
     .bind(did)
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((status, submitted_by, created_by)) = prev else {
+    let Some((status, submitted_by, created_by, locked_by, lbu_name, lock_expires_at)) = prev
+    else {
         return Err(bad(u.lang, ErrorKey::RideDraftNotFound));
     };
-    if !matches!(status.as_str(), "pending_approval" | "draft" | "returned") {
+    if status != "pending_approval" {
         return Err(conflict(u.lang, ErrorKey::DraftNotEditable));
     }
+    assert_not_locked_by_other(
+        &u,
+        locked_by,
+        lbu_name.as_deref(),
+        lock_expires_at.as_deref(),
+        &stamp,
+    )?;
 
     let returned_rows = sqlx::query(
         "UPDATE ride_change_drafts
@@ -1048,7 +1065,7 @@ pub(super) async fn return_ride_draft(
              locked_by = NULL,
              locked_at = NULL,
              lock_expires_at = NULL
-         WHERE id = $4 AND ride_id = $5 AND status IN ('pending_approval', 'draft', 'returned')",
+         WHERE id = $4 AND ride_id = $5 AND status = 'pending_approval'",
     )
     .bind(u.id)
     .bind(&stamp)

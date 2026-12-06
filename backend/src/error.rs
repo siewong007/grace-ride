@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::fmt;
 use std::future::Future;
 
 use axum::{
@@ -28,26 +29,55 @@ pub fn current_request_lang() -> Lang {
     REQUEST_LANG.try_with(|c| c.get()).unwrap_or(Lang::Zh)
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum AppError {
-    #[error("bad request")]
     BadRequest { lang: Lang, key: ErrorKey },
-    #[error("unauthorized")]
     Unauthorized { lang: Lang, key: ErrorKey },
-    #[error("forbidden")]
     Forbidden { lang: Lang, key: ErrorKey },
-    #[error("not found")]
     NotFound { lang: Lang, key: ErrorKey },
-    #[error("conflict")]
     Conflict { lang: Lang, key: ErrorKey },
-    #[error("too many requests")]
     TooManyRequests { lang: Lang, key: ErrorKey },
-    #[error("locked")]
     Locked { lang: Lang, key: ErrorKey },
-    #[error(transparent)]
-    Db(#[from] sqlx::Error),
-    #[error(transparent)]
-    Other(#[from] anyhow::Error),
+    Db(sqlx::Error),
+    Other(anyhow::Error),
+}
+
+impl fmt::Display for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AppError::BadRequest { .. } => f.write_str("bad request"),
+            AppError::Unauthorized { .. } => f.write_str("unauthorized"),
+            AppError::Forbidden { .. } => f.write_str("forbidden"),
+            AppError::NotFound { .. } => f.write_str("not found"),
+            AppError::Conflict { .. } => f.write_str("conflict"),
+            AppError::TooManyRequests { .. } => f.write_str("too many requests"),
+            AppError::Locked { .. } => f.write_str("locked"),
+            AppError::Db(e) => fmt::Display::fmt(e, f),
+            AppError::Other(e) => fmt::Display::fmt(e, f),
+        }
+    }
+}
+
+impl std::error::Error for AppError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            AppError::Db(e) => Some(e),
+            AppError::Other(e) => Some(e.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        AppError::Db(e)
+    }
+}
+
+impl From<anyhow::Error> for AppError {
+    fn from(e: anyhow::Error) -> Self {
+        AppError::Other(e)
+    }
 }
 
 pub type AppResult<T> = Result<T, AppError>;

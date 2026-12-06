@@ -41,16 +41,26 @@ export function isOfflineNetworkError(err: unknown): boolean {
   return err instanceof TypeError || err instanceof Error;
 }
 
+let cachedQueueRaw: string | null | undefined;
+let cachedQueueItems: OfflineAction[] = [];
+
 function readAll(): OfflineAction[] {
   try {
     const raw = localStorage.getItem(QUEUE_KEY);
-    if (!raw) return [];
+    if (raw === cachedQueueRaw) return cachedQueueItems;
+    cachedQueueRaw = raw;
+    if (!raw) {
+      cachedQueueItems = [];
+      return cachedQueueItems;
+    }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       localStorage.removeItem(QUEUE_KEY);
-      return [];
+      cachedQueueRaw = null;
+      cachedQueueItems = [];
+      return cachedQueueItems;
     }
-    return parsed.filter(
+    cachedQueueItems = parsed.filter(
       (item): item is OfflineAction =>
         Boolean(item) &&
         typeof item.id === 'string' &&
@@ -60,6 +70,7 @@ function readAll(): OfflineAction[] {
         typeof item.label === 'string' &&
         typeof item.createdAt === 'string',
     );
+    return cachedQueueItems;
   } catch {
     return [];
   }
@@ -177,6 +188,8 @@ export interface FlushResult {
   remaining: number;
 }
 
+export const OFFLINE_ACTION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 let activeFlush: Promise<FlushResult> | null = null;
 
 export function flushOfflineQueue(userId: number): Promise<FlushResult> {
@@ -197,6 +210,12 @@ export function flushOfflineQueue(userId: number): Promise<FlushResult> {
     for (const item of mine) {
       if (startEpoch !== queueEpoch) {
         return { synced, conflicts, remaining: 0 };
+      }
+      const createdMs = Date.parse(item.createdAt);
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > OFFLINE_ACTION_MAX_AGE_MS) {
+        droppedIds.add(item.id);
+        conflicts += 1;
+        continue;
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         break;

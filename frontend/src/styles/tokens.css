@@ -133,7 +133,6 @@
   --blue: var(--info);
   --blue-soft: var(--info-soft);
   --teal: var(--muted);
-  --teal-soft: var(--surface-2);
   --gray-soft: var(--surface-2);
 
   /* Spacing: 4 / 8 / 16 / 24 / 32 / 48 / 64. The old in-between steps map to the
@@ -146,7 +145,6 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-10: 48px;
-  --space-12: 48px;
   --space-16: 64px;
 
   /* One radius, plus pill ends for chips and status pills. */

@@ -51,18 +51,57 @@ function startsInsideScroller(target: EventTarget | null): boolean {
  */
 export function PullToRefresh({ onRefresh, refreshing }: { onRefresh: () => void; refreshing: boolean }) {
   const { t } = useTranslation('layout');
-  const [pull, setPull] = useState(0);
+  const [shownDrag, setShownDrag] = useState(false);
+  const [readyDrag, setReadyDrag] = useState(false);
   const pullRef = useRef(0);
+  const barRef = useRef<HTMLDivElement>(null);
+  const iconRef = useRef<SVGSVGElement>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const active = useRef(false);
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
 
   useEffect(() => {
-    const setDist = (d: number) => {
+    const applyTransform = (d: number) => {
       pullRef.current = d;
-      setPull(d);
+      if (barRef.current) {
+        barRef.current.style.transform = `translate(-50%, ${d * 0.6}px)`;
+      }
+      if (iconRef.current) {
+        iconRef.current.style.transform = `rotate(${Math.round((d / PULL_THRESHOLD) * 270)}deg)`;
+      }
+      const nextShown = d > 0;
+      const nextReady = d >= PULL_THRESHOLD;
+      setShownDrag((prev) => (prev === nextShown ? prev : nextShown));
+      setReadyDrag((prev) => (prev === nextReady ? prev : nextReady));
     };
+
+    const onMove = (e: TouchEvent) => {
+      const s = start.current;
+      if (!s) return;
+      const dx = e.touches[0].clientX - s.x;
+      const dy = e.touches[0].clientY - s.y;
+      if (!active.current) {
+        if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+        if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) {
+          start.current = null;
+          window.removeEventListener('touchmove', onMove);
+          return;
+        }
+        active.current = true;
+      }
+      if (e.cancelable) e.preventDefault();
+      applyTransform(Math.min(MAX_PULL, Math.max(0, dy * 0.5)));
+    };
+
+    const onEnd = () => {
+      window.removeEventListener('touchmove', onMove);
+      if (active.current && pullRef.current >= PULL_THRESHOLD) onRefreshRef.current();
+      start.current = null;
+      active.current = false;
+      applyTransform(0);
+    };
+
     const onStart = (e: TouchEvent) => {
       if (e.touches.length !== 1 || window.scrollY > 0 || startsInsideScroller(e.target)) {
         start.current = null;
@@ -70,33 +109,10 @@ export function PullToRefresh({ onRefresh, refreshing }: { onRefresh: () => void
       }
       start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       active.current = false;
+      window.addEventListener('touchmove', onMove, { passive: false });
     };
-    const onMove = (e: TouchEvent) => {
-      const s = start.current;
-      if (!s) return;
-      const dx = e.touches[0].clientX - s.x;
-      const dy = e.touches[0].clientY - s.y;
-      if (!active.current) {
-        // Decide once: a mostly-vertical downward drag from the very top is ours; anything
-        // else (sideways tab swipes, scrolling up) is left alone for the rest of the gesture.
-        if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
-        if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) {
-          start.current = null;
-          return;
-        }
-        active.current = true;
-      }
-      if (e.cancelable) e.preventDefault();
-      setDist(Math.min(MAX_PULL, Math.max(0, dy * 0.5)));
-    };
-    const onEnd = () => {
-      if (active.current && pullRef.current >= PULL_THRESHOLD) onRefreshRef.current();
-      start.current = null;
-      active.current = false;
-      setDist(0);
-    };
+
     window.addEventListener('touchstart', onStart, { passive: true });
-    window.addEventListener('touchmove', onMove, { passive: false });
     window.addEventListener('touchend', onEnd);
     window.addEventListener('touchcancel', onEnd);
     return () => {
@@ -107,24 +123,24 @@ export function PullToRefresh({ onRefresh, refreshing }: { onRefresh: () => void
     };
   }, []);
 
-  const shown = refreshing || pull > 0;
-  const ready = pull >= PULL_THRESHOLD;
+  const shown = refreshing || shownDrag;
+  const ready = readyDrag;
   const label = refreshing ? t('refreshing') : ready ? t('releaseToRefresh') : t('pullToRefresh');
-  const offset = refreshing ? PULL_THRESHOLD * 0.6 : pull * 0.6;
   return (
     <div
+      ref={barRef}
       className={`pull-refresh ${shown ? 'is-shown' : ''} ${ready ? 'is-ready' : ''} ${refreshing ? 'is-refreshing' : ''}`.trim()}
-      style={{ transform: `translate(-50%, ${offset}px)` }}
+      style={refreshing ? { transform: `translate(-50%, ${PULL_THRESHOLD * 0.6}px)` } : undefined}
       role="status"
       aria-live="polite"
       aria-hidden={!shown}
       data-testid="pull-refresh"
     >
       <RefreshCw
+        ref={iconRef}
         size={16}
         aria-hidden="true"
         className="pull-refresh-icon"
-        style={refreshing ? undefined : { transform: `rotate(${Math.round((pull / PULL_THRESHOLD) * 270)}deg)` }}
       />
       {shown && <span>{label}</span>}
     </div>

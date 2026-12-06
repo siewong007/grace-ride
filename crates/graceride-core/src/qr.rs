@@ -7,7 +7,7 @@
 /// 1. Full-frame luma (plus low-contrast stretch & inverted retry).
 /// 2. 60% center-crop ROI retry when `width >= 200 && height >= 200`.
 #[cfg(feature = "qr")]
-pub fn decode_qr_rgba(rgba: &[u8], width: u32, height: u32) -> Option<String> {
+fn rgba_to_luma(rgba: &[u8], width: u32, height: u32) -> Option<(Vec<u8>, usize, usize)> {
     let w = usize::try_from(width).ok()?;
     let h = usize::try_from(height).ok()?;
     if w == 0 || h == 0 {
@@ -26,6 +26,29 @@ pub fn decode_qr_rgba(rgba: &[u8], width: u32, height: u32) -> Option<String> {
         let b = px[2] as u32;
         luma.push(((77 * r + 150 * g + 29 * b) >> 8) as u8);
     }
+    Some((luma, w, h))
+}
+
+#[cfg(feature = "qr")]
+fn extract_center_roi(luma: &[u8], w: usize, h: usize) -> Option<(Vec<u8>, usize, usize)> {
+    if w < 200 || h < 200 {
+        return None;
+    }
+    let cw = (w * 3) / 5;
+    let ch = (h * 3) / 5;
+    let x0 = (w - cw) / 2;
+    let y0 = (h - ch) / 2;
+    let mut roi = Vec::with_capacity(cw * ch);
+    for y in y0..(y0 + ch) {
+        let start = y * w + x0;
+        roi.extend_from_slice(&luma[start..start + cw]);
+    }
+    Some((roi, cw, ch))
+}
+
+#[cfg(feature = "qr")]
+pub fn decode_qr_rgba(rgba: &[u8], width: u32, height: u32) -> Option<String> {
+    let (luma, w, h) = rgba_to_luma(rgba, width, height)?;
 
     if let Some(decoded) = decode_luma_variants(&luma, w, h) {
         return Some(decoded);
@@ -33,16 +56,7 @@ pub fn decode_qr_rgba(rgba: &[u8], width: u32, height: u32) -> Option<String> {
 
     // Mobile cameras held slightly back place small QR codes inside the center
     // viewfinder; cropping to the central 60% boosts finder grid sensitivity.
-    if w >= 200 && h >= 200 {
-        let cw = (w * 3) / 5;
-        let ch = (h * 3) / 5;
-        let x0 = (w - cw) / 2;
-        let y0 = (h - ch) / 2;
-        let mut roi = Vec::with_capacity(cw * ch);
-        for y in y0..(y0 + ch) {
-            let start = y * w + x0;
-            roi.extend_from_slice(&luma[start..start + cw]);
-        }
+    if let Some((roi, cw, ch)) = extract_center_roi(&luma, w, h) {
         if let Some(decoded) = decode_luma_variants(&roi, cw, ch) {
             return Some(decoded);
         }
@@ -51,12 +65,42 @@ pub fn decode_qr_rgba(rgba: &[u8], width: u32, height: u32) -> Option<String> {
     None
 }
 
+/// Runs a single staggered QR decode stage so animated camera loops can spread work across frames:
+/// - `0`: full frame normal luma
+/// - `1`: 60% center-crop ROI normal luma
+/// - `2`: full frame contrast-stretched / inverted fallbacks
+/// - `3`: 60% center-crop ROI contrast-stretched / inverted fallbacks
+#[cfg(feature = "qr")]
+pub fn decode_qr_rgba_pass(rgba: &[u8], width: u32, height: u32, pass_index: u8) -> Option<String> {
+    if pass_index > 3 {
+        return None;
+    }
+    let (luma, w, h) = rgba_to_luma(rgba, width, height)?;
+    match pass_index {
+        0 => try_decode_luma(&luma, w, h),
+        1 => {
+            let (roi, cw, ch) = extract_center_roi(&luma, w, h)?;
+            try_decode_luma(&roi, cw, ch)
+        }
+        2 => decode_luma_fallback_variants(&luma, w, h),
+        3 => {
+            let (roi, cw, ch) = extract_center_roi(&luma, w, h)?;
+            decode_luma_fallback_variants(&roi, cw, ch)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(feature = "qr")]
 fn decode_luma_variants(luma: &[u8], w: usize, h: usize) -> Option<String> {
     if let Some(decoded) = try_decode_luma(luma, w, h) {
         return Some(decoded);
     }
+    decode_luma_fallback_variants(luma, w, h)
+}
 
+#[cfg(feature = "qr")]
+fn decode_luma_fallback_variants(luma: &[u8], w: usize, h: usize) -> Option<String> {
     let (min_v, max_v) = luma
         .iter()
         .fold((u8::MAX, u8::MIN), |(mn, mx), &v| (mn.min(v), mx.max(v)));

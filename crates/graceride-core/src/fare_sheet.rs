@@ -151,13 +151,10 @@ pub fn area_lookup_key(s: &str) -> String {
 
 pub fn is_valid_area_name(s: &str) -> bool {
     let norm = normalize_area_name(s);
-    if norm.is_empty() || norm.encode_utf16().count() > MAX_AREA_NAME_CHARS {
+    if norm.is_empty() || norm.chars().count() > MAX_AREA_NAME_CHARS {
         return false;
     }
-    !norm.chars().any(|c| {
-        let code = c as u32;
-        code < 32 || code == 127
-    })
+    !norm.chars().any(char::is_control)
 }
 
 fn detect_delimiter(text: &str) -> char {
@@ -281,58 +278,97 @@ pub fn parse_csv(raw_text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-fn is_blank_marker(lower: &str) -> bool {
-    matches!(
-        lower,
-        "" | "-"
-            | "\u{2014}"
-            | "\u{2013}"
-            | "n/a"
-            | "na"
-            | "not set"
-            | "unset"
-            | "\u{672a}\u{8bbe}\u{5b9a}"
-            | "\u{672a}\u{8a2d}\u{5b9a}"
-    )
+fn is_blank_marker(raw: &str) -> bool {
+    raw.is_empty()
+        || raw == "-"
+        || raw.eq_ignore_ascii_case("n/a")
+        || raw.eq_ignore_ascii_case("na")
+        || raw.eq_ignore_ascii_case("none")
+        || raw.eq_ignore_ascii_case("not set")
+        || raw.eq_ignore_ascii_case("unset")
+        || matches!(
+            raw,
+            "\u{2014}"
+                | "\u{2013}"
+                | "\u{672a}\u{8bbe}\u{5b9a}"
+                | "\u{672a}\u{8a2d}\u{5b9a}"
+                | "\u{672a}\u{8bbe}\u{7f6e}"
+                | "\u{672a}\u{8a2d}\u{7f6e}"
+                | "\u{65e0}"
+                | "\u{7121}"
+        )
 }
 
 /// Parses Ringgit Malaysia values (`"RM 15.50"`, `"MYR12"`, `"15"`, blank markers -> `Blank`).
 pub fn parse_fare_amount_rm(raw: &str) -> ParsedFareAmount {
     let trimmed = raw.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if is_blank_marker(&lower) {
+    if is_blank_marker(trimmed) {
         return ParsedFareAmount::Blank;
     }
 
-    let stripped = if let Some(rest) = lower
-        .strip_prefix("myr")
-        .or_else(|| lower.strip_prefix("rm"))
-    {
-        let prefix_len = trimmed.len() - rest.len();
-        trimmed[prefix_len..].trim()
+    let stripped = if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("myr") {
+        trimmed[3..].trim()
+    } else if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("rm") {
+        trimmed[2..].trim()
     } else {
         trimmed
     };
+    if is_blank_marker(stripped) {
+        return ParsedFareAmount::Blank;
+    }
 
-    let is_numeric = if let Some((int_part, frac_part)) = stripped.split_once('.') {
-        !int_part.is_empty()
-            && !frac_part.is_empty()
-            && int_part.bytes().all(|b| b.is_ascii_digit())
-            && frac_part.bytes().all(|b| b.is_ascii_digit())
+    let (int_part, frac_part) = if let Some((i, f)) = stripped.split_once('.') {
+        (i, Some(f))
     } else {
-        !stripped.is_empty() && stripped.bytes().all(|b| b.is_ascii_digit())
+        (stripped, None)
     };
-    if !is_numeric {
+    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
         return ParsedFareAmount::Invalid;
     }
-
-    let Ok(val) = stripped.parse::<f64>() else {
+    let Ok(ringgit) = int_part.parse::<i64>() else {
         return ParsedFareAmount::Invalid;
     };
-    if !val.is_finite() || !(0.0..=500.0).contains(&val) {
+    if ringgit > 500 {
         return ParsedFareAmount::Invalid;
     }
-    let cents = (val * 100.0).round() as i64;
+    let (sen, carry): (i64, i64) = match frac_part {
+        None => (0, 0),
+        Some(f) => {
+            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return ParsedFareAmount::Invalid;
+            }
+            let b = f.as_bytes();
+            let d0 = i64::from(b[0] - b'0');
+            let d1 = if b.len() >= 2 {
+                i64::from(b[1] - b'0')
+            } else {
+                0
+            };
+            let tail = if b.len() > 2 { &b[2..] } else { &[] };
+            let carry = if tail.is_empty()
+                || tail.iter().all(|&c| c == b'0')
+                || (tail.len() >= 4
+                    && (&tail[..4] == b"0000"
+                        || (&tail[..3] == b"000"
+                            && tail[3] == b'1'
+                            && tail[4..].iter().all(|&c| c == b'0'))))
+            {
+                0
+            } else if tail.len() >= 4 && &tail[..4] == b"9999" {
+                1
+            } else {
+                return ParsedFareAmount::Invalid;
+            };
+            (d0 * 10 + d1, carry)
+        }
+    };
+    let Some(cents) = ringgit
+        .checked_mul(100)
+        .and_then(|v| v.checked_add(sen))
+        .and_then(|v| v.checked_add(carry))
+    else {
+        return ParsedFareAmount::Invalid;
+    };
     if !(0..=MAX_FARE_CENTS).contains(&cents) {
         return ParsedFareAmount::Invalid;
     }
@@ -773,28 +809,43 @@ pub fn parse_fare_grid(
         let header_row = &grid[0];
         let mut row_label_by_sheet_row: HashMap<usize, String> = HashMap::new();
         let mut col_header_by_sheet_col: HashMap<usize, String> = HashMap::new();
-        for cell in header_row.iter().skip(1) {
-            col_header_by_sheet_col.insert(cell.col, normalize_area_name(&cell.value));
+        let col_count = header_row.len();
+        let mut col_names: Vec<String> = Vec::with_capacity(col_count);
+        let mut col_keys: Vec<String> = Vec::with_capacity(col_count);
+        let mut col_valid: Vec<bool> = Vec::with_capacity(col_count);
+        for (c, cell) in header_row.iter().enumerate() {
+            let name = normalize_area_name(&cell.value);
+            let key = area_lookup_key(&name);
+            let valid = is_valid_area_name(&name);
+            if c > 0 {
+                col_header_by_sheet_col.insert(cell.col, key.clone());
+            }
+            col_names.push(name);
+            col_keys.push(key);
+            col_valid.push(valid);
         }
         for row in grid.iter().skip(1) {
-            row_label_by_sheet_row.insert(row[0].row, normalize_area_name(&row[0].value));
+            row_label_by_sheet_row.insert(
+                row[0].row,
+                area_lookup_key(&normalize_area_name(&row[0].value)),
+            );
         }
 
         for row in grid.iter().skip(1) {
             let from_name = normalize_area_name(&row[0].value);
-            for c in 1..header_row.len() {
+            let from_key = area_lookup_key(&from_name);
+            let from_valid = is_valid_area_name(&from_name);
+            for c in 1..col_count {
                 let cell = &row[c];
-                let to_name = normalize_area_name(&header_row[c].value);
+                let to_name = &col_names[c];
 
                 if let Some(formula) = cell.formula.as_deref() {
                     if let Some((mr, mc)) = parse_transpose_mirror_ref(formula) {
-                        if let (Some(target_from), Some(target_to)) = (
+                        if let (Some(target_from_key), Some(target_to_key)) = (
                             row_label_by_sheet_row.get(&mr),
                             col_header_by_sheet_col.get(&mc),
                         ) {
-                            if area_lookup_key(target_from) == area_lookup_key(&to_name)
-                                && area_lookup_key(target_to) == area_lookup_key(&from_name)
-                            {
+                            if *target_from_key == col_keys[c] && *target_to_key == from_key {
                                 continue;
                             }
                         }
@@ -817,12 +868,12 @@ pub fn parse_fare_grid(
                     });
                     continue;
                 }
-                if !is_valid_area_name(&from_name) || !is_valid_area_name(&to_name) {
+                if !from_valid || !col_valid[c] {
                     issues.push(FareParseIssue {
                         kind: FareIssueKind::InvalidAreaName,
                         row: cell.row + 1,
                         col: cell.col + 1,
-                        raw: Some(if !is_valid_area_name(&from_name) {
+                        raw: Some(if !from_valid {
                             from_name.clone()
                         } else {
                             to_name.clone()
@@ -840,7 +891,7 @@ pub fn parse_fare_grid(
                             row: cell.row + 1,
                             col: cell.col + 1,
                             raw: Some(cell.value.clone()),
-                            route: Some(if from_name == to_name {
+                            route: Some(if from_name == *to_name {
                                 from_name.clone()
                             } else {
                                 format!("{from_name} \u{2194} {to_name}")
@@ -856,7 +907,7 @@ pub fn parse_fare_grid(
                             &mut seen_order,
                             &mut seen_routes,
                             &from_name,
-                            &to_name,
+                            to_name,
                             cents,
                             cell.row + 1,
                             cell.col + 1,
@@ -1056,7 +1107,11 @@ mod tests {
     #[test]
     fn parses_rm_amounts_and_rejects_bad_values() {
         assert_eq!(parse_fare_amount_rm("-"), ParsedFareAmount::Blank);
+        assert_eq!(parse_fare_amount_rm("RM -"), ParsedFareAmount::Blank);
+        assert_eq!(parse_fare_amount_rm("none"), ParsedFareAmount::Blank);
         assert_eq!(parse_fare_amount_rm("未设定"), ParsedFareAmount::Blank);
+        assert_eq!(parse_fare_amount_rm("未设置"), ParsedFareAmount::Blank);
+        assert_eq!(parse_fare_amount_rm("无"), ParsedFareAmount::Blank);
         assert_eq!(
             parse_fare_amount_rm("RM 15.50"),
             ParsedFareAmount::Ok { cents: 1550 }
@@ -1064,6 +1119,28 @@ mod tests {
         assert_eq!(
             parse_fare_amount_rm("MYR 0"),
             ParsedFareAmount::Ok { cents: 0 }
+        );
+        assert_eq!(
+            parse_fare_amount_rm("12.500"),
+            ParsedFareAmount::Ok { cents: 1250 }
+        );
+        assert_eq!(
+            parse_fare_amount_rm("15.100000000000001"),
+            ParsedFareAmount::Ok { cents: 1510 }
+        );
+        assert_eq!(
+            parse_fare_amount_rm("15.099999999999999"),
+            ParsedFareAmount::Ok { cents: 1510 }
+        );
+        assert_eq!(
+            parse_fare_amount_rm("500.00"),
+            ParsedFareAmount::Ok { cents: 50_000 }
+        );
+        assert_eq!(parse_fare_amount_rm("12.345"), ParsedFareAmount::Invalid);
+        assert_eq!(parse_fare_amount_rm("12.3401"), ParsedFareAmount::Invalid);
+        assert_eq!(
+            parse_fare_amount_rm("500.00999999999999"),
+            ParsedFareAmount::Invalid
         );
         assert_eq!(parse_fare_amount_rm("600"), ParsedFareAmount::Invalid);
         assert_eq!(parse_fare_amount_rm("free"), ParsedFareAmount::Invalid);

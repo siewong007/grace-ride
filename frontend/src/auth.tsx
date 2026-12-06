@@ -3,6 +3,11 @@ import { api, ApiError, clearClientSessionStorage, isSessionLocked, isStreamConn
 import { clearAutoLock } from './offlineSnapshot';
 import { resetPushState, syncAppBadge } from './pushNotifications';
 import { closeTrayNotifications, REFRESH_EVENT, UNREAD_EVENT } from './notificationSync';
+import {
+  notifyAndroidLoggedOut,
+  notifyAndroidSessionLocked,
+  syncAndroidSession,
+} from './androidBridge';
 import type { Act, Can, PageKey } from './perms';
 
 export interface Me {
@@ -59,20 +64,33 @@ interface AuthCtx {
 
 const Ctx = createContext<AuthCtx>(null as unknown as AuthCtx);
 
+let prefetchedMePromise: Promise<Me> | null = null;
+
+/** Kick off `/api/auth/me` before React/i18n mounts so boot network I/O overlaps JS initialization. */
+export function prefetchInitialMe(): void {
+  if (!prefetchedMePromise) {
+    prefetchedMePromise = api<Me>('/auth/me');
+    void prefetchedMePromise.catch(() => {});
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [retryInitialLookup, setRetryInitialLookup] = useState(false);
   const meRef = useRef(me);
+  const meDigestRef = useRef('');
   meRef.current = me;
 
   const clearLocalAuth = useCallback(() => {
+    meDigestRef.current = '';
     setMe(null);
   }, []);
 
   const refresh = useCallback(async () => {
     try {
       if (typeof localStorage !== 'undefined' && localStorage.getItem('gr_pending_logout') === '1') {
+        prefetchedMePromise = null;
         try {
           await post('/auth/logout', {});
           localStorage.removeItem('gr_pending_logout');
@@ -80,19 +98,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (logoutErr instanceof ApiError && logoutErr.status === 401) {
             localStorage.removeItem('gr_pending_logout');
           } else {
+            meDigestRef.current = '';
             setMe(null);
             return;
           }
         }
       }
-      setMe(await api<Me>('/auth/me'));
+      const pending = prefetchedMePromise;
+      prefetchedMePromise = null;
+      const next = pending ? await pending : await api<Me>('/auth/me');
+      const digest = JSON.stringify(next);
+      if (digest !== meDigestRef.current) {
+        meDigestRef.current = digest;
+        setMe(next);
+        syncAndroidSession();
+      }
       setRetryInitialLookup(false);
     } catch (err) {
+      prefetchedMePromise = null;
       if (err instanceof ApiError && err.status === 401) {
         syncAppBadge(0);
         resetPushState();
         clearAutoLock();
         clearClientSessionStorage();
+        notifyAndroidLoggedOut();
+        meDigestRef.current = '';
         setMe(null);
         setRetryInitialLookup(false);
       } else if (!meRef.current) {
@@ -109,16 +139,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       syncAppBadge(0);
       resetPushState();
       clearClientSessionStorage();
+      notifyAndroidLoggedOut();
       setMe(null);
     };
     const onTermsRequired = () => {
       void refresh();
     };
+    const onSessionLocked = () => {
+      notifyAndroidSessionLocked();
+    };
     window.addEventListener('gr:unauthorized', onUnauth);
     window.addEventListener('gr:terms-required', onTermsRequired);
+    window.addEventListener('gr:session-locked', onSessionLocked);
     return () => {
       window.removeEventListener('gr:unauthorized', onUnauth);
       window.removeEventListener('gr:terms-required', onTermsRequired);
+      window.removeEventListener('gr:session-locked', onSessionLocked);
     };
   }, [refresh]);
 
@@ -167,7 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (kind.startsWith('unread:')) {
         const nextUnread = Number.parseInt(kind.slice(7), 10);
         if (Number.isFinite(nextUnread) && nextUnread >= 0) {
-          setMe((prev) => (prev ? { ...prev, unread: nextUnread } : prev));
+          setMe((prev) => (prev && prev.unread !== nextUnread ? { ...prev, unread: nextUnread } : prev));
         }
         return;
       }

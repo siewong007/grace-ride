@@ -39,6 +39,10 @@ export function isNodeRuntime(): boolean {
   return Boolean(proc?.versions?.node && typeof proc.getBuiltinModule === 'function');
 }
 
+export function canUseBrowserWorker(): boolean {
+  return typeof Worker !== 'undefined' && !isNodeRuntime();
+}
+
 export interface WasmLoaderHandle<TModule> {
   ensure(): Promise<TModule>;
   getSync(): TModule | null;

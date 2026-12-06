@@ -15,7 +15,6 @@ export default {
   catFamily: 'Family',
   catAdmin: 'Admin',
   catAnnouncement: 'Announcements',
-  catGeneral: 'Updates',
   markRead: 'Mark as read',
   markUnread: 'Mark as unread',
   deleteNotif: 'Remove notification',

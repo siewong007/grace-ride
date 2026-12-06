@@ -95,7 +95,7 @@ pub(super) async fn driver_load(
 /// Passenger seats a driver offers: their spare seats, never more than the car holds
 /// besides the driver. No vehicle on file ⇒ 0.
 pub(crate) fn seat_capacity(spare_seats: i64, vehicle_seats: Option<i64>) -> i64 {
-    let vehicle_cap = vehicle_seats.map(|s| (s - 1).max(1)).unwrap_or(0);
+    let vehicle_cap = vehicle_seats.map(|s| (s - 1).max(0)).unwrap_or(0);
     spare_seats.max(1).min(vehicle_cap)
 }
 
@@ -457,6 +457,9 @@ pub(super) async fn driver_confirm_assignment(
     if r.driver_id != Some(u.id) {
         return Err(forbidden(u.lang, ErrorKey::NotRideDriver));
     }
+    if r.passenger_id == u.id {
+        return Err(bad(u.lang, ErrorKey::CannotPickOwnRide));
+    }
     // Only while this driver still holds the assignment: staff may have reassigned it.
     // `reminder_sent=0`: a new driver means the pickup reminder goes out again.
     let mut tx = st.db.begin().await?;
@@ -474,6 +477,18 @@ pub(super) async fn driver_confirm_assignment(
         .bind(u.id)
         .fetch_optional(&mut *tx)
         .await?;
+    let Some((_v_seats, wheelchair_ok, child_seat)): Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT seats, wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND is_active=1",
+    )
+    .bind(u.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Err(bad(u.lang, ErrorKey::FillVehicleDetailsFirst));
+    };
+    if !super::assistance_compatible(&r.assistance, wheelchair_ok, child_seat) {
+        return Err(bad(u.lang, ErrorKey::InvalidAction));
+    }
     let (load, cap) = driver_load_on(&mut tx, u.id, &r.pickup_at, Some(id)).await?;
     if load + r.seats > cap {
         return Err(bad(u.lang, ErrorKey::NotEnoughSeatsSlot { load, cap }));
@@ -950,10 +965,19 @@ pub(super) async fn complete(
         // Rides still travelling in this trip count too, so the fare is the same
         // whichever rider is dropped off first.
         let fares: Vec<Option<i64>> = sqlx::query_scalar(
-            "SELECT (SELECT f.amount_cents FROM area_fares f
+            "SELECT COALESCE(
+                         (SELECT h.amount_cents FROM area_fare_history h
+                          WHERE e.area_id IS NOT NULL
+                            AND h.area_a_id = LEAST(x.pickup_area_id, e.area_id)
+                            AND h.area_b_id = GREATEST(x.pickup_area_id, e.area_id)
+                            AND left(x.pickup_at, 10) ~ '^\\d{4}-\\d{2}-\\d{2}$'
+                            AND h.valid_period @> left(x.pickup_at, 10)::date
+                          ORDER BY lower(h.valid_period) DESC LIMIT 1),
+                         (SELECT f.amount_cents FROM area_fares f
                           WHERE e.area_id IS NOT NULL
                             AND f.area_a_id = LEAST(x.pickup_area_id, e.area_id)
                             AND f.area_b_id = GREATEST(x.pickup_area_id, e.area_id))
+                     )
                  FROM rides x JOIN events e ON e.id = x.event_id
                  WHERE x.reimbursement_excluded = 0
                    AND e.mileage_claimable = 1
@@ -971,10 +995,16 @@ pub(super) async fn complete(
                 let paid: i64 = match locked_trip_id {
                     Some(t) => {
                         sqlx::query_scalar(
-                            "SELECT COALESCE(SUM(reimbursement_amount_cents),0)::BIGINT
-                             FROM rides
-                             WHERE trip_id=$1 AND id<>$2 AND driver_id=$3
-                               AND status='completed' AND reimbursement_excluded=0",
+                            "SELECT COALESCE(SUM(GREATEST(
+                                 s.reimbursement_amount_cents,
+                                 COALESCE((
+                                     SELECT SUM(rm.amount_cents) FROM reimbursements rm
+                                     WHERE rm.ride_id = s.id AND rm.kind = 'mileage' AND rm.status <> 'rejected'
+                                 ), 0)
+                             )), 0)::BIGINT
+                             FROM rides s
+                             WHERE s.trip_id=$1 AND s.id<>$2 AND s.driver_id=$3
+                               AND s.status='completed' AND s.reimbursement_excluded=0",
                         )
                         .bind(t)
                         .bind(id)

@@ -236,23 +236,19 @@ pub(in crate::routes::admin) async fn finance_report(
         .fetch_all(&st.db);
 
         let (
-            (
-                approved_unpaid_count,
-                approved_unpaid_cents,
-                payee_verified_count,
-                payee_unverified_count,
-            ),
-            (
-                all_time_awaiting_count,
-                all_time_awaiting_cents,
-                overdue_approved_count,
-                overdue_approved_cents,
-            ),
-            app_rows,
-            paid_rows,
-            batches_total,
-            batch_rows,
-        ) = tokio::try_join!(summary_q, awaiting_q, app_q, paid_q, bt_q, br_q)?;
+            approved_unpaid_count,
+            approved_unpaid_cents,
+            payee_verified_count,
+            payee_unverified_count,
+        ) = summary_q.await?;
+        let (
+            all_time_awaiting_count,
+            all_time_awaiting_cents,
+            overdue_approved_count,
+            overdue_approved_cents,
+        ) = awaiting_q.await?;
+        let (app_rows, paid_rows) = tokio::try_join!(app_q, paid_q)?;
+        let (batches_total, batch_rows) = tokio::try_join!(bt_q, br_q)?;
 
         let mut app_map: HashMap<String, (i64, i64)> = HashMap::new();
         let mut trend_app_map: HashMap<String, (i64, i64)> = HashMap::new();
@@ -539,8 +535,9 @@ pub(in crate::routes::admin) async fn finance_report(
         }))
     };
 
-    let (reimbursement_review, reimbursement_payouts, bills) =
-        tokio::try_join!(rev_fut, pay_fut, bills_fut)?;
+    let reimbursement_review = rev_fut.await?;
+    let reimbursement_payouts = pay_fut.await?;
+    let bills = bills_fut.await?;
 
     let comparison = if let Some(pw) = prev_period_window(&w) {
         let rev_comp_fut = async {

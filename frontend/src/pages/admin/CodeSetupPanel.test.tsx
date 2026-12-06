@@ -162,6 +162,7 @@ describe('CodeSetupPanel', () => {
       }),
     );
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Deactivate' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
     await waitFor(() =>
       expect(mocks.put).toHaveBeenCalledWith('/admin/codes/event_kind/items/badminton', {

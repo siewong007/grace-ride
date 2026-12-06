@@ -2057,7 +2057,6 @@ async fn ride_full_lifecycle_start_pickup_complete() {
 // ---------------- Live-location cap: MAX_LIVE_DRIVERS=10 (T-6) ----------------
 
 async fn insert_driver_session(st: &AppState, n: i64) -> (i64, String) {
-    use sha2::{Digest, Sha256};
     let raw = format!(
         "cap-driver-{:03}-{}",
         n,
@@ -2071,7 +2070,7 @@ async fn insert_driver_session(st: &AppState, n: i64) -> (i64, String) {
         token.push('0');
     }
     token.truncate(48);
-    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let hash = hex::encode(grace_ride::util::sha256(token.as_bytes()));
     let pw_hash = grace_ride::routes::auth::hash_password("GraceRide2026!").unwrap();
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO users (name, email, phone, roles, password_hash, webauthn_uuid, status, terms_accepted_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'2026-01-01T00:00:00') RETURNING id",

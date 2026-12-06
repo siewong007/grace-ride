@@ -38,11 +38,10 @@ object Money {
      * remainder cents go to the first `totalCents % count` people so the sum matches exactly.
      */
     fun equalSplit(totalCents: Long, count: Int): List<Long> {
-        if (count <= 0) return emptyList()
+        if (count <= 0 || totalCents < 0L) return emptyList()
         val n = count.toLong()
-        val safeTotal = totalCents.coerceAtLeast(0L)
-        val base = safeTotal / n
-        val rem = safeTotal % n
+        val base = totalCents / n
+        val rem = totalCents % n
         return List(count) { i -> base + if (i < rem) 1L else 0L }
     }
 

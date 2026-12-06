@@ -7,8 +7,6 @@ pub mod arrange;
 pub mod fare_sheet;
 #[cfg(feature = "plan")]
 pub mod geo;
-#[cfg(feature = "grokbot")]
-pub mod grokbot;
 #[cfg(feature = "media")]
 pub mod media;
 #[cfg(feature = "plan")]

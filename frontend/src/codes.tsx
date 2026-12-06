@@ -56,7 +56,7 @@ let cachedEtag = '';
 let cachedCodes: PublicCodesPayload | null = null;
 
 export function CodesProvider({ children }: { children: ReactNode }) {
-  const { me } = useAuth();
+  const { me, loading: authLoading } = useAuth();
   const [codes, setCodes] = useState<PublicCodesPayload | null>(cachedCodes);
   const [features, setFeatures] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
@@ -86,16 +86,34 @@ export function CodesProvider({ children }: { children: ReactNode }) {
 
       const featuresPromise = api<PublicFeaturesPayload>('/features').catch(() => null);
       const [nextCodes, nextFeatures] = await Promise.all([codesPromise, featuresPromise]);
-      if (nextCodes) setCodes(nextCodes);
-      if (nextFeatures?.flags) setFeatures(nextFeatures.flags);
+      if (nextCodes) {
+        setCodes((prev) =>
+          prev && prev.version === nextCodes.version && prev.etag === nextCodes.etag ? prev : nextCodes,
+        );
+      }
+      if (nextFeatures?.flags) {
+        const nextFlags = nextFeatures.flags;
+        setFeatures((prev) => {
+          const prevKeys = Object.keys(prev);
+          const nextKeys = Object.keys(nextFlags);
+          if (
+            prevKeys.length === nextKeys.length &&
+            nextKeys.every((k) => prev[k] === nextFlags[k])
+          ) {
+            return prev;
+          }
+          return nextFlags;
+        });
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
     void reload();
-  }, [reload, me?.id]);
+  }, [reload, authLoading, me?.id]);
 
   useEffect(() => {
     const onCodesChanged = () => {

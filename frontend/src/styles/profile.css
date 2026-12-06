@@ -10,8 +10,6 @@
   background: transparent; border: none; border-radius: 0;
 }
 .profile-hero h1 { margin: var(--space-1) 0 0; font-size: var(--fs-2xl); font-weight: 700; }
-.profile-hero .profile-email { color: var(--muted); font-size: var(--fs-sm); word-break: break-all; }
-.profile-hero .profile-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-1); margin-top: var(--space-1); }
 .profile-avatar-btn {
   position: relative; display: inline-flex; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; flex: none;
 }
@@ -108,10 +106,6 @@
   padding: var(--space-4) 0 var(--space-2);
   border: none;
   background: transparent;
-}
-.profile-meta-line {
-  color: var(--muted);
-  font-size: var(--fs-sm);
 }
 @media (hover: hover) {
   .profile-hub .list > .item.admin-sheet-link {

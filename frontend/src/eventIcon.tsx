@@ -65,6 +65,7 @@ export function EventIcon({ icon, kind, size = 20, className = '' }: EventIconPr
         height={size}
         className={`event-icon-gif ${className}`.trim()}
         aria-hidden="true"
+        loading="lazy"
         decoding="async"
       />
     );
@@ -90,6 +91,7 @@ export function EventIcon({ icon, kind, size = 20, className = '' }: EventIconPr
       height={size}
       className={`event-icon-gif ${className}`.trim()}
       aria-hidden="true"
+      loading="lazy"
       decoding="async"
     />
   );

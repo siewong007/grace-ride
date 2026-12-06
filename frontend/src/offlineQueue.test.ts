@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, post } from './api';
 import {
+  OFFLINE_ACTION_MAX_AGE_MS,
   clearOfflineQueue,
   flushOfflineQueue,
   getOfflineQueue,
@@ -107,6 +108,26 @@ describe('offlineQueue', () => {
     expect(getOfflineQueue(7)).toHaveLength(1);
 
     clearOfflineSnapshots();
+    expect(getOfflineQueue(7)).toHaveLength(0);
+  });
+
+  it('drops stale queued actions older than 24h without replaying them', async () => {
+    const expired = [
+      {
+        id: 'stale-1',
+        userId: 7,
+        rideId: 88,
+        path: '/rides/88/driver-delay',
+        body: { delay_minutes: 10 },
+        label: '+10 min',
+        createdAt: new Date(Date.now() - OFFLINE_ACTION_MAX_AGE_MS - 60_000).toISOString(),
+      },
+    ];
+    localStorage.setItem('gr_offline_actions_v1', JSON.stringify(expired));
+
+    const res = await flushOfflineQueue(7);
+    expect(res).toEqual({ synced: 0, conflicts: 1, remaining: 0 });
+    expect(post).not.toHaveBeenCalled();
     expect(getOfflineQueue(7)).toHaveLength(0);
   });
 });

@@ -1,5 +1,7 @@
 package org.pjstatecm.graceride.notifications
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -10,15 +12,21 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import org.pjstatecm.graceride.GraceRideApp
 import org.pjstatecm.graceride.data.api.ApiException
+import org.pjstatecm.graceride.data.api.NotificationPrefsDto
 import org.pjstatecm.graceride.data.api.runSuspendCatching
 import org.pjstatecm.graceride.data.repo.AuthState
+import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.domain.KlTime
+import org.pjstatecm.graceride.domain.RideStatus
+import org.pjstatecm.graceride.widget.GraceRideWidgetReceiver
+import org.pjstatecm.graceride.widget.WidgetSnapshotStore
+import org.pjstatecm.graceride.widget.refreshGraceRideWidget
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic fallback notification sync so Android still surfaces unread ride and trip
- * notifications when the process has no open foreground SSE stream.
+ * Periodic fallback notification + widget sync so Android still surfaces unread ride alerts
+ * and updates pinned home-screen widgets when the WebView shell is backgrounded.
  */
 class BackgroundNotificationWorker(
     appContext: Context,
@@ -69,30 +77,8 @@ class BackgroundNotificationWorker(
                 prefs = prefs,
                 passive = true,
             )
-            // Keep home-screen widget fresh when scheduled worker wakes up, unless locked.
-            val stillSignedIn = (container.auth.state.value as? AuthState.SignedIn)?.me?.id == uid
-            if (bioLocked) {
-                org.pjstatecm.graceride.widget.WidgetSnapshotStore.clear(applicationContext)
-                org.pjstatecm.graceride.widget.refreshGraceRideWidget(applicationContext)
-            } else if (stillSignedIn) {
-                val nextRide = if (me.can("rides")) {
-                    runSuspendCatching {
-                        container.rides.upcoming(passive = true)
-                            .filter { it.status in org.pjstatecm.graceride.domain.RideStatus.active && it.viewer.isPassenger }
-                            .minByOrNull { KlTime.sortKey(it.pickupAt) }
-                    }.getOrNull()
-                } else null
-                val nextEvent = if (nextRide == null && me.can("events")) {
-                    runSuspendCatching { container.events.upcoming(passive = true).firstOrNull() }.getOrNull()
-                } else null
-                org.pjstatecm.graceride.widget.WidgetSnapshotStore.saveFromHome(
-                    applicationContext,
-                    signedIn = true,
-                    nextRide = nextRide,
-                    nextEvent = nextEvent,
-                    hideLockDetails = hideLockDetails || (prefs?.hideLockDetails == true),
-                )
-                org.pjstatecm.graceride.widget.refreshGraceRideWidget(applicationContext)
+            if (hasPinnedWidgets(applicationContext)) {
+                syncWidgetForMember(applicationContext, container, me, uid, bioLocked, hideLockDetails, prefs)
             }
             Result.success()
         } catch (e: ApiException) {
@@ -108,6 +94,62 @@ class BackgroundNotificationWorker(
 
     companion object {
         private const val UNIQUE_WORK_NAME = "gr_bg_notif_sync"
+
+        fun hasPinnedWidgets(context: Context): Boolean = runCatching {
+            val mgr = AppWidgetManager.getInstance(context.applicationContext) ?: return false
+            mgr.getAppWidgetIds(ComponentName(context.applicationContext, GraceRideWidgetReceiver::class.java)).isNotEmpty()
+        }.getOrDefault(false)
+
+        suspend fun refreshWidgetNow(context: Context, container: AppContainer) {
+            if (!hasPinnedWidgets(context)) return
+            val signedIn = container.auth.state.value as? AuthState.SignedIn ?: run {
+                WidgetSnapshotStore.clear(context)
+                refreshGraceRideWidget(context)
+                return
+            }
+            val me = signedIn.me
+            if (!me.termsAccepted) return
+            container.biometric.ensureLoaded()
+            val bioLocked = container.biometric.requiresAppGate(me.id)
+            val prefs = RealtimeStreamClient.readCachedPrefs(container.secureStore)
+            val hideLockDetails = bioLocked || container.secureStore.getString("notif_hide_lock_details") == "1"
+            syncWidgetForMember(context, container, me, me.id, bioLocked, hideLockDetails, prefs)
+        }
+
+        private suspend fun syncWidgetForMember(
+            context: Context,
+            container: AppContainer,
+            me: org.pjstatecm.graceride.data.api.Me,
+            uid: Long,
+            bioLocked: Boolean,
+            hideLockDetails: Boolean,
+            prefs: NotificationPrefsDto?,
+        ) {
+            val stillSignedIn = (container.auth.state.value as? AuthState.SignedIn)?.me?.id == uid
+            if (bioLocked) {
+                WidgetSnapshotStore.clear(context)
+                refreshGraceRideWidget(context)
+            } else if (stillSignedIn) {
+                val nextRide = if (me.can("rides")) {
+                    runSuspendCatching {
+                        container.rides.upcoming(passive = true)
+                            .filter { it.status in RideStatus.active && it.viewer.isPassenger }
+                            .minByOrNull { KlTime.sortKey(it.pickupAt) }
+                    }.getOrNull()
+                } else null
+                val nextEvent = if (nextRide == null && me.can("events")) {
+                    runSuspendCatching { container.events.upcoming(passive = true).firstOrNull() }.getOrNull()
+                } else null
+                WidgetSnapshotStore.saveFromHome(
+                    context,
+                    signedIn = true,
+                    nextRide = nextRide,
+                    nextEvent = nextEvent,
+                    hideLockDetails = hideLockDetails || (prefs?.hideLockDetails == true),
+                )
+                refreshGraceRideWidget(context)
+            }
+        }
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()

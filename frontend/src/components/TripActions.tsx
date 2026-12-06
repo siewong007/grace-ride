@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MapPin, Navigation } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { post } from '../api';
@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { useFeatures } from '../codes';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { postOrQueue } from '../offlineQueue';
+import { isAndroidShell, startAndroidLiveLocation } from '../androidBridge';
 import { Button, ErrorBox, Field, Modal, useAction, useToast } from './ui';
 
 export function requestPosition(): Promise<GeolocationPosition> {
@@ -77,6 +78,7 @@ export function StartTripButton({
     }, queued ? undefined : (pos ? t('respondedStarted') : t('startedNoLocation')));
     if (ok) {
       if (queued) toast.info(t('common:queuedOffline'));
+      else if (isAndroidShell()) startAndroidLiveLocation(ride.id, 0);
       setOpen(false);
       onStarted();
     }
@@ -145,7 +147,7 @@ export function StartTripButton({
   );
 }
 
-export function ShareLocation() {
+export function ShareLocation({ rideId = 0, tripId = 0 }: { rideId?: number; tripId?: number } = {}) {
   const { t } = useTranslation('rideDetail');
   const { isEnabled } = useFeatures();
   const gpsEnabled = isEnabled('feature.live_gps');
@@ -155,7 +157,11 @@ export function ShareLocation() {
   // Driving with the screen off stops position updates on most phones.
   useWakeLock(state === 'on' || state === 'idle');
 
-  const startWatching = () => {
+  const startWatching = useCallback(() => {
+    if (isAndroidShell() && (rideId > 0 || tripId > 0) && startAndroidLiveLocation(rideId, tripId)) {
+      setState('on');
+      return;
+    }
     if (!('geolocation' in navigator)) {
       setState('unsupported');
       return;
@@ -178,7 +184,7 @@ export function ShareLocation() {
     } catch {
       setState('denied');
     }
-  };
+  }, [rideId, tripId]);
 
   useEffect(() => {
     if (!gpsEnabled) return;
@@ -188,7 +194,7 @@ export function ShareLocation() {
         navigator.geolocation.clearWatch(watchRef.current);
       }
     };
-  }, [gpsEnabled]);
+  }, [gpsEnabled, rideId, tripId, startWatching]);
 
   if (!gpsEnabled) {
     return null;

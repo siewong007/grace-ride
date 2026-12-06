@@ -242,15 +242,26 @@ async fn ensure_capacity_for_active_bookings_tx(
     driver_id: i64,
     new_cap: i64,
     new_carpool_enabled: bool,
+    new_wheelchair_ok: bool,
+    new_child_seat: bool,
 ) -> AppResult<()> {
-    let active_rides: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT pickup_at, seats FROM rides
+    let active_rides: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT pickup_at, seats, assistance FROM rides
          WHERE driver_id=$1
            AND status IN ('pending_passenger','pending_approval','confirmed','in_progress')",
     )
     .bind(driver_id)
     .fetch_all(&mut **tx)
     .await?;
+    for (_, _, assistance) in &active_rides {
+        if !super::assistance_compatible(
+            assistance,
+            i64::from(new_wheelchair_ok),
+            i64::from(new_child_seat),
+        ) {
+            return Err(bad(lang, ErrorKey::InvalidAction));
+        }
+    }
     let active_visitors: Vec<(String, i64)> = sqlx::query_as(
         "SELECT COALESCE(
                     (SELECT MIN(er.pickup_at) FROM rides er WHERE er.event_id = pv.event_id AND er.leg = pv.leg AND er.status <> 'cancelled'),
@@ -267,8 +278,12 @@ async fn ensure_capacity_for_active_bookings_tx(
 
     let all: Vec<(Option<chrono::NaiveDateTime>, String, i64)> = active_rides
         .into_iter()
-        .chain(active_visitors)
-        .map(|(ts, seats)| (crate::util::parse_dt(&ts), ts, seats))
+        .map(|(ts, seats, _)| (crate::util::parse_dt(&ts), ts, seats))
+        .chain(
+            active_visitors
+                .into_iter()
+                .map(|(ts, seats)| (crate::util::parse_dt(&ts), ts, seats)),
+        )
         .collect();
     if all.is_empty() {
         return Ok(());
@@ -387,23 +402,39 @@ pub(super) async fn put_driver_profile(
             return Err(bad(u.lang, ErrorKey::InvalidAction));
         }
     }
-    let mut active_seats: Option<i64> = req.vehicle.as_ref().map(|v| v.seats);
-    if active_seats.is_none() {
-        active_seats = if let Some(target_id) = req.active_vehicle_id {
-            sqlx::query_scalar("SELECT seats FROM vehicles WHERE id=$1 AND user_id=$2")
-                .bind(target_id)
-                .bind(u.id)
-                .fetch_optional(&mut *tx)
-                .await?
-        } else {
-            sqlx::query_scalar(
-                "SELECT seats FROM vehicles WHERE user_id=$1 AND is_active=1 LIMIT 1",
-            )
-            .bind(u.id)
-            .fetch_optional(&mut *tx)
-            .await?
-        };
-    }
+    let existing_active: Option<(i64, i64, i64)> = if let Some(target_id) = req.active_vehicle_id {
+        sqlx::query_as(
+            "SELECT seats, wheelchair_ok, child_seat FROM vehicles WHERE id=$1 AND user_id=$2",
+        )
+        .bind(target_id)
+        .bind(u.id)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT seats, wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND is_active=1 LIMIT 1",
+        )
+        .bind(u.id)
+        .fetch_optional(&mut *tx)
+        .await?
+    };
+    let active_seats: Option<i64> = req
+        .vehicle
+        .as_ref()
+        .map(|v| v.seats)
+        .or_else(|| existing_active.map(|(s, _, _)| s));
+    let (new_wc, new_cs) = if let Some(ref v) = req.vehicle {
+        (
+            v.wheelchair_ok
+                .unwrap_or_else(|| existing_active.is_some_and(|(_, w, _)| w != 0)),
+            v.child_seat
+                .unwrap_or_else(|| existing_active.is_some_and(|(_, _, c)| c != 0)),
+        )
+    } else if let Some((_, w, c)) = existing_active {
+        (w != 0, c != 0)
+    } else {
+        (false, false)
+    };
     let effective_spare = match active_seats {
         Some(seats) if seats >= 2 => req.spare_seats.min((seats - 1).max(1)),
         _ => req.spare_seats,
@@ -419,6 +450,8 @@ pub(super) async fn put_driver_profile(
         u.id,
         resulting_cap,
         req.carpool_enabled,
+        new_wc,
+        new_cs,
     )
     .await?;
     sqlx::query("UPDATE users SET carpool_enabled=$1, spare_seats=$2 WHERE id=$3")
@@ -609,13 +642,14 @@ pub(super) async fn create_driver_vehicle(
     }
 
     let mut tx = st.db.begin().await?;
-    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(u.id)
-        .execute(&mut *tx)
-        .await?;
+    let (carpool_enabled, spare_seats): (i64, i64) =
+        sqlx::query_as("SELECT carpool_enabled, spare_seats FROM users WHERE id=$1 FOR UPDATE")
+            .bind(u.id)
+            .fetch_one(&mut *tx)
+            .await?;
 
-    let existing_by_plate: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT id, is_active FROM vehicles WHERE user_id=$1 AND plate=$2 FOR UPDATE",
+    let existing_by_plate: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, is_active, wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND plate=$2 FOR UPDATE",
     )
     .bind(u.id)
     .bind(&plate)
@@ -630,32 +664,72 @@ pub(super) async fn create_driver_vehicle(
     }
 
     let mut should_activate = req.is_active.unwrap_or(false) || count.0 == 0;
-    if !should_activate && existing_by_plate.as_ref().is_some_and(|(_, act)| *act == 1) {
-        let other: Option<(i64, i64)> = sqlx::query_as(
-            "SELECT id, seats FROM vehicles WHERE user_id=$1 AND plate<>$2 ORDER BY id ASC LIMIT 1",
+    let mut next_other_active: Option<(i64, i64, i64, i64)> = None;
+    if !should_activate
+        && existing_by_plate
+            .as_ref()
+            .is_some_and(|(_, act, _, _)| *act == 1)
+    {
+        let other: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT id, seats, wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND plate<>$2 ORDER BY id ASC LIMIT 1",
         )
         .bind(u.id)
         .bind(&plate)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some((other_id, other_seats)) = other {
-            // Deactivate first so partial unique index idx_vehicles_user_active never collides mid-tx.
-            sqlx::query("UPDATE vehicles SET is_active=0 WHERE user_id=$1 AND plate=$2")
-                .bind(u.id)
-                .bind(&plate)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("UPDATE vehicles SET is_active=1 WHERE id=$1 AND user_id=$2")
-                .bind(other_id)
-                .bind(u.id)
-                .execute(&mut *tx)
-                .await?;
-            clamp_spare_seats(&mut tx, u.id, other_seats).await?;
+        if let Some(other_tuple) = other {
+            next_other_active = Some(other_tuple);
         } else {
             should_activate = true;
         }
     }
     if should_activate {
+        let new_cap =
+            super::seat_capacity(spare_seats.min((req.seats - 1).max(1)), Some(req.seats));
+        let new_wc = req
+            .wheelchair_ok
+            .unwrap_or_else(|| existing_by_plate.is_some_and(|r| r.2 != 0));
+        let new_cs = req
+            .child_seat
+            .unwrap_or_else(|| existing_by_plate.is_some_and(|r| r.3 != 0));
+        ensure_capacity_for_active_bookings_tx(
+            &mut tx,
+            u.lang,
+            u.id,
+            new_cap,
+            carpool_enabled == 1,
+            new_wc,
+            new_cs,
+        )
+        .await?;
+    } else if let Some((_, other_seats, other_wc, other_cs)) = next_other_active {
+        let new_cap =
+            super::seat_capacity(spare_seats.min((other_seats - 1).max(1)), Some(other_seats));
+        ensure_capacity_for_active_bookings_tx(
+            &mut tx,
+            u.lang,
+            u.id,
+            new_cap,
+            carpool_enabled == 1,
+            other_wc != 0,
+            other_cs != 0,
+        )
+        .await?;
+    }
+    if let Some((other_id, other_seats, _, _)) = next_other_active {
+        // Deactivate first so partial unique index idx_vehicles_user_active never collides mid-tx.
+        sqlx::query("UPDATE vehicles SET is_active=0 WHERE user_id=$1 AND plate=$2")
+            .bind(u.id)
+            .bind(&plate)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE vehicles SET is_active=1 WHERE id=$1 AND user_id=$2")
+            .bind(other_id)
+            .bind(u.id)
+            .execute(&mut *tx)
+            .await?;
+        clamp_spare_seats(&mut tx, u.id, other_seats).await?;
+    } else if should_activate {
         sqlx::query("UPDATE vehicles SET is_active=0 WHERE user_id=$1 AND plate<>$2")
             .bind(u.id)
             .bind(&plate)
@@ -754,28 +828,29 @@ pub(super) async fn update_driver_vehicle(
             .fetch_one(&mut *tx)
             .await?;
 
-    let existing: Option<(i64, i64)> =
-        sqlx::query_as("SELECT id, is_active FROM vehicles WHERE id=$1 AND user_id=$2 FOR UPDATE")
-            .bind(id)
-            .bind(u.id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((_, current_active)) = existing else {
+    let existing: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, is_active, wheelchair_ok, child_seat FROM vehicles WHERE id=$1 AND user_id=$2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(u.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((_, current_active, cur_wc, cur_cs)) = existing else {
         return Err(not_found(u.lang));
     };
 
     let mut should_activate = req.is_active.unwrap_or(current_active == 1);
-    let mut next_other_active: Option<(i64, i64)> = None;
+    let mut next_other_active: Option<(i64, i64, i64, i64)> = None;
     if !should_activate && current_active == 1 {
-        let other: Option<(i64, i64)> = sqlx::query_as(
-            "SELECT id, seats FROM vehicles WHERE user_id=$1 AND id<>$2 ORDER BY id ASC LIMIT 1",
+        let other: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT id, seats, wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND id<>$2 ORDER BY id ASC LIMIT 1",
         )
         .bind(u.id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(other_pair) = other {
-            next_other_active = Some(other_pair);
+        if let Some(other_tuple) = other {
+            next_other_active = Some(other_tuple);
         } else {
             should_activate = true;
         }
@@ -783,15 +858,19 @@ pub(super) async fn update_driver_vehicle(
     if should_activate {
         let new_cap =
             super::seat_capacity(spare_seats.min((req.seats - 1).max(1)), Some(req.seats));
+        let new_wc = req.wheelchair_ok.unwrap_or(cur_wc != 0);
+        let new_cs = req.child_seat.unwrap_or(cur_cs != 0);
         ensure_capacity_for_active_bookings_tx(
             &mut tx,
             u.lang,
             u.id,
             new_cap,
             carpool_enabled == 1,
+            new_wc,
+            new_cs,
         )
         .await?;
-    } else if let Some((_, other_seats)) = next_other_active {
+    } else if let Some((_, other_seats, other_wc, other_cs)) = next_other_active {
         let new_cap =
             super::seat_capacity(spare_seats.min((other_seats - 1).max(1)), Some(other_seats));
         ensure_capacity_for_active_bookings_tx(
@@ -800,11 +879,13 @@ pub(super) async fn update_driver_vehicle(
             u.id,
             new_cap,
             carpool_enabled == 1,
+            other_wc != 0,
+            other_cs != 0,
         )
         .await?;
     }
 
-    if let Some((other_id, other_seats)) = next_other_active {
+    if let Some((other_id, other_seats, _, _)) = next_other_active {
         // Deactivate current vehicle before activating another to satisfy idx_vehicles_user_active.
         sqlx::query("UPDATE vehicles SET is_active=0 WHERE id=$1 AND user_id=$2")
             .bind(id)
@@ -918,18 +999,20 @@ pub(super) async fn delete_driver_vehicle(
     };
 
     let next_v: Option<(i64, i64)> = if is_active == 1 {
-        let nv: Option<(i64, i64)> = sqlx::query_as(
-            "SELECT id, seats FROM vehicles WHERE user_id=$1 AND id<>$2 ORDER BY id ASC LIMIT 1",
+        let nv: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT id, seats, wheelchair_ok, child_seat FROM vehicles WHERE user_id=$1 AND id<>$2 ORDER BY id ASC LIMIT 1",
         )
         .bind(u.id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let new_cap = match nv {
-            Some((_, next_seats)) => {
-                super::seat_capacity(spare_seats.min((next_seats - 1).max(1)), Some(next_seats))
-            }
-            None => 0,
+        let (new_cap, new_wc, new_cs) = match nv {
+            Some((_, next_seats, wc, cs)) => (
+                super::seat_capacity(spare_seats.min((next_seats - 1).max(1)), Some(next_seats)),
+                wc != 0,
+                cs != 0,
+            ),
+            None => (0, false, false),
         };
         ensure_capacity_for_active_bookings_tx(
             &mut tx,
@@ -937,9 +1020,11 @@ pub(super) async fn delete_driver_vehicle(
             u.id,
             new_cap,
             carpool_enabled == 1,
+            new_wc,
+            new_cs,
         )
         .await?;
-        nv
+        nv.map(|(nid, nseats, _, _)| (nid, nseats))
     } else {
         None
     };
@@ -986,19 +1071,27 @@ pub(super) async fn select_driver_vehicle(
             .bind(u.id)
             .fetch_one(&mut *tx)
             .await?;
-    let existing: Option<(i64, String, String, i64)> = sqlx::query_as(
-        "SELECT id, model, plate, seats FROM vehicles WHERE id=$1 AND user_id=$2 FOR UPDATE",
+    let existing: Option<(i64, String, String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, model, plate, seats, wheelchair_ok, child_seat FROM vehicles WHERE id=$1 AND user_id=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(u.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((_, model, plate, seats)) = existing else {
+    let Some((_, model, plate, seats, wc, cs)) = existing else {
         return Err(not_found(u.lang));
     };
     let new_cap = super::seat_capacity(spare_seats.min((seats - 1).max(1)), Some(seats));
-    ensure_capacity_for_active_bookings_tx(&mut tx, u.lang, u.id, new_cap, carpool_enabled == 1)
-        .await?;
+    ensure_capacity_for_active_bookings_tx(
+        &mut tx,
+        u.lang,
+        u.id,
+        new_cap,
+        carpool_enabled == 1,
+        wc != 0,
+        cs != 0,
+    )
+    .await?;
 
     sqlx::query("UPDATE vehicles SET is_active=0 WHERE user_id=$1")
         .bind(u.id)

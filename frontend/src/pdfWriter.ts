@@ -142,10 +142,81 @@ function decodeDataUrlBytes(dataUrl: string): Uint8Array {
   return bytes;
 }
 
+const CAN_USE_TO_BLOB = typeof navigator === 'undefined' || !/jsdom/i.test(navigator.userAgent);
+
+interface CanvasPageSlot {
+  width: number;
+  height: number;
+  canvas: HTMLCanvasElement | null;
+  bytes?: Uint8Array;
+  promise?: Promise<{ bytes: Uint8Array; width: number; height: number }>;
+}
+
+function encodeCanvasPage(
+  canvas: HTMLCanvasElement,
+  release: boolean,
+): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  const width = canvas.width;
+  const height = canvas.height;
+  return new Promise((resolve) => {
+    const fallback = () => {
+      const bytes = decodeDataUrlBytes(canvas.toDataURL('image/jpeg', 0.92));
+      if (release) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      resolve({ bytes, width, height });
+    };
+    if (CAN_USE_TO_BLOB && typeof canvas.toBlob === 'function') {
+      try {
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              fallback();
+              return;
+            }
+            void blob
+              .arrayBuffer()
+              .then((buf) => {
+                if (release) {
+                  canvas.width = 0;
+                  canvas.height = 0;
+                }
+                resolve({ bytes: new Uint8Array(buf), width, height });
+              })
+              .catch(fallback);
+          },
+          'image/jpeg',
+          0.92,
+        );
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    fallback();
+  });
+}
+
 function canvasWriter(mod: AdminWasmModule): PdfWriter {
-  const pages: HTMLCanvasElement[] = [];
+  const slots: CanvasPageSlot[] = [];
+  let currentSlot: CanvasPageSlot | null = null;
   let ctx: CanvasRenderingContext2D;
+  const flushCurrent = () => {
+    if (!currentSlot) return;
+    const slot = currentSlot;
+    slots.push(slot);
+    currentSlot = null;
+    if (CAN_USE_TO_BLOB && slot.canvas) {
+      slot.promise = encodeCanvasPage(slot.canvas, true).then((res) => {
+        slot.bytes = res.bytes;
+        slot.canvas = null;
+        return res;
+      });
+    }
+  };
   const newPage = () => {
+    flushCurrent();
     const canvas = document.createElement('canvas');
     canvas.width = PAGE_W * SCALE;
     canvas.height = PAGE_H * SCALE;
@@ -155,7 +226,7 @@ function canvasWriter(mod: AdminWasmModule): PdfWriter {
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.fillStyle = '#000';
     c.textBaseline = 'top';
-    pages.push(canvas);
+    currentSlot = { width: canvas.width, height: canvas.height, canvas };
     ctx = c;
   };
   newPage();
@@ -202,18 +273,47 @@ function canvasWriter(mod: AdminWasmModule): PdfWriter {
     },
     addPage: newPage,
     save(filename) {
-      const jpegPages = pages.map((canvas) => decodeDataUrlBytes(canvas.toDataURL('image/jpeg', 0.92)));
-      const widths = Uint32Array.from(pages, (c) => c.width);
-      const heights = Uint32Array.from(pages, (c) => c.height);
+      const allSlots = currentSlot ? [...slots, currentSlot] : [...slots];
+      currentSlot = null;
+      const jpegPages: Uint8Array[] = [];
+      const widthsArr: number[] = [];
+      const heightsArr: number[] = [];
+      for (const s of allSlots) {
+        if (s.bytes) {
+          jpegPages.push(s.bytes);
+        } else if (s.canvas) {
+          jpegPages.push(decodeDataUrlBytes(s.canvas.toDataURL('image/jpeg', 0.92)));
+          s.canvas.width = 0;
+          s.canvas.height = 0;
+          s.canvas = null;
+        }
+        widthsArr.push(s.width);
+        heightsArr.push(s.height);
+      }
+      const widths = new Uint32Array(widthsArr);
+      const heights = new Uint32Array(heightsArr);
       const bytes = mod.pdf_build_jpeg_pages(jpegPages, widths, heights);
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), filename);
     },
     async saveAsync(filename) {
-      const jpegPages = pages.map((canvas) => decodeDataUrlBytes(canvas.toDataURL('image/jpeg', 0.92)));
-      const widths = Uint32Array.from(pages, (c) => c.width);
-      const heights = Uint32Array.from(pages, (c) => c.height);
+      const allSlots = currentSlot ? [...slots, currentSlot] : [...slots];
+      currentSlot = null;
+      const encoded = await Promise.all(
+        allSlots.map((s) => {
+          if (s.bytes) return Promise.resolve({ bytes: s.bytes, width: s.width, height: s.height });
+          if (s.promise) return s.promise;
+          return encodeCanvasPage(s.canvas!, true).then((res) => {
+            s.bytes = res.bytes;
+            s.canvas = null;
+            return res;
+          });
+        }),
+      );
+      const jpegPages = encoded.map((p) => p.bytes);
+      const widths = Uint32Array.from(encoded, (p) => p.width);
+      const heights = Uint32Array.from(encoded, (p) => p.height);
       const bytes = await runBuildJpegPdfWasmAsync(jpegPages, widths, heights);
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);

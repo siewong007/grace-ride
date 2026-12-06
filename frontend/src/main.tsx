@@ -2,7 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
-import { AuthProvider } from './auth';
+import { AuthProvider, prefetchInitialMe } from './auth';
 import { CodesProvider } from './codes';
 import { SeasonalThemeProvider } from './components/SeasonalTheme';
 import { ConfirmProvider, ToastProvider } from './components/ui';
@@ -105,6 +105,8 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
     void navigator.storage?.persist?.().catch(() => false);
   });
 }
+
+prefetchInitialMe();
 
 void initI18n().then(() => {
   ReactDOM.createRoot(document.getElementById('root')!).render(

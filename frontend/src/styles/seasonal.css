@@ -541,8 +541,6 @@
 :root[data-season] .card,
 :root[data-season] .focus-surface {
   background: var(--season-card-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
 :root[data-season] .input,
@@ -597,8 +595,7 @@
 @media (max-width: 767px) {
   :root[data-season] .card,
   :root[data-season] .focus-surface {
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: var(--season-card-bg);
   }
   :root[data-season] .topbar,
   :root[data-season] .sidebar,

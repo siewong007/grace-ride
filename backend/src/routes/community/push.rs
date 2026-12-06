@@ -359,11 +359,7 @@ pub(super) async fn push_test(
         }
     }
 
-    let mob_client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap_or_default();
+    let mob_client = crate::util::shared_http_10s_client();
     let payload = crate::notifications::mobile_push::MobilePushPayload {
         title,
         body,
@@ -376,14 +372,13 @@ pub(super) async fn push_test(
     for (tok_id, provider, token) in mob_tokens {
         let outcome = if provider == "fcm" {
             if let Some(fcm) = secrets.fcm.as_ref() {
-                crate::notifications::mobile_push::send_fcm(&mob_client, fcm, &token, &payload)
-                    .await
+                crate::notifications::mobile_push::send_fcm(mob_client, fcm, &token, &payload).await
             } else {
                 crate::web_push::PushOutcome::Skipped
             }
         } else if provider == "apns" {
             if let Some(apns) = secrets.apns.as_ref() {
-                crate::notifications::mobile_push::send_apns(&mob_client, apns, &token, &payload)
+                crate::notifications::mobile_push::send_apns(mob_client, apns, &token, &payload)
                     .await
             } else {
                 crate::web_push::PushOutcome::Skipped

@@ -8,7 +8,7 @@
   [![Rust](https://img.shields.io/badge/Rust-Axum-000000?style=flat-square&logo=rust)](backend/)
   [![Frontend](https://img.shields.io/badge/React_19-TypeScript-1F5DB4?style=flat-square&logo=react)](frontend/)
   [![Android](https://img.shields.io/badge/Android-Compose-3DDC84?style=flat-square&logo=android)](android/)
-  [![iOS](https://img.shields.io/badge/iOS-SwiftUI-000000?style=flat-square&logo=apple)](ios/)
+  [![iOS](https://img.shields.io/badge/iOS-Paused-6B7280?style=flat-square&logo=apple)](docs/IOS.md)
   [![Database](https://img.shields.io/badge/PostgreSQL-18-336791?style=flat-square&logo=postgresql)](backend/migrations/)
   [![Auth](https://img.shields.io/badge/Auth-Passkeys_%26_2FA-2B7549?style=flat-square)](docs/TECHNICAL.md#7-security-model)
   [![License](https://img.shields.io/badge/License-Proprietary-474A4F?style=flat-square)](LICENSE)
@@ -29,7 +29,7 @@
 
 ## Quick Start
 
-Requires **PostgreSQL 18** (or Docker via `make db-up`), **Rust** (stable), and **Node.js 22+**.
+Requires **PostgreSQL 18** (or Docker via `make db-up`), **Rust** (stable), and **Bun 1.3+**.
 
 ```bash
 # 1. Start PostgreSQL & the API (http://127.0.0.1:8080)
@@ -40,7 +40,7 @@ cd backend && cargo run        # or `make dev-api`
 
 ```bash
 # 2. Start the web app (http://localhost:5173)
-cd frontend && npm ci && npm run dev
+cd frontend && bun install --frozen-lockfile && bun run dev
 ```
 
 <details>
@@ -65,9 +65,9 @@ Password for all demo accounts: `GraceRide2026!` · Simulated TOTP secret: `MFRG
 |---|---|---|
 | **API & Jobs** | Rust, Axum, SQLx, WebAuthn, Tokio, SSE | [`backend/`](backend/) |
 | **Web App** | React 19, TypeScript, Vite, Leaflet, i18next | [`frontend/`](frontend/) |
-| **Android App** | Kotlin 2.4, Jetpack Compose, Material 3, MVVM (`com.graceride`) | [`android/`](android/) |
-| **iOS App** | Swift 5.10 / SwiftUI (iOS 17+), `GraceRideKit` SPM, WidgetKit + AppIntents | [`ios/`](ios/) |
-| **Database** | PostgreSQL 18 (frozen `0001_init.sql` baseline + additive `0002`–`0004` migrations, unified reference `seed.sql`) | [`backend/migrations/`](backend/migrations/) |
+| **Android App** | Kotlin 2.5, thin Jetpack Compose native shell + hardened WebView (`com.graceride`) | [`android/`](android/) |
+| **iOS App** *(Paused)* | SwiftUI (iOS 17+), `GraceRideKit` SPM, WidgetKit + AppIntents — code preserved, active development & CI paused ([status](docs/IOS.md)) | [`ios/`](ios/) |
+| **Database** | PostgreSQL 18 (frozen `0001_init.sql` baseline + additive `0002`–`0005` migrations, unified reference `seed.sql`) | [`backend/migrations/`](backend/migrations/) |
 | **Ops & Deploy** | Docker, Caddy, OSRM, GitHub Actions, Fastlane Play rollout, encrypted backup/restore scripts | [`deploy/`](deploy/), [`scripts/`](scripts/) |
 
 ## Documentation
@@ -76,7 +76,7 @@ One authoritative file per document type:
 
 - **[`docs/TECHNICAL.md`](docs/TECHNICAL.md)** — Authoritative engineering, architecture, configuration & compliance reference
 - **[`docs/ANDROID.md`](docs/ANDROID.md)** — Native Android app architecture, capabilities, design system, signing & test guide
-- **[`docs/IOS.md`](docs/IOS.md)** — Native iOS SwiftUI app, `GraceRideKit` SPM package, WidgetKit & build/test guide
+- **[`docs/IOS.md`](docs/IOS.md)** — Native iOS SwiftUI app architecture, pause status & resume checklist
 - **[`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)** — Church member & elder user guide (Chinese, elder-friendly)
 - **[`docs/ADMIN_MANUAL.md`](docs/ADMIN_MANUAL.md)** — Administration, transport planning, reports & finance operations manual (Chinese)
 - **[`SECURITY.md`](SECURITY.md)** — Vulnerability reporting policy and responsible disclosure runbook

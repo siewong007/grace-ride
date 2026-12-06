@@ -19,29 +19,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.notifications.NotificationHelper
 import org.pjstatecm.graceride.platform.findFragmentActivity
 import org.pjstatecm.graceride.ui.GraceRideAppRoot
 import org.pjstatecm.graceride.ui.NotifLinkRouter
 import org.pjstatecm.graceride.ui.theme.GraceRideTheme
-import org.pjstatecm.graceride.ui.theme.SeasonalOverlay
-import org.pjstatecm.graceride.ui.theme.SeasonalTheme
 import org.pjstatecm.graceride.ui.theme.ThemeMode
 import java.util.Locale
 
@@ -144,15 +136,7 @@ class MainActivity : FragmentActivity() {
         }
         setContent {
             val themeModeKey by container.themeMode.collectAsStateWithLifecycle()
-            val serverSeasonKey by container.serverSeasonalTheme.collectAsStateWithLifecycle()
-            val seasonalEffectsEnabled by container.seasonalEffects.collectAsStateWithLifecycle()
-            val burstTrigger by container.seasonalBurstNonce.collectAsStateWithLifecycle()
             val textScaleKey by container.textScale.collectAsStateWithLifecycle()
-            val effectiveSeason = if (seasonalEffectsEnabled) {
-                SeasonalTheme.fromKey(serverSeasonKey)
-            } else {
-                SeasonalTheme.NORMAL
-            }
             val darkTheme = when (ThemeMode.fromKey(themeModeKey)) {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
@@ -164,21 +148,7 @@ class MainActivity : FragmentActivity() {
                 "xl" -> 1.25f
                 else -> 1.0f
             }
-            val lifecycleOwner = LocalLifecycleOwner.current
-            val scope = rememberCoroutineScope()
-            LaunchedEffect(Unit) {
-                container.refreshSeasonalTheme()
-            }
-            DisposableEffect(lifecycleOwner) {
-                val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        scope.launch { container.refreshSeasonalTheme() }
-                    }
-                }
-                lifecycleOwner.lifecycle.addObserver(observer)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-            }
-            LaunchedEffect(darkTheme, effectiveSeason) {
+            LaunchedEffect(darkTheme) {
                 enableEdgeToEdge(
                     statusBarStyle = if (darkTheme) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
@@ -195,13 +165,12 @@ class MainActivity : FragmentActivity() {
             CompositionLocalProvider(
                 LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * scaleMultiplier),
             ) {
-                GraceRideTheme(darkTheme = darkTheme, seasonalTheme = effectiveSeason) {
+                GraceRideTheme(darkTheme = darkTheme) {
                     Box(
                         Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.background),
                     ) {
-                        SeasonalOverlay(effectiveSeason, burstTrigger = burstTrigger)
                         GraceRideAppRoot(container, pendingDeepLink, pendingNotifItemId)
                     }
                 }

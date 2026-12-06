@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Clock, Hand, MapPin, Navigation } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { del, post, useApi } from '../../api';
 import { fmtAgo, fmtDistance, fmtDuration, fmtTime, useFormatT } from '../../format';
-import LiveMap, { MapPoint } from '../LiveMap';
+import type { MapPoint } from '../LiveMap';
+const LiveMap = lazy(() => import('../LiveMap'));
 import type { Ride } from '../RideCard';
 import { useWakeLock } from '../../hooks/useWakeLock';
 import { ShareLocation } from '../TripActions';
@@ -67,7 +68,7 @@ export function CollapsibleTrackCard({ ride }: { ride: Ride }) {
   const ft = useFormatT();
   const [collapsed, setCollapsed] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const { data, reload } = useApi<RideLocation>(`/rides/${ride.id}/location`, 10000);
+  const { data, reload } = useApi<RideLocation>(collapsed ? null : `/rides/${ride.id}/location`, 10000);
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -148,10 +149,12 @@ export function CollapsibleTrackCard({ ride }: { ride: Ride }) {
       >
         <div className="collapsible-grid-inner">
           <div className="stack-sm">
-            {ride.viewer.is_driver && <ShareLocation />}
+            {ride.viewer.is_driver && <ShareLocation rideId={ride.id} />}
             {eta && <EtaSummary ride={ride} eta={eta} />}
-            {points.length > 0 ? (
-              <LiveMap points={points} route={eta?.path} />
+            {!collapsed && points.length > 0 ? (
+              <Suspense fallback={<div className="map" />}>
+                <LiveMap points={points} route={eta?.path} />
+              </Suspense>
             ) : (
               !data?.sharing && <p className="muted small">{t('waitingLocation')}</p>
             )}

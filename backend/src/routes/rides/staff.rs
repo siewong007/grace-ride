@@ -644,10 +644,16 @@ pub(super) async fn exec_set_reimbursement_excluded_tx(
                         let paid: i64 = match (trip_id, driver_id) {
                             (Some(tid), Some(did)) => {
                                 sqlx::query_scalar(
-                                    "SELECT COALESCE(SUM(reimbursement_amount_cents),0)::BIGINT
-                                     FROM rides
-                                     WHERE trip_id=$1 AND id<>$2 AND driver_id=$3
-                                       AND status='completed' AND reimbursement_excluded=0",
+                                    "SELECT COALESCE(SUM(GREATEST(
+                                         x.reimbursement_amount_cents,
+                                         COALESCE((
+                                             SELECT SUM(rm.amount_cents) FROM reimbursements rm
+                                             WHERE rm.ride_id = x.id AND rm.kind = 'mileage' AND rm.status <> 'rejected'
+                                         ), 0)
+                                     )), 0)::BIGINT
+                                     FROM rides x
+                                     WHERE x.trip_id=$1 AND x.id<>$2 AND x.driver_id=$3
+                                       AND x.status='completed' AND x.reimbursement_excluded=0",
                                 )
                                 .bind(tid)
                                 .bind(r.id)

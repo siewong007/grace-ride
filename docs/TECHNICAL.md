@@ -27,7 +27,7 @@ Complete engineering, operational, security, legal/compliance, licensing, and br
 
 - **PostgreSQL 18** (native install, or containerized via `docker-compose.dev.yml` / `make db-up`)
 - **Rust** stable toolchain (`cargo`, `rustfmt`, `clippy`, plus `cargo-audit` for advisory scans)
-- **Node.js 22+** (`.nvmrc` pins `22`) and `npm`
+- **Bun 1.3+** (`bun` runtime, package manager & script runner; root and `frontend/bun.lock`)
 
 ### Local Environment Setup
 
@@ -55,8 +55,8 @@ In a second terminal, start the Vite frontend server (`tsconfig.json` uses TypeS
 
 ```bash
 cd frontend
-npm ci
-npm run dev                            # http://localhost:5173 (proxies /api to :8080)
+bun install --frozen-lockfile
+bun run dev                            # http://localhost:5173 (proxies /api to :8080)
 ```
 
 Startup applies the schema in `backend/migrations/`, then the reference rows in `backend/seed.sql`. When `DEV_MODE=true` on `localhost`, `seed::run` loads deterministic synthetic demo fixtures. Never drop a database as a routine update procedure, and **never** set `DEV_MODE=true` in production (startup aborts if `DEV_MODE=true` on a non-localhost `PUBLIC_URL`).
@@ -76,17 +76,17 @@ Versions below are the ones the lockfiles resolve to. Bump them in `backend/Carg
 | `sentry` (backend) / `@sentry/react` | 0.49 (`default-features = false`, opt-in via `SENTRY_DSN`) / 11.18 (opt-in via `VITE_SENTRY_DSN`) |
 | `cookie` / `url` | 0.18.3 (`RUSTSEC-2026-0594`) / 2.5.9 (`RUSTSEC-2026-0592`) |
 | `base64` / `sha2` / `hex` | 0.23 / 0.11 / 0.4 |
-| Node.js | 22 (`.nvmrc`) |
+| Bun | 1.3+ (`frontend/bun.lock`, `oven/bun:1-alpine` in `Dockerfile`) |
 | React / React DOM | 19.3 |
 | React Router | 7.x |
 | TypeScript / `@typescript/native` | 6.0 / 7.0 (`typescript-eslint` 8.72.2 is held: 8.73+ requires a TypeScript 7.1 nightly peer) |
 | Vite / Vitest | 8.3 / 5.1 |
 | i18next / `react-i18next` | 27.2.9 / 18.0.3 |
 | Leaflet / `react-leaflet` | 1.9 / 5.0 |
-| `lucide-react` / `wasm-pack` | 1.81 / 0.13 (WebAssembly builds from `crates/graceride-core`: `rqrr`, `quick-xml`, `miniz_oxide`, `crc32fast`, `pdf-writer`; Brotli-11 budgets `qr` ≤ 105 KiB, `admin` ≤ 195 KiB, `studio` ≤ 75 KiB, `member` ≤ 45 KiB checked by `scripts/check_wasm_budgets.mjs`) |
-| `@playwright/test` | 1.65.0 exactly (CI asserts it matches the `mcr.microsoft.com/playwright:v1.65.0-noble` image; bumping needs fresh Linux screenshot baselines) |
-| Android (Native) | `com.graceride` (`v0.1.5`, `versionCode 6`, Kotlin namespace `org.pjstatecm.graceride`) · Kotlin 2.4.21 · AGP 9.5.3 · Gradle 9.9.2 · Coroutines 1.11.0 · Core Splashscreen 1.2.0 · Jetpack Compose BOM 2025.10.00 · Navigation 2.9.5 · Material 3 · Glance 1.1.1 · WorkManager 2.10.1 · ZXing 3.5.4 · Play Services Code Scanner 16.1.0 · Coil 2.7.0 (`coil-gif`) · Retrofit 2.11.0 · OkHttp 4.12.0 (`okhttp-sse`) · Credential Manager 1.5.0 (minSdk 28, target/compileSdk 36) · `GraceRideCoreBridge.kt` UniFFI facade |
-| iOS (Native) | `org.pjstatecm.graceride` (`GraceRideKit` SPM + `GraceRideFFI` 3-slice UniFFI XCFramework SPM + WidgetKit `group.org.pjstatecm.graceride`) · Swift 5.10 · SwiftUI (iOS 17+, macOS 14+ SPM tests) · zero third-party dependencies |
+| `lucide-react` / `wasm-pack` | 1.81 / 0.13 (WebAssembly builds from `crates/graceride-core`: `rqrr`, `quick-xml`, `miniz_oxide`, `crc32fast`, `pdf-writer`; Brotli-11 budgets `qr` ≤ 105 KiB, `admin` ≤ 195 KiB, `member` ≤ 45 KiB checked by `scripts/check_wasm_budgets.mjs`; Grok Bot Studio runs natively in pure TypeScript with zero WASM overhead) |
+| `@playwright/test` | 1.65.2 exactly (CI asserts it matches the `mcr.microsoft.com/playwright:v1.65.2-noble` image; bumping needs fresh Linux screenshot baselines) |
+| Android (Thin Native Shell) | `com.graceride` (`v0.1.8`, `versionCode 9`, Kotlin namespace `org.pjstatecm.graceride`) · Kotlin 2.5.0 · AGP 9.5.3 · Gradle 9.9.3 · Coroutines 1.11.0 · Core Splashscreen 1.2.0 · Jetpack Compose BOM 2026.11.01 · Material 3 · Glance 1.1.1 · WorkManager 2.12.0 · Play Services Code Scanner 16.1.0 · Firebase Messaging 26.0.2 · Retrofit 3.0.0 · OkHttp 5.5.1 (`okhttp-sse`) · Credential Manager 1.5.0 · Hardened `GraceRideWebShell` (`WebView` + `GraceRideNativeBridge`) (minSdk 28, targetSdk 36, compileSdk 37.1) |
+| iOS (Native, Paused) | `org.pjstatecm.graceride` (`GraceRideKit` SPM + `GraceRideFFI` 3-slice UniFFI XCFramework SPM + WidgetKit `group.org.pjstatecm.graceride`) · Swift 5.10 / 6.0 · SwiftUI (iOS 17+, macOS 14+ SPM tests) · zero third-party dependencies — CI & active dev paused (see [`IOS.md`](IOS.md)) |
 
 > [!IMPORTANT]
 > **Dynamic SQL (SQLx 0.9):** `sqlx::query*` accepts only `&'static str`. SQL assembled from fixed fragments (column lists, placeholders, visibility clauses) must be wrapped in `crate::dyn_sql!(...)`; user values always travel through `.bind()`. `sqlx::AssertSqlSafe(...)` is the escape hatch for an already-built `String`. See `backend/src/util.rs`.
@@ -111,14 +111,14 @@ Run `make` (or `make help`) to list all documented targets:
 | `make dev-web` | Run Vite dev server on `:5173` |
 | `make db-up` / `make db-down` | Start / stop local PostgreSQL 18 (`grace_ride_dev` + `grace_ride_test`) via `docker-compose.dev.yml` |
 | `make fmt` | Format backend Rust code (`cargo fmt`) |
-| `make lint` | Run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `npm run lint` |
+| `make lint` | Run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `bun run lint` |
 | `make lint-android` | Run Android Lint check (`./gradlew :app:lintDebug --no-daemon`) |
-| `make test` | Run `cargo test --locked`, `npm run typecheck` (`tsc -b`), and `npm test` (Vitest) |
+| `make test` | Run `cargo test --locked`, `bun run typecheck` (`tsc -b`), and `bun run test` (Vitest) |
 | `make test-api` / `make test-web` | Run backend Cargo tests or frontend typecheck + Vitest suites individually |
 | `make test-android` | Run Android JVM unit tests and compile instrumentation tests (`:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`) |
-| `make test-ios` | Run `GraceRideKit` Swift package unit tests and build unsigned iOS Simulator target (`xcodebuild ... CODE_SIGNING_ALLOWED=NO build`) |
-| `make test-e2e` | Run Playwright browser end-to-end suites (`npm run test:e2e`) |
-| `make audit` | Run `cargo audit` (`backend/.cargo/audit.toml`) and `npm audit --omit=dev --audit-level=high` |
+| `make test-ios` *(paused)* | Run `GraceRideKit` Swift package unit tests and build unsigned iOS Simulator target (paused in CI — see [`IOS.md`](IOS.md)) |
+| `make test-e2e` | Run Playwright browser end-to-end suites (`bun run test:e2e`) |
+| `make audit` | Run `cargo audit` (`backend/.cargo/audit.toml`) and `bun audit --prod --audit-level=high` |
 | `make build` | Build production frontend bundle (including `/third-party-licenses.txt` and `.json`) + `cargo build --release --locked` |
 | `make image` | Build `grace-ride:latest` Docker image |
 | `make up` | Start generic Docker Compose production stack (`docker-compose.yml`) with `.env.production` |
@@ -154,7 +154,7 @@ Paths below are repository-relative. "Implemented" means present in source code;
 | **Community, Help & Guides**<br>`/`, `/help`, `/help/guides/*`, `/notifications`, `/admin/announcements` | Announcements (for every member, or for chosen groups and their sub-groups via `announcement_groups`, using the same audience rule as events in `audience.rs`: only those members see them on Home and are notified; the admin page lists all with `?manage=true`), answer-first member Help centre (prioritizing today's active ride and awaiting replies before ticket creation), support threads with claim/reply/close/reopen guards (no-op reopen on open tickets, closed tickets reject claims/replies), centralized notification engine (`backend/src/notifications/`: `meta.rs`, `mobile_push.rs`, `outbox.rs`, `ssrf.rs`, `resolve.rs`) with structured metadata (`category`, `event_type`, `priority`, `entity_type`, `entity_id`), per-user notification preferences (`GET/PUT /api/notifications/preferences` — muted categories, quiet hours, `hide_lock_details`, `driver_remind_mins` 15–180), durable Postgres outbox (`notification_deliveries`) with bounded retry/backoff dispatching Web Push, Telegram, WhatsApp, direct FCM HTTP v1 (RS256 service-account OAuth2), and direct APNs HTTP/2 (ES256 `.p8` JWT with auto `UNREGISTERED` / `410` token cleanup), auto-read on resolve (`resolve.rs`, `idx_notifications_entity_unread`, `POST /api/notifications/read-path`, `notificationSync.ts`, plus OS tray clearing on Android & iOS — writes mark the actor's notifications read and resolving actions clear shared `staff_queue` copies, restoring unread when released/withdrawn/declined, while syncing the bell, app-icon badge, and notification tray without touching trip-chat alerts until the ride opens), one-tap Telegram pairing tokens (`/api/push/telegram/link-token`) & webhook (`/api/push/telegram/webhook/{secret}`), mobile push token registry (`/api/push/mobile-token`), DNS-pinned SSRF guards & HMAC-SHA256 webhook signing, throttled offline chat alerts, SSE live updates (`/api/stream`) with polling fallback, encrypted native Web Push delivery (RFC 8291 `aes128gcm` + RFC 8292 `ES256` VAPID with self-test `/api/push/test` and automatic `404`/`410` stale-endpoint pruning), decoupled passenger & driver pickup reminders (auto-rearmed on `driver_id` or `pickup_at` changes) & escalation jobs, progressive 4-tier volunteer achievement badges (`none` → `bronze` → `silver` → `gold` → `platinum`, `user_badge_icons` custom icons via `PUT /admin/users/{id}/badges/{badge_key}/icon`, with opt-out), and bilingual step-by-step guides (member & staff audiences, formatted step text, optional step screenshots, stable step IDs, and persistent floating walkthrough card) | `backend/src/notifications/`, `backend/src/routes/community/`, `backend/src/web_push.rs`, `backend/src/jobs.rs`, `backend/src/stream.rs`, `frontend/src/notificationSync.ts`, `frontend/src/pages/Help.tsx`, `HelpGuides.tsx`, `HelpGuideDetail.tsx`, `HelpGuideEditor.tsx`, `components/GuideRunner.tsx`, `components/GuideSteps.tsx`, `guideProgress.ts`, `badgeIcon.tsx` |
 | **Reports & Exports**<br>`/report`, `/admin/reports` | Role-scoped personal & staff reporting: member activity/driving/ride/reimbursement/organised-event summaries across `monthly`/`quarterly`/`yearly` periods (with per-section & badge-category redaction and PDPA `report.member_view` audit trail on non-self views), capabilities discovery (`GET /admin/reports/capabilities`), multi-domain `Overview` with period-over-period comparisons (`GET /admin/reports/overview`), `Events & Groups` per-`as_group_id` & tracked-attendance analytics (`GET /admin/reports/events`), `Demand & Shortages` by area/group/slot + area driver supply (`GET /admin/reports/demand`, scoped to own events for `cell_leader`), `Finance & Claims` with `report.finance_view` audit logging, aging alerts, monthly payout trend, batch CSV links, and strict separation of transport review (`admin_reimb_review`), finance payouts + claim-level SoD verification (`admin_reimb_pay`), and bills collection (`admin_bills`), hardened rank/allowlist badge icon customization (`PUT /admin/users/{id}/badges/{badge_key}/icon`), formula-safe UTF-8 CSV exports, and CJK-capable CP1252-safe PDF generation (`pdfWriter.ts`) | `backend/src/routes/community/reports.rs`, `backend/src/routes/admin/reports/`, `frontend/src/pages/Report.tsx`, `admin/Reports.tsx`, `admin/reports/`, `reportExport.ts`, `pdfWriter.ts` |
 | **Administration & Settings**<br>`/admin`, `/admin/menu`, `/admin/audit`, `/admin/settings` | Operational dashboard & tab counts (with 24-hour pre-pickup unmatched in-group rides alerts via `alert_unmatched_24h`, `/api/admin/dashboard` `unmatched_24h_*`, and role-scoped `GET /api/admin/traffic/unmatched-24h` in Dashboard & Traffic Hub), filterable/exportable audit log (with denormalized `entity_name`), hierarchical groups & service areas, organization-wide seasonal themes (`GET /api/theme`, `PUT /api/admin/settings/theme`, `system_settings.seasonal_theme`, live SSE sync via `publish_theme`), external alert channel settings (`GET/PUT /admin/settings/alerts` storing auto-generated/rotatable P-256 VAPID keys, Telegram bot token/username, and WhatsApp webhook secrets in `app_secrets` for async `notification_deliveries` outbox dispatch), configurable data-retention & anonymisation settings (`inactive_account_retention_days` & `ride_history_retention_days`, default `0` off, `90..=3650` d, executed by `jobs::run_once`), and organization auto-lock timeout defaults (`admin_settings` restricted to `superadmin`) | `backend/src/routes/admin/`, `backend/src/web_push.rs`, `backend/src/jobs.rs`, `frontend/src/pages/admin/Dashboard.tsx`, `Audit.tsx`, `Settings.tsx`, `Menu.tsx` |
-| **Shared UI, PWA Shell & Native Mobile Apps**<br>App-wide, `android/` & `ios/` | Minimalist white/neutral surfaces with logo-blue (`#1F5DB4`) primary actions, dark mode, adjustable text size, organization-wide **Seasonal Themes** (`normal`, `christmas`, `hari_raya`, `chinese_new_year`, `deepavali` via `seasonal.ts`, `SeasonalTheme.tsx`, `styles/seasonal.css`, `theme-boot.js` on Web; `SeasonalTheme.kt`/`Theme.kt` on Android; `SeasonalTheme.swift`/`Theme.swift` on iOS) with per-user opt-out and reduced-motion support, desktop sidebar `My tools` shortcuts, mobile QuickJump search & `SwipeTabs.tsx` bottom-tab navigation, tablet icon-rail, route-level lazy code splitting with single-language lazy i18n chunks (`core.{en,zh}.ts` + route-scoped namespaces), conditional `@sentry/react` loading (with capability-URL redaction), isolated feature CSS (`styles/*.css`), animated boot splash handoff, numbered & keyset pagination, PWA manifest/icons, installed-PWA header refresh & `PullToRefresh.tsx`, `robots.txt` + `X-Robots-Tag`, build-stamped auto-versioned Service Worker (`frontend/public/sw.js` — cache-first for `/assets/*`, stale-while-revalidate for unhashed static files, Origin-varying precached module reload handling, never caching `/api/*` in `CacheStorage`), and offline trip status action queue (`offlineQueue.ts`). Companion native Android app (`android/`, Play `applicationId` `com.graceride`, Kotlin namespace `org.pjstatecm.graceride`, Material 3, MVVM) mirrors the web API and session model via Retrofit (`ApiProvider`) and `AndroidKeyStore` AES-256-GCM `SecureStore`, including `AdaptiveLayout` (`AdaptiveContentFrame`, `AdaptiveTwoColumnRow`, `AdaptiveTabRow`) for phones/foldables, `NavigationSuiteScaffold` adaptive rail, `ThemeMode` switcher, `FLAG_SECURE` (`SecureScreenEffect`), Native Google Sign-In/Linking via Custom Tabs (`graceride://auth/google`), OkHttp SSE (`RealtimeStreamClient`) + FCM/UnifiedPush (`PushTokenRegistrar`, `GraceRideMessagingService`) + `WorkManager` (`BackgroundNotificationWorker`) + tray sync, `OfflineCache` + `NetworkMonitor`, native `DriveHub`, `TripChatSheet` + inline notification reply, `LiveTripLocationService` + `LiveTrackCard`, ZXing + Play Services Code Scanner QR check-in, Glance home-screen widget (`GraceRideWidget`), `Terms`, `DriverSettings`, `ProxyRiders`, `SavedAddresses`, `GrokBotStudio` (`GrokBotMotion.kt`), animated Canvas mascots + 77 lossless WebP icon assets, 4-tier badge medallions, driver trip execution on `RideDetail`, permission-gated Staff Reports entry, PDPA JSON export, and AndroidX Custom Tabs (`WebHandoff`). Companion native iOS app (`ios/`, `org.pjstatecm.graceride`, SwiftUI iOS 17+, `GraceRideKit` SPM + WidgetKit `group.org.pjstatecm.graceride` + `GraceRideUITests`) provides passkey + native Google OAuth auth, Keychain-backed cookies/widget snapshots, durable `OfflineActionQueue`, `GrokBotMotion` complex moves, CoreLocation `LiveTripLocationManager`, AVFoundation QR scanning, native Visit/CarePass/Family/Reimbursements/Settlements/Help/Report/PasskeyResets screens, PDPA JSON export, APNs + tray sync, `Localizable.xcstrings` (`899` EN/zh-Hans strings), and seasonal theme support. | `frontend/src/App.tsx`, `styles.css`, `styles/*.css`, `seasonal.ts`, `components/SeasonalTheme.tsx`, `components/PullToRefresh.tsx`, `components/Layout.tsx`, `components/SwipeTabs.tsx`, `components/ui/`, `public/sw.js`, `public/theme-boot.js`, `public/robots.txt`, `locales/`, `offlineQueue.ts`, `android/` ([`docs/ANDROID.md`](ANDROID.md)), `ios/` ([`docs/IOS.md`](IOS.md)) |
+| **Shared UI, PWA Shell & Native Mobile Apps**<br>App-wide, `android/` & `ios/` | Minimalist white/neutral surfaces with logo-blue (`#1F5DB4`) primary actions, dark mode, adjustable text size, organization-wide **Seasonal Themes** (`normal`, `christmas`, `hari_raya`, `chinese_new_year`, `deepavali` via `seasonal.ts`, `SeasonalTheme.tsx`, `styles/seasonal.css`, `theme-boot.js` on Web; `SeasonalTheme.swift`/`Theme.swift` on iOS) with per-user opt-out and reduced-motion support, desktop sidebar `My tools` shortcuts, mobile QuickJump search & `SwipeTabs.tsx` bottom-tab navigation, tablet icon-rail, route-level lazy code splitting with single-language lazy i18n chunks (`core.{en,zh}.ts` + route-scoped namespaces), conditional `@sentry/react` loading (with capability-URL redaction), isolated feature CSS (`styles/*.css`), animated boot splash handoff, numbered & keyset pagination, PWA manifest/icons, installed-PWA header refresh & `PullToRefresh.tsx`, `robots.txt` + `X-Robots-Tag`, build-stamped auto-versioned Service Worker (`frontend/public/sw.js` — cache-first for `/assets/*`, stale-while-revalidate for unhashed static files, Origin-varying precached module reload handling, never caching `/api/*` in `CacheStorage`), optional `androidBridge.ts` hook (`window.GraceRideNative`), and offline trip status action queue (`offlineQueue.ts`). Companion thin native Android shell (`android/`, Play `applicationId` `com.graceride`, Kotlin namespace `org.pjstatecm.graceride`) hosts the authenticated React PWA inside a hardened same-origin `GraceRideWebShell` backed by bidirectional `CookieManager` ↔ `PersistentCookieJar` (`AndroidKeyStore` AES-256-GCM `SecureStore`) sync and origin-checked `@JavascriptInterface` (`GraceRideNativeBridge`), while retaining lean native Jetpack Compose Passkey/Biometric/Google/TOTP/Terms entry gates (`LoginScreen`, `UnlockScreen`, `BiometricGateScreen`, `PendingScreen`, `TermsScreen`), `FLAG_SECURE` (`SecureScreenEffect`), Native Google Sign-In Custom Tabs (`graceride://auth/google`), OkHttp SSE (`RealtimeStreamClient`) + FCM/UnifiedPush (`PushTokenRegistrar`, `GraceRideMessagingService`) + `WorkManager` (`BackgroundNotificationWorker`) + inline reply/readiness actions, `LiveTripLocationService` foreground GPS + 80m auto-arrival, Play Services Code Scanner QR check-in, Glance home-screen widget (`GraceRideWidget`), `NetworkMonitor`, and AndroidX Custom Tabs (`WebHandoff`). Companion native iOS app (`ios/`, `org.pjstatecm.graceride`, SwiftUI iOS 17+, `GraceRideKit` SPM + WidgetKit `group.org.pjstatecm.graceride` + `GraceRideUITests`) is currently paused (see [`docs/IOS.md`](IOS.md)). | `frontend/src/App.tsx`, `androidBridge.ts`, `styles.css`, `styles/*.css`, `seasonal.ts`, `components/SeasonalTheme.tsx`, `components/PullToRefresh.tsx`, `components/Layout.tsx`, `components/SwipeTabs.tsx`, `components/ui/`, `public/sw.js`, `public/theme-boot.js`, `public/robots.txt`, `locales/`, `offlineQueue.ts`, `android/` ([`docs/ANDROID.md`](ANDROID.md)), `ios/` ([`docs/IOS.md`](IOS.md)) |
 | **Capacity & Operations**<br>Backend & `scripts/` | PostgreSQL connection pool with timezone & statement timeouts, 60 s reminder/escalation/schedule loop, periodic housekeeping job, `/api/health` + binary `healthcheck` subcommand, `age`/`gpg`-capable backup/restore/drill scripts, self-hosted OSRM setup script, Bloub-style animated GIF icon generator, and synthetic 1,000-member capacity test harness | `backend/src/lib.rs`, `jobs.rs`, `backend/tests/capacity.rs`, `scripts/backup.sh`, `restore.sh`, `restore_drill.sh`, `setup_osrm_malaysia.sh`, `capacity_baseline.sh`, `generate_animated_icon_gifs.py` |
 
 ### Boundaries & Outstanding Work
@@ -486,21 +486,20 @@ If validation fails, restore the staged files before reloading. If the reload ca
   docker compose start app
   ```
   Always take a fresh backup before restoring over production.
-- **Monitoring, Storage & Scheduled Backups:** Point an external uptime monitor at `GET /api/health` (returns `200` with `{ status, db, version, db_latency_ms, uptime_secs }` or `503` on DB failure; container `HEALTHCHECK` runs `/app/grace-ride healthcheck`). Privileged operators (`admin_settings:view`) can inspect pool, SSE connections, `session_cache_entries`, outbox state, `files_storage_bytes`, `attestation_crl`, and `codes_etag` via `GET /api/admin/health/detail` or scrape Prometheus exposition metrics via `GET /api/admin/metrics`. Uploads enforce `MAX_USER_STORAGE_BYTES` (default 100 MB) and `MAX_TOTAL_STORAGE_BYTES` (default 5 GB) with cached `?thumb=1` sidecars (`private, max-age=31536000, immutable` on `CacheableMedia`). Automated scheduling templates live in `scripts/backup_cron.example` and `deploy/grace-ride-backup.{service,timer}`, `deploy/docker-compose.aic.yml` configures Postgres 18 query/checkpoint/timeout tunables, and `.github/workflows/ci.yml` includes a weekly scheduled `security-audit` job (`cargo audit` + `npm audit --omit=dev --audit-level=high`). Monitor Docker JSON logs for `background job failed`, HTTP `5xx`, `rate limited`, and `blocked cross-origin request`.
+- **Monitoring, Storage & Scheduled Backups:** Point an external uptime monitor at `GET /api/health` (returns `200` with `{ status, db, version, db_latency_ms, uptime_secs }` or `503` on DB failure; container `HEALTHCHECK` runs `/app/grace-ride healthcheck`). Privileged operators (`admin_settings:view`) can inspect pool, SSE connections, `session_cache_entries`, outbox state, `files_storage_bytes`, `attestation_crl`, and `codes_etag` via `GET /api/admin/health/detail` or scrape Prometheus exposition metrics via `GET /api/admin/metrics`. Uploads enforce `MAX_USER_STORAGE_BYTES` (default 100 MB) and `MAX_TOTAL_STORAGE_BYTES` (default 5 GB) with cached `?thumb=1` sidecars (`private, max-age=31536000, immutable` on `CacheableMedia`). Automated scheduling templates live in `scripts/backup_cron.example` and `deploy/grace-ride-backup.{service,timer}`, `deploy/docker-compose.aic.yml` configures Postgres 18 query/checkpoint/timeout tunables, and `.github/workflows/ci.yml` includes a weekly scheduled `security-audit` job (`cargo audit` + `bun audit --prod --audit-level=high`). Monitor Docker JSON logs for `background job failed`, HTTP `5xx`, `rate limited`, and `blocked cross-origin request`.
 
 ---
 
 ## 6. Testing & Verification
 
-`.github/workflows/ci.yml` is the authoritative verification pipeline (PostgreSQL 18 service container, Rust stable fmt/clippy/test/audit, Playwright `v1.65.0-noble` frontend lint/unit/build/e2e/audit, Android JDK 17 `:app:testDebugUnitTest` / `:app:testReleaseUnitTest` / `:app:lintDebug` / `:app:assembleDebug` / `:app:compileDebugAndroidTestKotlin` plus disposable-key `:app:assembleRelease` & API 36 emulator cold-start smoke check via `scripts/test_android_release.sh`, iOS `macos-15` `GraceRideKit` `swift test` + unsigned Simulator `xcodebuild`, and Docker image build).
+`.github/workflows/ci.yml` is the authoritative verification pipeline (PostgreSQL 18 service container, Rust stable fmt/clippy/test/audit, Playwright `v1.65.2-noble` frontend Bun lint/unit/build/e2e/audit, Android JDK 17 `:app:testDebugUnitTest` / `:app:testReleaseUnitTest` / `:app:lintDebug` / `:app:assembleDebug` / `:app:compileDebugAndroidTestKotlin` plus disposable-key `:app:assembleRelease` & API 36 emulator cold-start smoke check via `scripts/test_android_release.sh`, Docker image build, plus the paused iOS `macos-15` job).
 
 ### Local Verification Commands
 
 **WebAssembly & Backend** (uses disposable per-test schemas inside `TEST_DATABASE_URL` and cleans up stale test schemas automatically—**never** point `TEST_DATABASE_URL` at a real database):
 
 ```bash
-./scripts/build_wasm.sh                  # compiles pkg/{qr,admin,studio,member} + extracts wasm-licenses.json
-./scripts/build_mobile_ffi.sh            # builds graceride-ffi + generates Kotlin/Swift UniFFI bindings
+./scripts/build_wasm.sh                  # compiles pkg/{qr,admin,member} + extracts wasm-licenses.json
 createdb grace_ride_test                 # once (or `make db-up` via docker-compose.dev.yml)
 cargo test -p graceride-core --all-features --locked
 cd backend
@@ -518,13 +517,13 @@ cargo run --example role_matrix
 
 ```bash
 cd frontend
-npm ci
-npm run lint                             # ESLint + jsx-a11y + react-hooks (--max-warnings 0)
-npm run typecheck                        # tsc -b across app, test, and node project references
-npm run test                             # Vitest + Testing Library suites
-npm run build                            # prebuild license bundle + tsc -b + vite build
-npm run test:e2e                         # Playwright suites against vite preview (:4173)
-npm audit --omit=dev --audit-level=high
+bun install --frozen-lockfile
+bun run lint                             # ESLint + jsx-a11y + react-hooks (--max-warnings 0)
+bun run typecheck                        # tsc -b across app, test, and node project references
+bun run test                             # Vitest + Testing Library suites
+bun run build                            # prebuild license bundle + tsc -b + vite build
+bun run test:e2e                         # Playwright suites against vite preview (:4173)
+bun audit --prod --audit-level=high
 ```
 
 **Native Android Tests:**
@@ -539,14 +538,14 @@ cd android
 bash ../scripts/test_android_release.sh
 ```
 
-**Native iOS Tests (`macOS + Xcode`):**
+**Native iOS Tests (`macOS + Xcode`, paused in CI):**
 
 ```bash
 make test-ios                           # 46 GraceRideKit SwiftPM unit tests across 12 suites + unsigned Simulator xcodebuild (incl. GraceRideUITests)
 ```
 
 > [!WARNING]
-> **Visual Baselines:** Playwright screenshot baselines (`frontend/e2e/visual.spec.ts-snapshots/*-linux.png`) are rendered inside `mcr.microsoft.com/playwright:v1.65.0-noble`. Keep the container tag in `.github/workflows/ci.yml` synced with `@playwright/test` in `frontend/package-lock.json`, and regenerate visual snapshots in that Linux container rather than macOS.
+> **Visual Baselines:** Playwright screenshot baselines (`frontend/e2e/visual.spec.ts-snapshots/*-linux.png`) are rendered inside `mcr.microsoft.com/playwright:v1.65.2-noble`. Keep the container tag in `.github/workflows/ci.yml` synced with `@playwright/test` in `frontend/bun.lock`, and regenerate visual snapshots in that Linux container rather than macOS.
 
 ### Test Suite Inventory
 
@@ -596,7 +595,7 @@ Grace Ride holds home/pickup addresses, phone numbers, live trip GPS, health-rel
 | **Uploads & Body Caps** | JSON/API bodies capped at `128 KB` (uploads `9 MB` body / `8 MB` file; bulk fare upload `1 MB`); names ≤60 chars, phones 10–20 chars. Magic-byte MIME verification (`JPG`/`PNG`/`WEBP`/`GIF`/`HEIC`/`PDF`), strict fail-closed EXIF/XMP/IPTC stripping on JPEG/PNG/WebP uploads (rejecting malformed framing), random disk filenames, `CSP: sandbox`, attachment ownership verification on events, settlements, and help guides. | `lib.rs`, `util.rs`, `routes/files.rs`, `routes/area_photos.rs` |
 | **Live GPS & Routing Privacy** | GPS accepted only on `in_progress` rides, deleted on completion, swept when stale, capped at `MAX_LIVE_DRIVERS`. Android's `LiveTripLocationService` enforces a pre-GPS server liveness check plus SSE, watchdog, and session-lock/sign-out auto-stop. Geocoding/routing sends only address text and coordinates (never member names, phones, or client IPs; Photon is server-proxied). Geocode cache expires after 30 days; addresses are omitted from server logs. | `routes/rides/`, `routing/`, `jobs.rs`, `android/.../LiveTripLocationService.kt` |
 | **Audit Trail** | Logs every state mutation (logins, failed logins with IP, sign-outs, MFA/passkey changes, role/member updates, ride/event/bill/help/draft/area-photo actions, uploads, and actor-less system escalations/expiries) naming changed fields rather than sensitive payloads. Retained for `AUDIT_RETENTION_DAYS`. | `util::audit`, `routes/admin/` |
-| **Container & Supply Chain** | Non-root user (`uid 10001`), `read_only: true` rootfs, `cap_drop: [ALL]`, `no-new-privileges`, memory/PID limits; lockfiles enforced (`--locked`, `npm ci`); CI runs `cargo audit` and `npm audit` + weekly Dependabot. | `Dockerfile`, `docker-compose*.yml`, `.github/` |
+| **Container & Supply Chain** | Non-root user (`uid 10001`), `read_only: true` rootfs, `cap_drop: [ALL]`, `no-new-privileges`, memory/PID limits; lockfiles enforced (`--locked`, `bun install --frozen-lockfile`); CI runs `cargo audit` and `bun audit` + weekly Dependabot. | `Dockerfile`, `docker-compose*.yml`, `.github/` |
 
 ### Auto-Lock, Offline Cache & Backup Codes
 
@@ -715,9 +714,9 @@ Grace Ride (恩典同行), including its source code, UI design, documentation, 
 
 #### Web Application Bundle (Distributed to Browsers)
 
-`npm run build` automatically runs `frontend/scripts/third-party-licenses.mjs` (`prebuild`), generating `/third-party-licenses.txt` (the plain-text notice that travels with the bundle) and `/third-party-licenses.json` (the same data as `{ name, version, license, text }`) with full licence texts for all production npm packages. `/terms` links to the in-app `/licences` page, which reads the JSON and shows one folded row per package with a search box; the `.txt` stays available at its own URL for anyone who wants the raw notice.
+`bun run build` automatically runs `frontend/scripts/third-party-licenses.mjs` (`prebuild`), generating `/third-party-licenses.txt` (the plain-text notice that travels with the bundle) and `/third-party-licenses.json` (the same data as `{ name, version, license, text }`) with full licence texts for all production JS packages (plus Rust WASM crates from `wasm-licenses.json`). `/terms` links to the in-app `/licences` page, which reads the JSON and shows one folded row per package with a search box; the `.txt` stays available at its own URL for anyone who wants the raw notice.
 
-Production dependency licence summary (`frontend/package-lock.json`, 77 resolved packages):
+Production dependency licence summary (`frontend/bun.lock`, 77 resolved packages):
 
 | Licence | Count | Notes |
 |---|---|---|
@@ -737,7 +736,7 @@ The Rust server runs on the church's infrastructure and is not distributed to en
 **Whenever dependencies change**, regenerate and inspect third-party notices (writes both the `.txt` and the `.json` the `/licences` page reads):
 
 ```bash
-cd frontend && node scripts/third-party-licenses.mjs
+cd frontend && bun scripts/third-party-licenses.mjs
 ```
 
 ### Brand Asset Guide (`docs/brand/grace-ride-logo-kit/`)

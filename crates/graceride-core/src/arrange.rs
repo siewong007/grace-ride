@@ -152,221 +152,385 @@ fn arrange_with_weights(
     fixed: &HashMap<i64, i64>,
     weights: ArrangeWeights,
 ) -> Arrangement {
+    let n_r = riders.len();
+    let n_c = cars.len();
     let car_idx: HashMap<i64, usize> = cars
         .iter()
         .enumerate()
         .map(|(i, c)| (c.driver_id, i))
         .collect();
-    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); cars.len()];
+    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); n_c];
+    let mut car_seats: Vec<i64> = vec![0; n_c];
+    let mut rider_car: Vec<Option<usize>> = vec![None; n_r];
+    let mut is_fixed: Vec<bool> = vec![false; n_r];
     let mut open = Vec::new();
     for (i, r) in riders.iter().enumerate() {
-        match fixed.get(&r.ride_id).and_then(|d| car_idx.get(d)) {
-            Some(&c) => groups[c].push(i),
-            None => open.push(i),
+        if let Some(&d) = fixed.get(&r.ride_id) {
+            is_fixed[i] = true;
+            if let Some(&c) = car_idx.get(&d) {
+                groups[c].push(i);
+                car_seats[c] += r.seats;
+                rider_car[i] = Some(c);
+            }
+        } else {
+            open.push(i);
         }
     }
 
-    let fits = |groups: &[Vec<usize>], c: usize, i: usize| -> bool {
-        let car = &cars[c];
-        let r = &riders[i];
-        if r.passenger_id == car.driver_id {
-            return false;
-        }
-        // Suggestions stay inside the rider's group; only an admin's manual pick goes outside.
-        if r.group.is_some_and(|grp| !car.drive_groups.contains(&grp)) {
-            return false;
-        }
-        // Accessibility compatibility: wheelchair needs wheelchair-accessible boot; stroller needs child_seat.
-        let assist = r.assistance.trim().to_ascii_lowercase();
-        let is_wheelchair = assist.contains("wheelchair") || r.assistance.contains("轮椅");
-        let is_stroller = assist.contains("stroller")
-            || assist.contains("child")
-            || r.assistance.contains("婴儿车")
-            || r.assistance.contains("安全座椅");
-        if is_wheelchair && !car.wheelchair_ok {
-            return false;
-        }
-        if is_stroller && !car.child_seat {
-            return false;
-        }
-        let used_seats: i64 = groups[c].iter().map(|&j| riders[j].seats).sum();
-        if used_seats + r.seats > car.seats_left {
-            return false;
-        }
-        if !car.carpool && (car.other_rides > 0 || !groups[c].is_empty()) {
-            return false;
-        }
-        true
-    };
-
-    let cost = |groups: &[Vec<usize>], c: usize, i: usize| -> f64 {
-        let car = &cars[c];
-        let r = &riders[i];
-        let others: Vec<usize> = groups[c].iter().copied().filter(|&j| j != i).collect();
-        let mut km = if others.is_empty() {
-            weights.empty_car_km
-        } else {
-            others
-                .iter()
-                .map(|&j| distance_km(r, &riders[j]) * weights.distance_scale)
-                .fold(f64::INFINITY, f64::min)
+    if n_c == 0 || open.is_empty() {
+        return Arrangement {
+            placed: Vec::new(),
+            unplaced: open.into_iter().map(|i| riders[i].ride_id).collect(),
         };
-        if car.area_ids.contains(&r.area_id) {
-            km += weights.per_extra_area_km * car.area_ids.len().saturating_sub(1) as f64;
-        } else {
-            km += weights.area_penalty_km;
-        }
-        if let Some((prev, times)) = r.last {
-            if prev == car.driver_id {
-                km -= LAST_DRIVER_KM + PER_RIDE_TOGETHER_KM * times.min(MAX_TOGETHER) as f64;
+    }
+
+    // Precompute immutable per-rider metadata once.
+    struct RiderMeta {
+        is_wheelchair: bool,
+        is_stroller: bool,
+        supper: u8,
+        pickup_mins: Option<i64>,
+    }
+    let meta: Vec<RiderMeta> = riders
+        .iter()
+        .map(|r| {
+            let trimmed = r.assistance.trim();
+            let (is_wheelchair, is_stroller) = if trimmed.is_empty() {
+                (false, false)
+            } else {
+                let assist = trimmed.to_ascii_lowercase();
+                (
+                    assist.contains("wheelchair")
+                        || assist.contains("kerusi roda")
+                        || r.assistance.contains("轮椅")
+                        || r.assistance.contains("輪椅"),
+                    assist.contains("stroller")
+                        || assist.contains("child")
+                        || assist.contains("kereta sorong")
+                        || r.assistance.contains("婴儿车")
+                        || r.assistance.contains("嬰兒車")
+                        || r.assistance.contains("儿童座椅")
+                        || r.assistance.contains("兒童座椅")
+                        || r.assistance.contains("安全座椅"),
+                )
+            };
+            let supper = match r.supper_choice.as_str() {
+                "supper" => 1,
+                "direct_home" => 2,
+                _ => 0,
+            };
+            let pickup_mins = if r.pickup_at.is_empty() {
+                None
+            } else {
+                parse_pickup_minutes(&r.pickup_at)
+            };
+            RiderMeta {
+                is_wheelchair,
+                is_stroller,
+                supper,
+                pickup_mins,
             }
+        })
+        .collect();
+
+    // Precompute flat symmetric distance matrix `n_r * n_r` (half trig calls).
+    let mut dist_scaled_km = vec![0.0_f64; n_r * n_r];
+    for i in 0..n_r {
+        for j in (i + 1)..n_r {
+            let d = distance_km(&riders[i], &riders[j]) * weights.distance_scale;
+            dist_scaled_km[i * n_r + j] = d;
+            dist_scaled_km[j * n_r + i] = d;
         }
-        if r.paired_driver_id == Some(car.driver_id) {
-            km -= PAIRED_LEG_CONTINUITY_KM;
-        }
-        if car.recurring_areas.contains(&r.area_id) {
-            km -= RECURRING_AVAILABILITY_BONUS_KM;
-        }
-        if r.supper_choice == "supper" || r.supper_choice == "direct_home" {
-            let clash = others.iter().any(|&j| {
-                let oc = riders[j].supper_choice.as_str();
-                (oc == "supper" || oc == "direct_home") && oc != r.supper_choice
-            });
-            if clash {
-                km += SUPPER_MISMATCH_KM;
-            }
-        }
-        if !r.pickup_at.is_empty() {
-            if let Some(my_mins) = parse_pickup_minutes(&r.pickup_at) {
-                let diverges = others.iter().any(|&j| {
-                    parse_pickup_minutes(&riders[j].pickup_at)
-                        .is_some_and(|om| (om - my_mins).abs() > 30)
-                });
-                if diverges {
-                    km += TIME_SPREAD_PENALTY_KM;
+    }
+
+    // Precompute flat `n_c * n_r` static compatibility and base per-(car, rider) cost.
+    let mut can_pair = vec![false; n_c * n_r];
+    let mut base_cost = vec![0.0_f64; n_c * n_r];
+    for (c, car) in cars.iter().enumerate() {
+        let row_off = c * n_r;
+        let extra_area_cost =
+            weights.per_extra_area_km * car.area_ids.len().saturating_sub(1) as f64;
+        for (i, (r, m)) in riders.iter().zip(meta.iter()).enumerate() {
+            let ok = r.passenger_id != car.driver_id
+                && !r.group.is_some_and(|grp| !car.drive_groups.contains(&grp))
+                && (!m.is_wheelchair || car.wheelchair_ok)
+                && (!m.is_stroller || car.child_seat);
+            can_pair[row_off + i] = ok;
+
+            let mut km = if car.area_ids.contains(&r.area_id) {
+                extra_area_cost
+            } else {
+                weights.area_penalty_km
+            };
+            if let Some((prev, times)) = r.last {
+                if prev == car.driver_id {
+                    km -= LAST_DRIVER_KM + PER_RIDE_TOGETHER_KM * times.min(MAX_TOGETHER) as f64;
                 }
             }
+            if r.paired_driver_id == Some(car.driver_id) {
+                km -= PAIRED_LEG_CONTINUITY_KM;
+            }
+            if car.recurring_areas.contains(&r.area_id) {
+                km -= RECURRING_AVAILABILITY_BONUS_KM;
+            }
+            base_cost[row_off + i] = km;
+        }
+    }
+
+    let fits_into = |c: usize, used_seats: i64, count: usize, i: usize| -> bool {
+        let car = &cars[c];
+        can_pair[c * n_r + i]
+            && used_seats + riders[i].seats <= car.seats_left
+            && (car.carpool || (car.other_rides == 0 && count == 0))
+    };
+
+    let rider_cost_in = |c: usize, members: &[usize], i: usize| -> f64 {
+        let mut km = base_cost[c * n_r + i];
+        let mut min_dist = f64::INFINITY;
+        let mut has_other = false;
+        let my_sup = meta[i].supper;
+        let mut clash = false;
+        let my_mins = meta[i].pickup_mins;
+        let mut diverges = false;
+        let d_off = i * n_r;
+        for &j in members {
+            if j == i {
+                continue;
+            }
+            has_other = true;
+            let d = dist_scaled_km[d_off + j];
+            if d < min_dist {
+                min_dist = d;
+            }
+            if !clash && my_sup != 0 {
+                let oc = meta[j].supper;
+                if oc != 0 && oc != my_sup {
+                    clash = true;
+                }
+            }
+            if !diverges {
+                if let (Some(a), Some(b)) = (my_mins, meta[j].pickup_mins) {
+                    if (b - a).abs() > 30 {
+                        diverges = true;
+                    }
+                }
+            }
+        }
+        km += if has_other {
+            min_dist
+        } else {
+            weights.empty_car_km
+        };
+        if clash {
+            km += SUPPER_MISMATCH_KM;
+        }
+        if diverges {
+            km += TIME_SPREAD_PENALTY_KM;
         }
         km
     };
 
+    let mut is_placed_by_us = vec![false; n_r];
+    let car_cost = |c: usize, members: &[usize], placed_flags: &[bool]| -> f64 {
+        let mut s = 0.0;
+        for &i in members {
+            if placed_flags[i] {
+                s += rider_cost_in(c, members, i);
+            }
+        }
+        s
+    };
+
     // Hardest first.
-    let options =
-        |groups: &[Vec<usize>], i: usize| (0..cars.len()).filter(|&c| fits(groups, c, i)).count();
     open.sort_by_key(|&i| {
+        let opts = (0..n_c)
+            .filter(|&c| fits_into(c, car_seats[c], groups[c].len(), i))
+            .count();
         (
             !riders[i].needs_assistance,
-            options(&groups, i),
+            opts,
             -riders[i].seats,
             riders[i].ride_id,
         )
     });
     let mut unplaced = Vec::new();
-    let mut placed_by_us: Vec<usize> = Vec::new();
+    let mut placed_by_us: Vec<usize> = Vec::with_capacity(open.len());
     for &i in &open {
-        let best = (0..cars.len())
-            .filter(|&c| fits(&groups, c, i))
-            .map(|c| (c, cost(&groups, c, i)))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let mut best: Option<(usize, f64)> = None;
+        for c in 0..n_c {
+            if !fits_into(c, car_seats[c], groups[c].len(), i) {
+                continue;
+            }
+            groups[c].push(i);
+            let sc = rider_cost_in(c, &groups[c], i);
+            groups[c].pop();
+            if best.is_none_or(|(_, bc)| sc < bc) {
+                best = Some((c, sc));
+            }
+        }
         match best {
             Some((c, _)) => {
                 groups[c].push(i);
+                car_seats[c] += riders[i].seats;
+                rider_car[i] = Some(c);
+                is_placed_by_us[i] = true;
                 placed_by_us.push(i);
             }
             None => unplaced.push(riders[i].ride_id),
         }
     }
 
-    let car_of = |groups: &[Vec<usize>], i: usize| groups.iter().position(|g| g.contains(&i));
-    let total = |groups: &[Vec<usize>]| -> f64 {
-        placed_by_us
-            .iter()
-            .filter_map(|&i| car_of(groups, i).map(|c| cost(groups, c, i)))
-            .sum()
-    };
+    let mut car_costs: Vec<f64> = (0..n_c)
+        .map(|c| car_cost(c, &groups[c], &is_placed_by_us))
+        .collect();
+    let car_movable: Vec<bool> = (0..n_c)
+        .map(|c| groups[c].iter().all(|&i| is_placed_by_us[i]))
+        .collect();
+
     for _ in 0..IMPROVE_PASSES {
         let mut improved = false;
+
+        // 1. Single-rider relocation (in-place incremental delta over the 2 affected cars).
         for &i in &placed_by_us {
-            let Some(from) = car_of(&groups, i) else {
+            let Some(from) = rider_car[i] else {
                 continue;
             };
-            let before = total(&groups);
-            let mut without = groups.clone();
-            without[from].retain(|&j| j != i);
-            let best = (0..cars.len())
-                .filter(|&c| c != from && fits(&without, c, i))
-                .map(|c| {
-                    let mut g = without.clone();
-                    g[c].push(i);
-                    let t = total(&g);
-                    (g, t)
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((g, after)) = best {
-                if after + MIN_GAIN_KM < before {
-                    groups = g;
-                    improved = true;
+            let Some(pos_in_from) = groups[from].iter().position(|&x| x == i) else {
+                continue;
+            };
+            let r_seats = riders[i].seats;
+            groups[from].remove(pos_in_from);
+            let old_from = car_costs[from];
+            let new_from = car_cost(from, &groups[from], &is_placed_by_us);
+            let mut best_c = None;
+            let mut best_gain = MIN_GAIN_KM;
+            let mut best_to_cost = 0.0;
+
+            for c in 0..n_c {
+                if c == from || !fits_into(c, car_seats[c], groups[c].len(), i) {
+                    continue;
+                }
+                groups[c].push(i);
+                let new_to = car_cost(c, &groups[c], &is_placed_by_us);
+                groups[c].pop();
+                let before_pair = old_from + car_costs[c];
+                let after_pair = new_from + new_to;
+                if after_pair + best_gain < before_pair {
+                    best_gain = before_pair - after_pair;
+                    best_c = Some(c);
+                    best_to_cost = new_to;
                 }
             }
+
+            if let Some(c) = best_c {
+                groups[c].push(i);
+                car_seats[from] -= r_seats;
+                car_seats[c] += r_seats;
+                rider_car[i] = Some(c);
+                car_costs[from] = new_from;
+                car_costs[c] = best_to_cost;
+                improved = true;
+            } else {
+                groups[from].insert(pos_in_from, i);
+            }
         }
+
+        // 2. Pairwise rider swap (O(1) pre-checks + incremental 2-car evaluation, zero clones).
         for (x, &i) in placed_by_us.iter().enumerate() {
             for &j in &placed_by_us[x + 1..] {
-                let (Some(a), Some(b)) = (car_of(&groups, i), car_of(&groups, j)) else {
+                let (Some(a), Some(b)) = (rider_car[i], rider_car[j]) else {
                     continue;
                 };
-                if a == b {
+                if a == b || !can_pair[b * n_r + i] || !can_pair[a * n_r + j] {
                     continue;
                 }
-                let mut g = groups.clone();
-                g[a].retain(|&k| k != i);
-                g[b].retain(|&k| k != j);
-                if !fits(&g, b, i) {
+                let si = riders[i].seats;
+                let sj = riders[j].seats;
+                let new_a_seats = car_seats[a] - si + sj;
+                let new_b_seats = car_seats[b] - sj + si;
+                if new_a_seats > cars[a].seats_left || new_b_seats > cars[b].seats_left {
                     continue;
                 }
-                g[b].push(i);
-                if !fits(&g, a, j) {
+                // Car counts remain unchanged in both `a` and `b`, so carpool limits still hold if already valid,
+                // unless `carpool == false` requires `other_rides == 0 && count == 1`.
+                if (!cars[a].carpool && (cars[a].other_rides > 0 || groups[a].len() > 1))
+                    || (!cars[b].carpool && (cars[b].other_rides > 0 || groups[b].len() > 1))
+                {
                     continue;
                 }
-                g[a].push(j);
-                if total(&g) + MIN_GAIN_KM < total(&groups) {
-                    groups = g;
+                let Some(pa) = groups[a].iter().position(|&k| k == i) else {
+                    continue;
+                };
+                let Some(pb) = groups[b].iter().position(|&k| k == j) else {
+                    continue;
+                };
+                groups[a][pa] = j;
+                groups[b][pb] = i;
+                let new_a_cost = car_cost(a, &groups[a], &is_placed_by_us);
+                let new_b_cost = car_cost(b, &groups[b], &is_placed_by_us);
+                if new_a_cost + new_b_cost + MIN_GAIN_KM < car_costs[a] + car_costs[b] {
+                    car_seats[a] = new_a_seats;
+                    car_seats[b] = new_b_seats;
+                    rider_car[i] = Some(b);
+                    rider_car[j] = Some(a);
+                    car_costs[a] = new_a_cost;
+                    car_costs[b] = new_b_cost;
+                    improved = true;
+                } else {
+                    groups[a][pa] = i;
+                    groups[b][pb] = j;
+                }
+            }
+        }
+
+        // 3. Whole-car swap (O(C^2) with precomputed car_movable + in-place costs, zero clones).
+        for a in 0..n_c {
+            if !car_movable[a] {
+                continue;
+            }
+            for b in (a + 1)..n_c {
+                if !car_movable[b] || (groups[a].is_empty() && groups[b].is_empty()) {
+                    continue;
+                }
+                let b_fits_a = car_seats[b] <= cars[a].seats_left
+                    && (cars[a].carpool || (cars[a].other_rides == 0 && groups[b].len() <= 1))
+                    && groups[b].iter().all(|&i| can_pair[a * n_r + i]);
+                if !b_fits_a {
+                    continue;
+                }
+                let a_fits_b = car_seats[a] <= cars[b].seats_left
+                    && (cars[b].carpool || (cars[b].other_rides == 0 && groups[a].len() <= 1))
+                    && groups[a].iter().all(|&i| can_pair[b * n_r + i]);
+                if !a_fits_b {
+                    continue;
+                }
+                let new_a_cost = car_cost(a, &groups[b], &is_placed_by_us);
+                let new_b_cost = car_cost(b, &groups[a], &is_placed_by_us);
+                if new_a_cost + new_b_cost + MIN_GAIN_KM < car_costs[a] + car_costs[b] {
+                    groups.swap(a, b);
+                    car_seats.swap(a, b);
+                    for &i in &groups[a] {
+                        rider_car[i] = Some(a);
+                    }
+                    for &i in &groups[b] {
+                        rider_car[i] = Some(b);
+                    }
+                    car_costs[a] = new_a_cost;
+                    car_costs[b] = new_b_cost;
                     improved = true;
                 }
             }
         }
-        let movable = |g: &Vec<usize>| g.iter().all(|i| placed_by_us.contains(i));
-        for a in 0..cars.len() {
-            for b in a + 1..cars.len() {
-                if !movable(&groups[a]) || !movable(&groups[b]) {
-                    continue;
-                }
-                let mut g = groups.clone();
-                g.swap(a, b);
-                let ok = [a, b].iter().all(|&c| {
-                    let members = std::mem::take(&mut g[c]);
-                    let fits_all = members.iter().enumerate().all(|(k, &i)| {
-                        let mut partial = g.clone();
-                        partial[c] = members[..k].to_vec();
-                        fits(&partial, c, i)
-                    });
-                    g[c] = members;
-                    fits_all
-                });
-                if ok && total(&g) + MIN_GAIN_KM < total(&groups) {
-                    groups = g;
-                    improved = true;
-                }
-            }
-        }
+
         if !improved {
             break;
         }
     }
 
     // Explain each placement.
-    let mut placed = Vec::new();
+    let mut placed = Vec::with_capacity(placed_by_us.len());
     for (c, g) in groups.iter().enumerate() {
-        for &i in g.iter().filter(|i| placed_by_us.contains(i)) {
+        for &i in g.iter().filter(|&&idx| is_placed_by_us[idx]) {
             let r = &riders[i];
             let near = g
                 .iter()
@@ -589,15 +753,25 @@ pub struct EventArrangeOutput {
 /// Runs outbound then return-leg auto-arrangement identically to the backend handler,
 /// keeping visitor seat/booking load and outbound→return driver continuity in sync.
 pub fn arrange_event_plan(input: &EventArrangeInput) -> EventArrangeOutput {
+    arrange_event_plan_with_strategy(input, input.strategy)
+}
+
+fn arrange_event_plan_with_strategy(
+    input: &EventArrangeInput,
+    strategy: ArrangeStrategy,
+) -> EventArrangeOutput {
     let approximate = input.rides.iter().filter(|r| r.point.is_none()).count();
 
-    let visitor_load = |driver_id: i64, want_return: bool| -> (i64, i64) {
-        input
-            .visitors
-            .iter()
-            .filter(|v| v.driver_id == Some(driver_id) && (v.leg == "return") == want_return)
-            .fold((0, 0), |(s, c), v| (s + v.seats, c + 1))
-    };
+    let mut visitor_loads: HashMap<(i64, bool), (i64, i64)> = HashMap::new();
+    for v in &input.visitors {
+        if let Some(d) = v.driver_id {
+            let entry = visitor_loads
+                .entry((d, v.leg == "return"))
+                .or_insert((0, 0));
+            entry.0 += v.seats;
+            entry.1 += 1;
+        }
+    }
 
     let arrange_leg = |want_return: bool, outbound_drivers: &HashMap<i64, i64>| -> Arrangement {
         let leg_rides: Vec<&EventArrangeRideInput> = input
@@ -637,7 +811,10 @@ pub fn arrange_event_plan(input: &EventArrangeInput) -> EventArrangeOutput {
                 } else {
                     (d.other_outbound_seats, d.other_outbound_rides)
                 };
-                let (v_seats, v_cnt) = visitor_load(d.driver_id, want_return);
+                let (v_seats, v_cnt) = visitor_loads
+                    .get(&(d.driver_id, want_return))
+                    .copied()
+                    .unwrap_or((0, 0));
                 Car {
                     driver_id: d.driver_id,
                     seats_left: d.cap - o_seats - v_seats,
@@ -659,7 +836,7 @@ pub fn arrange_event_plan(input: &EventArrangeInput) -> EventArrangeOutput {
             .filter(|e| known.contains(&e.ride_id))
             .filter_map(|e| e.driver_id.map(|d| (e.ride_id, d)))
             .collect();
-        let weights = ArrangeWeights::for_strategy(input.strategy);
+        let weights = ArrangeWeights::for_strategy(strategy);
         arrange_with_weights(&riders, &cars, &fixed, weights)
     };
 
@@ -726,9 +903,7 @@ pub fn arrange_event_plan_scenarios(input: &EventArrangeInput) -> Vec<ArrangeSce
     ]
     .into_iter()
     .map(|strategy| {
-        let mut scoped = input.clone();
-        scoped.strategy = strategy;
-        let output = arrange_event_plan(&scoped);
+        let output = arrange_event_plan_with_strategy(input, strategy);
         let mut active_drivers: HashSet<i64> =
             input.draft.iter().filter_map(|d| d.driver_id).collect();
         for p in &output.placed {
@@ -1129,5 +1304,47 @@ mod tests {
         assert_eq!(min_cars.cars_used, 1);
         assert_eq!(min_detour.placed_count, 3);
         assert!(min_detour.estimated_detour_km <= min_cars.estimated_detour_km);
+    }
+
+    #[test]
+    fn fixed_ride_with_missing_driver_is_never_reassigned() {
+        let r = Rider {
+            assistance: "kerusi roda".into(),
+            ..rider(1, 1, None)
+        };
+        let c = Car {
+            wheelchair_ok: true,
+            ..car(10, 4, &[1])
+        };
+        let mut fixed = HashMap::new();
+        fixed.insert(1, 999); // driver 999 is not in `cars`
+        let res = arrange(&[r], &[c], &fixed);
+        assert!(res.placed.is_empty());
+        assert!(res.unplaced.is_empty());
+    }
+
+    #[test]
+    fn traditional_chinese_and_malay_assistance_keywords_require_compatible_vehicle() {
+        let r_wc = Rider {
+            assistance: "需要輪椅車廂".into(),
+            ..rider(1, 1, None)
+        };
+        let r_st = Rider {
+            assistance: "kereta sorong / 兒童座椅".into(),
+            ..rider(2, 1, None)
+        };
+        let plain_car = car(10, 4, &[1]);
+        let res_plain = arrange(&[r_wc.clone(), r_st.clone()], &[plain_car], &HashMap::new());
+        assert!(res_plain.placed.is_empty());
+        assert_eq!(res_plain.unplaced, vec![1, 2]);
+
+        let equipped = Car {
+            wheelchair_ok: true,
+            child_seat: true,
+            ..car(20, 4, &[1])
+        };
+        let res_ok = arrange(&[r_wc, r_st], &[equipped], &HashMap::new());
+        assert_eq!(res_ok.placed.len(), 2);
+        assert!(res_ok.unplaced.is_empty());
     }
 }

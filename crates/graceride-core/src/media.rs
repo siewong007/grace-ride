@@ -31,10 +31,8 @@ pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return Err(());
     }
-    let mut out = Vec::with_capacity(data.len());
-    out.extend_from_slice(&data[..2]);
+    let mut out: Option<Vec<u8>> = None;
     let mut pos = 2;
-    let mut removed = false;
     loop {
         if pos + 1 >= data.len() || data[pos] != 0xFF {
             return Err(());
@@ -45,14 +43,22 @@ pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
             continue;
         }
         if marker == 0xD9 {
-            out.extend_from_slice(&[0xFF, 0xD9]);
             if pos + 2 < data.len() {
-                removed = true;
+                let v = out.get_or_insert_with(|| {
+                    let mut buf = Vec::with_capacity(pos + 2);
+                    buf.extend_from_slice(&data[..pos]);
+                    buf
+                });
+                v.extend_from_slice(&[0xFF, 0xD9]);
+            } else if let Some(ref mut v) = out {
+                v.extend_from_slice(&[0xFF, 0xD9]);
             }
             break;
         }
         if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-            out.extend_from_slice(&data[pos..pos + 2]);
+            if let Some(ref mut v) = out {
+                v.extend_from_slice(&data[pos..pos + 2]);
+            }
             pos += 2;
             continue;
         }
@@ -65,17 +71,13 @@ pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
         }
         let end = pos + 2 + len;
         if marker == 0xDA {
-            out.extend_from_slice(&data[pos..end]);
             let scan_start = end;
             let mut i = scan_start;
             let next_marker_pos = loop {
-                if i >= data.len() {
+                let Some(rel) = data[i..].iter().position(|&b| b == 0xFF) else {
                     return Err(());
-                }
-                if data[i] != 0xFF {
-                    i += 1;
-                    continue;
-                }
+                };
+                i += rel;
                 while i + 1 < data.len() && data[i + 1] == 0xFF {
                     i += 1;
                 }
@@ -89,18 +91,24 @@ pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
                 }
                 break i;
             };
-            out.extend_from_slice(&data[scan_start..next_marker_pos]);
+            if let Some(ref mut v) = out {
+                v.extend_from_slice(&data[pos..next_marker_pos]);
+            }
             pos = next_marker_pos;
             continue;
         }
         if matches!(marker, 0xE1 | 0xE2 | 0xED | 0xFE) {
-            removed = true;
-        } else {
-            out.extend_from_slice(&data[pos..end]);
+            out.get_or_insert_with(|| {
+                let mut buf = Vec::with_capacity(data.len() - (end - pos));
+                buf.extend_from_slice(&data[..pos]);
+                buf
+            });
+        } else if let Some(ref mut v) = out {
+            v.extend_from_slice(&data[pos..end]);
         }
         pos = end;
     }
-    Ok(removed.then_some(out))
+    Ok(out)
 }
 
 /// Convenience wrapper returning `Some(clean)` when JPEG metadata was removed.
@@ -116,10 +124,8 @@ pub fn strip_png_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     if !data.starts_with(SIG) || data.len() < 20 {
         return Err(());
     }
-    let mut out = Vec::with_capacity(data.len());
-    out.extend_from_slice(SIG);
+    let mut out: Option<Vec<u8>> = None;
     let mut pos = 8usize;
-    let mut removed = false;
     let mut saw_iend = false;
     while pos + 12 <= data.len() {
         let len =
@@ -130,9 +136,13 @@ pub fn strip_png_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
         }
         let ctype = &data[pos + 4..pos + 8];
         if matches!(ctype, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt") {
-            removed = true;
-        } else {
-            out.extend_from_slice(&data[pos..pos + total]);
+            out.get_or_insert_with(|| {
+                let mut buf = Vec::with_capacity(data.len() - total);
+                buf.extend_from_slice(&data[..pos]);
+                buf
+            });
+        } else if let Some(ref mut v) = out {
+            v.extend_from_slice(&data[pos..pos + total]);
         }
         pos += total;
         if ctype == b"IEND" {
@@ -143,7 +153,7 @@ pub fn strip_png_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     if !saw_iend || pos != data.len() {
         return Err(());
     }
-    Ok(removed.then_some(out))
+    Ok(out)
 }
 
 /// Convenience wrapper returning `Some(clean)` when PNG metadata was removed.
@@ -157,9 +167,8 @@ pub fn strip_webp_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     if data.len() < 20 || &data[..4] != b"RIFF" || &data[8..12] != b"WEBP" {
         return Err(());
     }
-    let mut body = Vec::with_capacity(data.len());
+    let mut out: Option<Vec<u8>> = None;
     let mut pos = 12usize;
-    let mut removed = false;
     while pos + 8 <= data.len() {
         let fourcc = &data[pos..pos + 4];
         let size = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
@@ -173,27 +182,27 @@ pub fn strip_webp_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
             return Err(());
         }
         if matches!(fourcc, b"EXIF" | b"XMP ") {
-            removed = true;
-        } else {
-            body.extend_from_slice(&data[pos..end]);
+            out.get_or_insert_with(|| {
+                let mut buf = Vec::with_capacity(data.len() - (end - pos));
+                buf.extend_from_slice(&data[..pos]);
+                buf
+            });
+        } else if let Some(ref mut v) = out {
+            v.extend_from_slice(&data[pos..end]);
         }
         pos = end;
     }
     if pos != data.len() {
         return Err(());
     }
-    if !removed {
+    let Some(mut out) = out else {
         return Ok(None);
+    };
+    if out.len() >= 24 && &out[12..16] == b"VP8X" {
+        out[20] &= !(0x08 | 0x04);
     }
-    if body.len() >= 12 && &body[0..4] == b"VP8X" {
-        body[8] &= !(0x08 | 0x04);
-    }
-    let riff_size = u32::try_from(4usize.saturating_add(body.len())).map_err(|_| ())?;
-    let mut out = Vec::with_capacity(12 + body.len());
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&riff_size.to_le_bytes());
-    out.extend_from_slice(b"WEBP");
-    out.extend_from_slice(&body);
+    let riff_size = u32::try_from(out.len().saturating_sub(8)).map_err(|_| ())?;
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
     Ok(Some(out))
 }
 

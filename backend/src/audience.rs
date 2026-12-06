@@ -11,7 +11,7 @@
 //! Every SQL check that an event is visible goes through [`visible_events_sql`]; a test
 //! fails if `event_groups` visibility is written out anywhere else.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::PgPool;
 
@@ -40,6 +40,27 @@ pub async fn drive_scopes_on<'e, E: sqlx::PgExecutor<'e>>(
 
 pub async fn drive_scopes(db: &PgPool) -> Result<HashMap<i64, Vec<i64>>, sqlx::Error> {
     drive_scopes_on(db).await
+}
+
+/// Drive scopes scoped only to the supplied `user_ids`.
+pub async fn drive_scopes_for(
+    db: &PgPool,
+    user_ids: &[i64],
+) -> Result<HashMap<i64, Vec<i64>>, sqlx::Error> {
+    if user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i64, Vec<i64>)> = sqlx::query_as(
+        "WITH RECURSIVE down(user_id, id) AS (
+             SELECT user_id, group_id FROM group_members WHERE user_id = ANY($1)
+             UNION
+             SELECT d.user_id, g.id FROM groups g JOIN down d ON g.parent_id = d.id
+         ) SELECT user_id, array_agg(DISTINCT id) FROM down GROUP BY user_id",
+    )
+    .bind(user_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// The member's (groups + ancestors, groups + descendants). See `CurrentUser`.
@@ -141,6 +162,50 @@ pub async fn member_sees_event(
     .fetch_one(db)
     .await?;
     Ok(n > 0)
+}
+
+/// Batch version of [`member_sees_event`]: returns the subset of `user_ids` that see `event_id`.
+pub async fn members_seeing_event(
+    db: &PgPool,
+    user_ids: &[i64],
+    event_id: i64,
+) -> Result<HashSet<i64>, sqlx::Error> {
+    if user_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "WITH RECURSIVE up(user_id, id) AS (
+             SELECT gm.user_id, gm.group_id FROM group_members gm WHERE gm.user_id = ANY($2)
+             UNION
+             SELECT u.user_id, g.parent_id FROM groups g JOIN up u ON g.id = u.id WHERE g.parent_id IS NOT NULL
+         )
+         SELECT DISTINCT uid
+         FROM unnest($2::bigint[]) AS uid
+         WHERE EXISTS (
+             SELECT 1 FROM events e
+             WHERE e.id = $1
+               AND (
+                   e.created_by = uid
+                   OR (
+                       e.status != 'draft'
+                       AND EXISTS (
+                           SELECT 1 FROM event_groups eg
+                           JOIN groups g ON g.id = eg.group_id
+                           WHERE eg.event_id = e.id
+                             AND (
+                                 g.is_all = 1
+                                 OR EXISTS (SELECT 1 FROM up WHERE up.user_id = uid AND up.id = eg.group_id)
+                             )
+                       )
+                   )
+               )
+         )",
+    )
+    .bind(event_id)
+    .bind(user_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// The same visibility rule as [`visible_events_sql`], for an event already loaded.

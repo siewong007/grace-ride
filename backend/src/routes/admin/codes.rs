@@ -148,13 +148,18 @@ pub async fn get_public_codes(
 pub(crate) async fn get_public_features(
     State(st): State<AppState>,
     session: Option<Extension<ResolvedSession>>,
-) -> AppResult<Json<Value>> {
+) -> Response {
     let group_ids: Vec<i64> = match session {
         Some(Extension(ResolvedSession::Valid(ref s))) => s.group_scope.clone(),
         _ => Vec::new(),
     };
     let flags = st.codes.resolved_features(&group_ids).await;
-    Ok(Json(json!({ "flags": flags })))
+    (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "private, max-age=30")],
+        Json(json!({ "flags": flags })),
+    )
+        .into_response()
 }
 
 /// Admin: list all code groups and all items (including inactive).

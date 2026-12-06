@@ -4,8 +4,19 @@
 # ---------- WebAssembly ----------
 FROM rust:1-bookworm AS wasm
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends binaryen python3 \
-  && rm -rf /var/lib/apt/lists/*
+  && apt-get install -y --no-install-recommends curl ca-certificates python3 \
+  && rm -rf /var/lib/apt/lists/* \
+  && arch="$(uname -m)" \
+  && case "$arch" in \
+       x86_64) bin_arch="x86_64-linux"; bin_sha="1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd" ;; \
+       aarch64) bin_arch="aarch64-linux"; bin_sha="9dee1c7735f4aaff2a18bd62b6087147f49dff66e709de436ffa7560a208c4df" ;; \
+       *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-${bin_arch}.tar.gz" -o /tmp/binaryen.tar.gz \
+  && echo "${bin_sha}  /tmp/binaryen.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/binaryen.tar.gz -C /usr/local --strip-components=1 \
+  && rm -f /tmp/binaryen.tar.gz \
+  && ldconfig
 WORKDIR /src
 COPY rust-toolchain.toml ./
 RUN rustup target add wasm32-unknown-unknown
@@ -20,13 +31,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
   --mount=type=cache,target=/usr/local/cargo/git,sharing=locked <<'EOF'
 set -eu
 cargo build --profile wasm-release --locked --target wasm32-unknown-unknown \
-  -p graceride-wasm-qr -p graceride-wasm-admin -p graceride-wasm-studio -p graceride-wasm-member
-mkdir -p /wasm/pkg/qr /wasm/pkg/admin /wasm/pkg/studio /wasm/pkg/member
-for pair in "graceride_wasm_qr:qr" "graceride_wasm_admin:admin" "graceride_wasm_studio:studio" "graceride_wasm_member:member"; do
+  -p graceride-wasm-qr -p graceride-wasm-admin -p graceride-wasm-member
+mkdir -p /wasm/pkg/qr /wasm/pkg/admin /wasm/pkg/member
+for pair in "graceride_wasm_qr:qr" "graceride_wasm_admin:admin" "graceride_wasm_member:member"; do
   crate="${pair%%:*}"
   dir="${pair##*:}"
   wasm-bindgen --target web --out-dir "/wasm/pkg/$dir" --out-name "$crate" "target/wasm32-unknown-unknown/wasm-release/$crate.wasm"
-  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
     -o "/wasm/pkg/$dir/${crate}_bg.wasm" "/wasm/pkg/$dir/${crate}_bg.wasm"
 done
 cargo metadata --format-version 1 --locked > /tmp/meta.json
@@ -37,7 +48,7 @@ with open("/tmp/meta.json", "r", encoding="utf-8") as fh:
 os.remove("/tmp/meta.json")
 pkgs = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta.get("resolve", {}).get("nodes", [])}
-targets = {"graceride-wasm-qr", "graceride-wasm-admin", "graceride-wasm-studio", "graceride-wasm-member"}
+targets = {"graceride-wasm-qr", "graceride-wasm-admin", "graceride-wasm-member"}
 visited, queue = set(), [p["id"] for p in meta["packages"] if p["name"] in targets]
 while queue:
     i = queue.pop(0)
@@ -70,13 +81,13 @@ PY
 EOF
 
 # ---------- Frontend ----------
-FROM node:25-alpine AS web
+FROM oven/bun:1-alpine AS web
 WORKDIR /web
-COPY frontend/package.json frontend/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --ignore-scripts
+COPY frontend/package.json frontend/bun.lock ./
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile --ignore-scripts
 COPY frontend/ ./
 COPY --from=wasm /wasm/pkg ./src/wasm/pkg
-RUN npm run build
+RUN bun run build
 
 # ---------- Backend ----------
 FROM rust:1-bookworm AS api

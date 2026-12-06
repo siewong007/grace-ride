@@ -1,4 +1,4 @@
-import { CSSProperties, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CSSProperties, lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Bell, Calendar, Car, CarFront, ChevronRight, ClipboardList, Clock, Fingerprint, HandCoins, Home,
@@ -14,7 +14,25 @@ import { Avatar, Button, IconButton, Notice, useToast } from './ui';
 import { GuideRunnerProvider, PageHeaderGuideButton } from './GuideRunner';
 import { SwipeTabsGesture, useMobileNav } from './SwipeTabs';
 import { getBottomNavTabs, matchBottomTab } from '../bottomNav';
-import QuickJump, { useQuickJumpShortcut } from './QuickJump';
+const QuickJump = lazy(() => import('./QuickJump'));
+
+function useQuickJumpShortcut(open: () => void) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        try {
+          if (localStorage.getItem('gr_locked_user')) return;
+        } catch {
+          /* ignore */
+        }
+        e.preventDefault();
+        open();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+}
 import { useTranslation } from 'react-i18next';
 import { StaffNavContext, useStaffNav, waitingBadge } from '../staffNav';
 import { flushOfflineQueue, getOfflineQueue, useOfflineQueueTick } from '../offlineQueue';
@@ -630,21 +648,23 @@ function LayoutInner() {
       </nav>
 
       {jumpOpen && !pending && (
-        <QuickJump
-          pages={[
-            ...member,
-            ...sidebarMemberTools,
-            ...staff,
-            ...links([
-              { to: '/admin/rides', label: t('adminRides'), icon: <ClipboardList size={sz} />, show: can('admin_rides') },
-              { to: '/admin/live', label: t('liveMap'), icon: <MapPinned size={sz} />, show: can('admin_live') },
-            ]),
-            profileTab,
-          ].filter(
-            (p, i, all) => all.findIndex((x) => x.to === p.to) === i,
-          )}
-          onClose={() => setJumpOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <QuickJump
+            pages={[
+              ...member,
+              ...sidebarMemberTools,
+              ...staff,
+              ...links([
+                { to: '/admin/rides', label: t('adminRides'), icon: <ClipboardList size={sz} />, show: can('admin_rides') },
+                { to: '/admin/live', label: t('liveMap'), icon: <MapPinned size={sz} />, show: can('admin_live') },
+              ]),
+              profileTab,
+            ].filter(
+              (p, i, all) => all.findIndex((x) => x.to === p.to) === i,
+            )}
+            onClose={() => setJumpOpen(false)}
+          />
+        </Suspense>
       )}
       {installed && !pending && <PullToRefresh onRefresh={appRefresh.refresh} refreshing={appRefresh.refreshing} />}
       <SwipeBackGesture enabled={Boolean(effectiveBack)} onBack={smartBack.goBack} edgeOnly={mobileNav} />

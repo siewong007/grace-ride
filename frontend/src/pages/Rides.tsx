@@ -135,6 +135,7 @@ export default function Rides() {
       }
     },
     disabled: scope !== 'past',
+    cursor: nextBefore,
   });
 
   const loading = scope === 'upcoming' ? upcoming.loading : loadingPast;

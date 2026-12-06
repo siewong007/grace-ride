@@ -1,7 +1,7 @@
 // Transport planning board: arrange every ride request for one event at once.
 // Drag a passenger onto a driver (desktop) or pick the driver from the card's menu / sheet (phones,
 // keyboards, screen readers). Nothing is sent until "Confirm & notify".
-import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DragEvent, FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import '../../styles/planTransport.css';
@@ -64,11 +64,12 @@ import {
   Draft,
   draftEntries,
   DraftVisitorEntry,
-  driverLoad,
+  Load,
   mergeEffectiveVisitors,
   optimizeStopOrderLocal,
   Plan,
   PlanDraft,
+  PlanDriver,
   PlanRide,
   PlanVisitor,
   Reason,
@@ -132,9 +133,7 @@ export default function PlanTransport() {
   // Visitors are saved straight away in Live mode, or stored inside draftVisitors in Draft mode.
   const [visitors, setVisitors] = useState<PlanVisitor[] | null>(null);
   const [carRoutes, setCarRoutes] = useState<Record<number, { names: string[]; mins: number }>>({});
-  useEffect(() => {
-    import('../../wasm/admin').then((m) => m.ensureAdminWasm()).catch(() => undefined);
-  }, []);
+  const routeCacheRef = useRef<Map<number, { sig: string; value?: { names: string[]; mins: number } }>>(new Map());
   const reloadVisitors = useCallback(() => {
     api<{ visitors: PlanVisitor[] }>(`/admin/events/${id}/plan/visitors`)
       .then((r) => setVisitors(r.visitors))
@@ -143,31 +142,68 @@ export default function PlanTransport() {
 
   useEffect(() => {
     if (!data) {
+      routeCacheRef.current.clear();
       setCarRoutes({});
       return;
     }
     let cancelled = false;
+    const byDriver = new Map<number, PlanRide[]>();
+    for (const r of data.rides) {
+      const did = draft[r.id];
+      if (did == null || r.point == null) continue;
+      let arr = byDriver.get(did);
+      if (!arr) {
+        arr = [];
+        byDriver.set(did, arr);
+      }
+      arr.push(r);
+    }
+
     const computeRoutes = async () => {
       const next: Record<number, { names: string[]; mins: number }> = {};
+      const tasks: Promise<void>[] = [];
+
       for (const driver of data.drivers) {
-        const assigned = data.rides.filter((r) => draft[r.id] === driver.id && r.point != null);
+        const assigned = byDriver.get(driver.id);
+        if (!assigned || assigned.length < 2) {
+          routeCacheRef.current.delete(driver.id);
+          continue;
+        }
         const legRides = assigned.some((r) => r.leg !== 'return')
           ? assigned.filter((r) => r.leg !== 'return')
           : assigned;
-        if (legRides.length < 2) continue;
-        try {
-          const opt = await optimizeStopOrderLocal({
+        if (legRides.length < 2) {
+          routeCacheRef.current.delete(driver.id);
+          continue;
+        }
+        const sig = legRides.map((r) => r.id).join(',');
+        const cached = routeCacheRef.current.get(driver.id);
+        if (cached && cached.sig === sig) {
+          if (cached.value) next[driver.id] = cached.value;
+          continue;
+        }
+        tasks.push(
+          optimizeStopOrderLocal({
             points: legRides.map((r) => r.point!),
             stops: legRides.map((_, idx) => idx),
-          });
-          if (cancelled) return;
-          next[driver.id] = {
-            names: opt.order.map((idx) => legRides[idx]?.passenger.name).filter((n): n is string => Boolean(n)),
-            mins: Math.max(1, Math.round(opt.total_seconds / 60)),
-          };
-        } catch {
-          // Skip preview if coordinates cannot be ordered locally
-        }
+          })
+            .then((opt) => {
+              const val = {
+                names: opt.order
+                  .map((idx) => legRides[idx]?.passenger.name)
+                  .filter((n): n is string => Boolean(n)),
+                mins: Math.max(1, Math.round(opt.total_seconds / 60)),
+              };
+              routeCacheRef.current.set(driver.id, { sig, value: val });
+              next[driver.id] = val;
+            })
+            .catch(() => {
+              routeCacheRef.current.set(driver.id, { sig });
+            }),
+        );
+      }
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
       }
       if (!cancelled) setCarRoutes(next);
     };
@@ -367,6 +403,102 @@ export default function PlanTransport() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [canEditBoard, undoStack.length, undoStep]);
 
+  const draftVisitorsForMerge = useMemo(
+    () => (activeDraft ? draftVisitors : []),
+    [activeDraft, draftVisitors],
+  );
+
+  const boardModel = useMemo(() => {
+    if (!data) return null;
+    const baseVisitors = visitors ?? data.visitors ?? [];
+    const effectiveVisitors = mergeEffectiveVisitors(baseVisitors, draftVisitorsForMerge, data.drivers);
+    const activeVisitorsForLoad = effectiveVisitors.filter((v) => v._draftOp !== 'delete');
+    const planObj: Plan = { ...data, visitors: activeVisitorsForLoad };
+    const driverIds = new Set(data.drivers.map((d) => d.id));
+    const hasReturnGlobal = data.rides.some((r) => r.leg === 'return');
+
+    const outSeats = new Map<number, number>();
+    const outRides = new Map<number, number>();
+    const retSeats = new Map<number, number>();
+    const retRides = new Map<number, number>();
+    const hasReturnVisitor = new Set<number>();
+
+    const unassigned: PlanRide[] = [];
+    let placed = 0;
+    let seatsUsed = 0;
+    let assistanceCount = 0;
+    const areaSet = new Set<string>();
+
+    for (const r of data.rides) {
+      if (r.assistance) assistanceCount += 1;
+      areaSet.add(r.area.name);
+      const did = draft[r.id];
+      if (did != null && driverIds.has(did)) {
+        placed += 1;
+        seatsUsed += r.seats;
+        if (r.leg === 'return') {
+          retSeats.set(did, (retSeats.get(did) ?? 0) + r.seats);
+          retRides.set(did, (retRides.get(did) ?? 0) + 1);
+        } else {
+          outSeats.set(did, (outSeats.get(did) ?? 0) + r.seats);
+          outRides.set(did, (outRides.get(did) ?? 0) + 1);
+        }
+      } else {
+        unassigned.push(r);
+      }
+    }
+
+    for (const v of activeVisitorsForLoad) {
+      if (v.driver_id == null) continue;
+      if (v.leg === 'return') {
+        hasReturnVisitor.add(v.driver_id);
+        retSeats.set(v.driver_id, (retSeats.get(v.driver_id) ?? 0) + v.seats);
+        retRides.set(v.driver_id, (retRides.get(v.driver_id) ?? 0) + 1);
+      } else {
+        outSeats.set(v.driver_id, (outSeats.get(v.driver_id) ?? 0) + v.seats);
+        outRides.set(v.driver_id, (outRides.get(v.driver_id) ?? 0) + 1);
+      }
+    }
+
+    const loads = new Map<number, Load>();
+    const legLoads = new Map<number, { outbound: Load; return: Load }>();
+    let anyOver = false;
+
+    for (const d of data.drivers) {
+      const oS = (d.other_outbound_seats ?? d.other_seats ?? 0) + (outSeats.get(d.id) ?? 0);
+      const oR = (d.other_outbound_rides ?? d.other_rides ?? 0) + (outRides.get(d.id) ?? 0);
+      const outbound: Load = { seats: oS, rides: oR, over: oS > d.cap || (!d.carpool && oR > 1) };
+
+      const rS = (d.other_return_seats ?? 0) + (retSeats.get(d.id) ?? 0);
+      const rR = (d.other_return_rides ?? 0) + (retRides.get(d.id) ?? 0);
+      const ret: Load = { seats: rS, rides: rR, over: rS > d.cap || (!d.carpool && rR > 1) };
+
+      legLoads.set(d.id, { outbound, return: ret });
+      const hasRet = hasReturnGlobal || (d.other_return_rides ?? 0) > 0 || hasReturnVisitor.has(d.id);
+      const totalLoad: Load = hasRet
+        ? { seats: Math.max(oS, rS), rides: oR + rR, over: outbound.over || ret.over }
+        : outbound;
+      loads.set(d.id, totalLoad);
+      if (totalLoad.over) anyOver = true;
+    }
+
+    return {
+      plan: planObj,
+      baseVisitors,
+      visitorList: activeVisitorsForLoad,
+      visitorCount: visitorTotals(activeVisitorsForLoad),
+      driverIds,
+      loads,
+      legLoads,
+      anyOver,
+      unassigned,
+      placed,
+      seatsUsed,
+      assistanceCount,
+      uniqueAreas: Array.from(areaSet),
+    };
+  }, [data, visitors, draftVisitorsForMerge, draft]);
+
   if (loading && !data) {
     return (
       <Page>
@@ -374,7 +506,7 @@ export default function PlanTransport() {
       </Page>
     );
   }
-  if (error || !data) {
+  if (error || !data || !boardModel) {
     return (
       <Page>
         <ErrorBox error={error} />
@@ -382,16 +514,21 @@ export default function PlanTransport() {
     );
   }
 
-  const baseVisitors = visitors ?? data.visitors ?? [];
-  const effectiveVisitors = mergeEffectiveVisitors(
+  const {
+    plan,
     baseVisitors,
-    activeDraft ? draftVisitors : [],
-    data.drivers,
-  );
-  const activeVisitorsForLoad = effectiveVisitors.filter((v) => v._draftOp !== 'delete');
-  const plan: Plan = { ...data, visitors: activeVisitorsForLoad };
-  const visitorList = activeVisitorsForLoad;
-  const visitorCount = visitorTotals(visitorList);
+    visitorList,
+    visitorCount,
+    driverIds,
+    loads,
+    legLoads,
+    anyOver,
+    unassigned,
+    placed,
+    seatsUsed,
+    assistanceCount,
+    uniqueAreas,
+  } = boardModel;
 
   const assign = (rideId: number, driverId: number | null) => {
     if (!canEditBoard) return;
@@ -406,17 +543,6 @@ export default function PlanTransport() {
     ensureLock();
     setDraftVisitors(next);
   };
-
-  const driverIds = new Set(plan.drivers.map((d) => d.id));
-  const loads = new Map(plan.drivers.map((d) => [d.id, driverLoad(plan, draft, d)]));
-  const anyOver = plan.drivers.some((d) => loads.get(d.id)!.over);
-  const unassigned = plan.rides.filter((r) => draft[r.id] == null || !driverIds.has(draft[r.id]!));
-  const placed = plan.rides.length - unassigned.length;
-  const seatsUsed = plan.rides
-    .filter((r) => draft[r.id] != null && driverIds.has(draft[r.id]!))
-    .reduce((n, r) => n + r.seats, 0);
-  const assistanceCount = plan.rides.filter((r) => Boolean(r.assistance)).length;
-  const uniqueAreas = Array.from(new Set(plan.rides.map((r) => r.area.name)));
 
   const matchesFilter = (r: PlanRide): boolean => {
     if (filter === 'unassigned') return draft[r.id] == null || !driverIds.has(draft[r.id]!);
@@ -451,8 +577,8 @@ export default function PlanTransport() {
     try {
       let res: ArrangeResult;
       try {
-        res = await arrangePlanLocal(plan, draft, activeVisitorsForLoad, arrangeStrategy);
-        compareArrangeScenariosLocal(plan, draft, activeVisitorsForLoad)
+        res = await arrangePlanLocal(plan, draft, visitorList, arrangeStrategy);
+        compareArrangeScenariosLocal(plan, draft, visitorList)
           .then(setScenarioSummaries)
           .catch(() => setScenarioSummaries(null));
       } catch {
@@ -490,7 +616,7 @@ export default function PlanTransport() {
     setArranging(true);
     try {
       const baseDraft = arrangeBaselineDraft ?? draft;
-      const res = await arrangePlanLocal(plan, baseDraft, activeVisitorsForLoad, strategy);
+      const res = await arrangePlanLocal(plan, baseDraft, visitorList, strategy);
       setLastArrangeResult(res);
       if (res.placed.length > 0) {
         ensureLock();
@@ -895,11 +1021,12 @@ export default function PlanTransport() {
   };
 
   const card = (r: PlanRide) => (
-    <PassengerCard
+      <PassengerCard
       key={r.id}
       ride={r}
-      plan={plan}
-      draft={draft}
+      drivers={plan.drivers}
+      legLoads={legLoads}
+      currentDriverId={draft[r.id] ?? null}
       onAssign={(d) => assign(r.id, d)}
       onOpenPicker={() => setPickerRideId(r.id)}
       changed={(draft[r.id] ?? null) !== r.driver_id}
@@ -1371,12 +1498,12 @@ export default function PlanTransport() {
               .filter((d) => d.id !== pickerRide.passenger.id)
               .sort((a, b) => Number(inGroup(b, pickerRide)) - Number(inGroup(a, pickerRide)))
               .map((d) => {
-                const l = driverLoad(
-                  plan,
-                  draft,
-                  d,
-                  pickerRide.leg === 'return' ? 'return' : 'outbound',
-                );
+                const l =
+                  legLoads.get(d.id)?.[pickerRide.leg === 'return' ? 'return' : 'outbound'] ?? {
+                    seats: 0,
+                    rides: 0,
+                    over: false,
+                  };
                 const sameGrp = inGroup(d, pickerRide);
                 const sameArea = servesArea(d, pickerRide);
                 return (
@@ -1565,6 +1692,7 @@ export default function PlanTransport() {
         <DiagnosisDrawerModal
           plan={plan}
           draft={draft}
+          legLoads={legLoads}
           reasons={reasons}
           noRoom={noRoom}
           lastResult={lastArrangeResult}
@@ -1697,6 +1825,7 @@ export default function PlanTransport() {
 function DiagnosisDrawerModal({
   plan,
   draft,
+  legLoads,
   reasons,
   noRoom,
   lastResult,
@@ -1709,6 +1838,7 @@ function DiagnosisDrawerModal({
 }: {
   plan: Plan;
   draft: Draft;
+  legLoads: Map<number, { outbound: Load; return: Load }>;
   reasons: Record<number, Reason>;
   noRoom: Set<number>;
   lastResult?: ArrangeResult | null;
@@ -1813,7 +1943,7 @@ function DiagnosisDrawerModal({
                 const areaDrivers = plan.drivers.filter((d) => d.id !== r.passenger.id && d.area_ids.includes(r.area.id));
                 const allFull =
                   areaDrivers.length > 0 &&
-                  areaDrivers.every((d) => driverLoad(plan, draft, d, rideLeg).seats >= d.cap);
+                  areaDrivers.every((d) => (legLoads.get(d.id)?.[rideLeg].seats ?? 0) >= d.cap);
                 const diagnosisMsg = r.assistance
                   ? t('diagnosisBottleneckAssistance', { assistance: r.assistance })
                   : areaDrivers.length === 0
@@ -1852,7 +1982,7 @@ function DiagnosisDrawerModal({
                           {plan.drivers
                             .filter((d) => d.id !== r.passenger.id)
                             .map((d) => {
-                              const used = driverLoad(plan, draft, d, rideLeg).seats;
+                              const used = legLoads.get(d.id)?.[rideLeg].seats ?? 0;
                               const full = used >= d.cap;
                               return (
                                 <option key={d.id} value={d.id} disabled={full}>
@@ -1930,10 +2060,11 @@ function SeatBar({ used, cap, over, label }: { used: number; cap: number; over: 
   );
 }
 
-function PassengerCard({
+const PassengerCard = memo(function PassengerCard({
   ride: r,
-  plan,
-  draft,
+  drivers,
+  legLoads,
+  currentDriverId: current,
   onAssign,
   onOpenPicker,
   changed,
@@ -1942,8 +2073,9 @@ function PassengerCard({
   canUpdate = true,
 }: {
   ride: PlanRide;
-  plan: Plan;
-  draft: Draft;
+  drivers: PlanDriver[];
+  legLoads: Map<number, { outbound: Load; return: Load }>;
+  currentDriverId: number | null;
   onAssign: (driverId: number | null) => void;
   onOpenPicker: () => void;
   changed: boolean;
@@ -1954,9 +2086,9 @@ function PassengerCard({
   const { t } = useTranslation('plan');
   const ft = useFormatT();
   const [dragging, setDragging] = useState(false);
-  const current = draft[r.id] ?? null;
-  const driver = plan.drivers.find((d) => d.id === current);
+  const driver = drivers.find((d) => d.id === current);
   const selectId = `plan-ride-${r.id}`;
+  const rideLeg = r.leg === 'return' ? 'return' : 'outbound';
   const metaLine = [r.area.name, fmtTime(r.pickup_at, ft), r.pickup_address].filter(Boolean).join(' · ');
   return (
     <article
@@ -2046,10 +2178,10 @@ function PassengerCard({
         <option value="">{t('noDriver')}</option>
         {/* Drivers from the rider's group first; anyone else only by an admin's choice (audited). */}
         {[true, false].map((inside) => {
-          const list = plan.drivers.filter((d) => d.id !== r.passenger.id && inGroup(d, r) === inside);
+          const list = drivers.filter((d) => d.id !== r.passenger.id && inGroup(d, r) === inside);
           if (!list.length) return null;
           const options = list.map((d) => {
-            const l = driverLoad(plan, draft, d, r.leg === 'return' ? 'return' : 'outbound');
+            const l = legLoads.get(d.id)?.[rideLeg] ?? { seats: 0, rides: 0, over: false };
             return (
               <option key={d.id} value={d.id}>
                 {t('driverOption', { name: d.name, used: l.seats, cap: d.cap })}
@@ -2065,4 +2197,4 @@ function PassengerCard({
       </select>
     </article>
   );
-}
+});

@@ -168,6 +168,7 @@ export interface UseInfiniteScrollOptions {
   onLoadMore: () => void;
   rootMargin?: string;
   disabled?: boolean;
+  cursor?: string | number | null;
 }
 
 export function useInfiniteScroll({
@@ -176,8 +177,11 @@ export function useInfiniteScroll({
   onLoadMore,
   rootMargin = '250px',
   disabled = false,
+  cursor,
 }: UseInfiniteScrollOptions) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const onLoadMoreRef = useRef(onLoadMore);
+  onLoadMoreRef.current = onLoadMore;
 
   useEffect(() => {
     if (disabled || !hasMore || loading) return;
@@ -188,7 +192,7 @@ export function useInfiniteScroll({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
-          onLoadMore();
+          onLoadMoreRef.current();
         }
       },
       { rootMargin },
@@ -196,7 +200,7 @@ export function useInfiniteScroll({
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [disabled, hasMore, loading, onLoadMore, rootMargin]);
+  }, [disabled, hasMore, loading, rootMargin, cursor]);
 
   return { sentinelRef };
 }

@@ -38,7 +38,7 @@ import { auditActionLabel, auditItemLine } from '../../auditLabel';
 import { fmtAgo, fmtDay, fmtTime, RIDE_STATUS, todayStr, useFormatT } from '../../format';
 import { Can } from '../../perms';
 import { ADMIN_HOME, useStaffNav } from '../../staffNav';
-import { getObjectLink } from './Audit';
+import { getObjectLink } from './auditHelpers';
 import { rideCompactRow } from './rideRows';
 
 interface Dash {

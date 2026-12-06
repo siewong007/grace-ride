@@ -14,7 +14,7 @@ import {
   type GrokBotSpec,
   isGrokBotIcon,
   parseGrokBotIcon,
-} from './grokBotStudio';
+} from './grokBotCodec';
 
 export {
   AVATAR_BG_SHAPES,
@@ -173,7 +173,7 @@ export interface AvatarGifProps {
 function makeAvatarGifComponent(key: string): ComponentType<AvatarGifProps> {
   return function AvatarGif({ className = '', color }: AvatarGifProps) {
     const cls = ['avatar-animated-icon', avatarIconClass(key), 'avatar-gif', className].filter(Boolean).join(' ');
-    return <img src={avatarGifUrl(key, color)} alt="" className={cls} aria-hidden="true" decoding="async" />;
+    return <img src={avatarGifUrl(key, color)} alt="" className={cls} aria-hidden="true" loading="lazy" decoding="async" />;
   };
 }
 

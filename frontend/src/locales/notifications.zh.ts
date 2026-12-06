@@ -15,7 +15,6 @@ export default {
   catFamily: '关怀',
   catAdmin: '管理',
   catAnnouncement: '公告',
-  catGeneral: '动态',
   markRead: '标为已读',
   markUnread: '标为未读',
   deleteNotif: '删除通知',

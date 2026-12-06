@@ -46,7 +46,7 @@ test.describe('WASM features end-to-end', () => {
     expect(resetPostCalled).toBe(false);
   });
 
-  test('Grok Bot Studio renders and morphs SVG vectors via studio WASM', async ({ page }) => {
+  test('Grok Bot Studio renders and morphs SVG vectors', async ({ page }) => {
     await page.route('**/api/**', async (route) => {
       const url = route.request().url();
       if (url.includes('/api/auth/me')) {

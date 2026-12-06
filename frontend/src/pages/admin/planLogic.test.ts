@@ -40,6 +40,31 @@ describe('planLogic', () => {
     expect(driverLoad(plan, { 3: 2 }, solo)).toEqual({ seats: 1, rides: 1, over: false });
     expect(driverLoad(plan, { 3: 2, 4: 2 }, solo).over).toBe(true); // doesn't carpool
     expect(fits(plan, {}, plan.drivers[0], plan.rides[0])).toBe(true);
+
+    const soloWithVisitorPlan: Plan = {
+      ...plan,
+      visitors: [
+        {
+          id: 501,
+          name: 'Visitor One',
+          phone: '',
+          notes: '',
+          area: { id: 1, name: 'PJ' },
+          pickup_address: '',
+          seats: 1,
+          leg: 'outbound',
+          driver_id: solo.id,
+          driver_name: solo.name,
+          created_by: null,
+          created_at: '',
+          updated_at: '',
+          can_edit: true,
+        },
+      ],
+    };
+    const loadWithVisitor = driverLoad(soloWithVisitorPlan, { 3: solo.id }, solo, 'outbound');
+    expect(loadWithVisitor).toEqual({ seats: 2, rides: 2, over: true });
+    expect(fits(soloWithVisitorPlan, {}, solo, plan.rides[0])).toBe(false);
   });
 
   it('same-as-last-time favours long-standing pairs and respects seats', () => {

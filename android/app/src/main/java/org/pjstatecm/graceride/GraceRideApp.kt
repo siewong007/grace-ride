@@ -2,19 +2,15 @@ package org.pjstatecm.graceride
 
 import android.app.Application
 import android.os.StrictMode
-import coil.Coil
-import coil.ImageLoader
-import coil.decode.ImageDecoderDecoder
-import coil.memory.MemoryCache
-import coil.request.CachePolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
-import java.io.File
 import kotlinx.coroutines.launch
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.notifications.BackgroundNotificationWorker
 import org.pjstatecm.graceride.notifications.NotificationHelper
+import org.pjstatecm.graceride.ui.shell.WebSessionCookieBridge
+import java.io.File
 
 class GraceRideApp : Application() {
     lateinit var container: AppContainer
@@ -43,36 +39,22 @@ class GraceRideApp : Application() {
                 }
             },
         )
-        // Images (avatars, DuitNow QRs, receipts) are cookie-authenticated:
-        // keep only an in-memory cache (no plaintext disk image_cache) and purge legacy files.
+        // Purge any legacy disk image cache from pre-shell installs.
         container.appScope.launch {
-            runCatching { File(cacheDir, "image_cache").deleteRecursively() }
+            runCatching { File(cacheDir, "image_cache").deleteRecursively() }.getOrNull()
         }
-        val imageLoader = ImageLoader.Builder(this)
-            .okHttpClient(container.okHttp.newBuilder().cache(null).build())
-            .components { add(ImageDecoderDecoder.Factory()) }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
-                    .build()
-            }
-            .diskCachePolicy(CachePolicy.DISABLED)
-            .crossfade(true)
-            .build()
-        Coil.setImageLoader(imageLoader)
         container.onSessionCleared = {
-            imageLoader.memoryCache?.clear()
+            WebSessionCookieBridge.clearWebViewSession()
             container.appScope.launch {
-                runCatching { File(cacheDir, "image_cache").deleteRecursively() }
-                runCatching { container.okHttp.cache?.evictAll() }
+                runCatching { File(cacheDir, "image_cache").deleteRecursively() }.getOrNull()
+                runCatching { container.okHttp.cache?.evictAll() }.getOrNull()
             }
-            runCatching { BackgroundNotificationWorker.cancel(this) }
+            runCatching { BackgroundNotificationWorker.cancel(this) }.getOrNull()
         }
         container.onSessionLocked = {
-            imageLoader.memoryCache?.clear()
             container.appScope.launch {
-                runCatching { File(cacheDir, "image_cache").deleteRecursively() }
-                runCatching { container.okHttp.cache?.evictAll() }
+                runCatching { File(cacheDir, "image_cache").deleteRecursively() }.getOrNull()
+                runCatching { container.okHttp.cache?.evictAll() }.getOrNull()
             }
         }
     }

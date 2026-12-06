@@ -17,7 +17,7 @@ use crate::perms::Act;
 use crate::state::AppState;
 use crate::util::{now, ErrorKey};
 
-use super::{load_ride, traffic_can};
+use super::{load_ride_light, traffic_can_scope};
 
 /// Reactions a member can put on a message (one per member per message).
 pub const CHAT_REACTIONS: &[&str] = &[
@@ -44,7 +44,7 @@ struct ChatAccess {
 }
 
 async fn chat_access(st: &AppState, u: &CurrentUser, ride_id: i64) -> AppResult<ChatAccess> {
-    let r = load_ride(st, u.lang, ride_id).await?;
+    let r = load_ride_light(st, u.lang, ride_id).await?;
     let trip = r
         .trip_id
         .ok_or_else(|| bad(u.lang, ErrorKey::GroupChatNotApproved))?;
@@ -68,10 +68,10 @@ async fn chat_access(st: &AppState, u: &CurrentUser, ride_id: i64) -> AppResult<
         }
     }
     let is_member = members.contains(&u.id);
-    if !is_member && !traffic_can(u, &r, Act::View) {
+    if !is_member && !traffic_can_scope(u, r.event_created_by, Act::View) {
         return Err(forbidden(u.lang, ErrorKey::OnlyTripMembersCanViewChat));
     }
-    let can_post = is_member || traffic_can(u, &r, Act::Update);
+    let can_post = is_member || traffic_can_scope(u, r.event_created_by, Act::Update);
     let open = rows
         .iter()
         .any(|(_, _, s)| s == "confirmed" || s == "in_progress");

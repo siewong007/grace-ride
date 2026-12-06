@@ -10,8 +10,10 @@ use std::{
 use ring::hmac;
 use url::Url;
 
-static PINNED_CLIENTS: OnceLock<RwLock<HashMap<(String, bool), (Instant, reqwest::Client)>>> =
+static PINNED_CLIENTS: OnceLock<RwLock<HashMap<(String, u16, bool), (Instant, reqwest::Client)>>> =
     OnceLock::new();
+const PINNED_CLIENT_TTL: Duration = Duration::from_secs(300);
+const PINNED_CLIENT_MAX: usize = 64;
 
 pub fn sign_webhook_headers(secret: &str, body: &[u8]) -> (String, Option<String>) {
     let ts = chrono::Utc::now().timestamp().to_string();
@@ -121,11 +123,11 @@ fn is_non_global_ip(ip: IpAddr) -> bool {
     }
 }
 
-pub async fn resolve_and_validate_http_target(
+fn validate_http_url_syntax(
     raw: &str,
     max_len: usize,
     dev_mode: bool,
-) -> Option<(Url, Option<(String, Vec<SocketAddr>)>)> {
+) -> Option<(Url, Option<(String, u16)>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > max_len {
         return None;
@@ -180,64 +182,121 @@ pub async fn resolve_and_validate_http_target(
             if d == "metadata.google.internal" {
                 return None;
             }
-            if dev_mode {
-                return Some((parsed, None));
-            }
-            if d == "localhost"
-                || d.ends_with(".localhost")
-                || d.ends_with(".local")
-                || d.ends_with(".internal")
-                || !d.contains('.')
+            if !dev_mode
+                && (d == "localhost"
+                    || d.ends_with(".localhost")
+                    || d.ends_with(".local")
+                    || d.ends_with(".internal")
+                    || !d.contains('.'))
             {
                 return None;
             }
             let port = parsed.port_or_known_default().unwrap_or(443);
-            let addrs = tokio::net::lookup_host((d.as_str(), port)).await.ok()?;
-            let mut valid = Vec::new();
-            for addr in addrs {
-                if is_non_global_ip(addr.ip()) {
-                    return None;
-                }
-                valid.push(addr);
-            }
-            if valid.is_empty() {
-                return None;
-            }
-            Some((parsed, Some((d, valid))))
+            Some((parsed, Some((d, port))))
         }
     }
+}
+
+async fn resolve_domain_addrs(domain: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let addrs = tokio::net::lookup_host((domain, port)).await.ok()?;
+    let mut valid = Vec::new();
+    for addr in addrs {
+        if is_non_global_ip(addr.ip()) {
+            return None;
+        }
+        valid.push(addr);
+    }
+    if valid.is_empty() {
+        return None;
+    }
+    Some(valid)
+}
+
+pub async fn resolve_and_validate_http_target(
+    raw: &str,
+    max_len: usize,
+    dev_mode: bool,
+) -> Option<(Url, Option<(String, Vec<SocketAddr>)>)> {
+    let (parsed, domain_port) = validate_http_url_syntax(raw, max_len, dev_mode)?;
+    let Some((d, port)) = domain_port else {
+        return Some((parsed, None));
+    };
+    if dev_mode {
+        return Some((parsed, None));
+    }
+    let valid = resolve_domain_addrs(&d, port).await?;
+    Some((parsed, Some((d, valid))))
 }
 
 pub async fn build_pinned_client_with_url(
     raw_url: &str,
     dev_mode: bool,
 ) -> Option<(String, reqwest::Client)> {
-    let (parsed, pin) = resolve_and_validate_http_target(raw_url, 1000, dev_mode).await?;
+    let (parsed, domain_port) = validate_http_url_syntax(raw_url, 1000, dev_mode)?;
     let target_url = parsed.to_string();
-    let key = (target_url.clone(), dev_mode);
+    let Some((domain, port)) = domain_port else {
+        return Some((target_url, crate::util::alert_client().clone()));
+    };
+    if dev_mode {
+        let key = (domain, port, true);
+        let cache = PINNED_CLIENTS.get_or_init(|| RwLock::new(HashMap::new()));
+        if let Ok(guard) = cache.read() {
+            if let Some((at, client)) = guard.get(&key) {
+                if at.elapsed() < PINNED_CLIENT_TTL {
+                    return Some((target_url, client.clone()));
+                }
+            }
+        }
+        let client = crate::util::alert_client().clone();
+        if let Ok(mut guard) = cache.write() {
+            if guard.len() >= PINNED_CLIENT_MAX {
+                guard.retain(|_, (at, _)| at.elapsed() < PINNED_CLIENT_TTL);
+                if guard.len() >= PINNED_CLIENT_MAX {
+                    if let Some(oldest) = guard
+                        .iter()
+                        .min_by_key(|(_, (at, _))| *at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest);
+                    }
+                }
+            }
+            guard.insert(key, (Instant::now(), client.clone()));
+        }
+        return Some((target_url, client));
+    }
+
+    let key = (domain.clone(), port, false);
     let cache = PINNED_CLIENTS.get_or_init(|| RwLock::new(HashMap::new()));
     if let Ok(guard) = cache.read() {
         if let Some((at, client)) = guard.get(&key) {
-            if at.elapsed() < Duration::from_secs(60) {
+            if at.elapsed() < PINNED_CLIENT_TTL {
                 return Some((target_url, client.clone()));
             }
         }
     }
 
-    let client = match pin {
-        Some((domain, addrs)) => reqwest::Client::builder()
-            .use_rustls_tls()
-            .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(5))
-            .resolve_to_addrs(&domain, &addrs)
-            .build()
-            .ok()?,
-        None => crate::util::alert_client().clone(),
-    };
+    let addrs = resolve_domain_addrs(&domain, port).await?;
+    let client = reqwest::Client::builder()
+        .use_rustls_tls()
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .resolve_to_addrs(&domain, &addrs)
+        .build()
+        .ok()?;
     if let Ok(mut guard) = cache.write() {
-        if guard.len() >= 32 {
-            guard.clear();
+        if guard.len() >= PINNED_CLIENT_MAX {
+            guard.retain(|_, (at, _)| at.elapsed() < PINNED_CLIENT_TTL);
+            if guard.len() >= PINNED_CLIENT_MAX {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, (at, _))| *at)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest);
+                }
+            }
         }
         guard.insert(key, (Instant::now(), client.clone()));
     }

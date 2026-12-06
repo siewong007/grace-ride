@@ -1,10 +1,9 @@
 // Writes public/third-party-licenses.txt: the licence text of every production
 // dependency that ends up in the browser bundle. MIT, ISC, BSD, OFL (Jost font) and
 // Hippocratic (react-leaflet) all require their notice to travel with copies of the code,
-// and serving the bundle to members' phones is distribution. Runs as `npm run prebuild`.
+// and serving the bundle to members' phones is distribution. Runs as `bun run prebuild`.
 // Also writes the same data as public/third-party-licenses.json, which the /licences page
 // reads to show it as a styled list instead of a wall of text.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,23 +12,42 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'public', 'third-party-licenses.txt');
 const outJson = path.join(root, 'public', 'third-party-licenses.json');
 
-// `npm ls` exits non-zero when node_modules is stale or has peer conflicts, but it still
-// prints the tree on stdout, so fall back to the error's stdout instead of failing the build.
-let tree;
-try {
-  tree = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], {
-    cwd: root,
-    encoding: 'utf8',
-  });
-} catch (err) {
-  tree = err.stdout ?? '';
-  if (!tree) throw err;
+// Walk production dependencies directly from package.json + node_modules so the script
+// works uniformly across Bun (hoisted or isolated .bun store), pnpm, and npm without
+// spawning any package manager CLI subprocess.
+function resolvePackageDir(pkgName, fromDir) {
+  let cur = fromDir;
+  while (true) {
+    const candidate = path.join(cur, 'node_modules', pkgName);
+    if (fs.existsSync(path.join(candidate, 'package.json'))) {
+      return fs.realpathSync(candidate);
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
 }
 
-const dirs = tree
-  .split('\n')
-  .map((s) => s.trim())
-  .filter((d) => d && d !== root);
+const visitedDirs = new Set();
+const dirs = [];
+const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const queue = Object.keys({
+  ...rootPkg.dependencies,
+  ...rootPkg.optionalDependencies,
+}).map((dep) => ({ dep, fromDir: root }));
+
+while (queue.length > 0) {
+  const { dep, fromDir } = queue.shift();
+  const resolvedDir = resolvePackageDir(dep, fromDir);
+  if (!resolvedDir || visitedDirs.has(resolvedDir)) continue;
+  visitedDirs.add(resolvedDir);
+  dirs.push(resolvedDir);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(resolvedDir, 'package.json'), 'utf8'));
+  for (const childDep of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
+    queue.push({ dep: childDep, fromDir: resolvedDir });
+  }
+}
 
 const seen = new Map();
 for (const dir of dirs) {

@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "name": "self_drive_rejected",
+      "driver_id": 10,
+      "passenger_id": 10,
+      "carpool": true,
+      "cap": 4,
+      "wheelchair_ok": true,
+      "child_seat": true,
+      "seats": 1,
+      "assistance": "",
+      "preloaded_rides": 0,
+      "expected_fits": false
+    },
+    {
+      "name": "wheelchair_requires_compatible_vehicle",
+      "driver_id": 10,
+      "passenger_id": 20,
+      "carpool": true,
+      "cap": 4,
+      "wheelchair_ok": false,
+      "child_seat": true,
+      "seats": 1,
+      "assistance": "wheelchair",
+      "preloaded_rides": 0,
+      "expected_fits": false
+    },
+    {
+      "name": "child_seat_cjk_requires_compatible_vehicle",
+      "driver_id": 10,
+      "passenger_id": 20,
+      "carpool": true,
+      "cap": 4,
+      "wheelchair_ok": true,
+      "child_seat": false,
+      "seats": 1,
+      "assistance": "安全座椅",
+      "preloaded_rides": 0,
+      "expected_fits": false
+    },
+    {
+      "name": "non_carpool_rejects_second_booking",
+      "driver_id": 10,
+      "passenger_id": 20,
+      "carpool": false,
+      "cap": 4,
+      "wheelchair_ok": true,
+      "child_seat": true,
+      "seats": 1,
+      "assistance": "",
+      "preloaded_rides": 1,
+      "expected_fits": false
+    },
+    {
+      "name": "compatible_carpool_with_spare_seats_fits",
+      "driver_id": 10,
+      "passenger_id": 20,
+      "carpool": true,
+      "cap": 4,
+      "wheelchair_ok": true,
+      "child_seat": true,
+      "seats": 2,
+      "assistance": "wheelchair",
+      "preloaded_rides": 1,
+      "expected_fits": true
+    }
+  ]
+}

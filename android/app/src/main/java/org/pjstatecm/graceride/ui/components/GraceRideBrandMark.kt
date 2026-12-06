@@ -11,19 +11,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,9 +19,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -43,33 +28,22 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.ui.theme.BrandRed
 import org.pjstatecm.graceride.ui.theme.GrPrimary
-import org.pjstatecm.graceride.ui.theme.Spacing
 import kotlin.math.min
 
 private val BrandOutEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 private val BrandSweepEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-private val BrandExitEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 /** Animation mode mirroring the web Grace Ride brand mark. */
 enum class BrandMarkMode {
@@ -395,158 +369,4 @@ fun GraceRideWordmark(
         maxLines = 1,
         modifier = modifier,
     )
-}
-
-/**
- * Full-screen branded launch overlay mirroring `grace-ride-loading-screen.html`:
- * animated mark + staggered wordmark, tagline, and church lockup, fading out cleanly
- * with an upward slide once the initial auth session check resolves.
- */
-@Composable
-fun GraceRideLandingSplash(
-    visible: Boolean,
-    onFinished: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shouldAnimate = animatorsEnabled()
-    val currentOnFinished by rememberUpdatedState(onFinished)
-    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val wordAlpha = remember(shouldAnimate) { Animatable(if (shouldAnimate) 0f else 1f) }
-    val tagAlpha = remember(shouldAnimate) { Animatable(if (shouldAnimate) 0f else 1f) }
-    val churchAlpha = remember(shouldAnimate) { Animatable(if (shouldAnimate) 0f else 1f) }
-    val exitProgress = remember { Animatable(0f) }
-
-    LaunchedEffect(shouldAnimate) {
-        if (!shouldAnimate) return@LaunchedEffect
-        launch {
-            delay(480)
-            wordAlpha.animateTo(1f, tween(durationMillis = 450, easing = BrandOutEasing))
-        }
-        launch {
-            delay(660)
-            tagAlpha.animateTo(1f, tween(durationMillis = 440, easing = BrandOutEasing))
-        }
-        launch {
-            delay(800)
-            churchAlpha.animateTo(1f, tween(durationMillis = 440, easing = BrandOutEasing))
-        }
-    }
-
-    LaunchedEffect(visible, shouldAnimate) {
-        if (visible) {
-            exitProgress.snapTo(0f)
-        } else {
-            if (shouldAnimate) {
-                exitProgress.animateTo(1f, tween(durationMillis = 280, easing = BrandExitEasing))
-            } else {
-                exitProgress.snapTo(1f)
-            }
-            currentOnFinished()
-        }
-    }
-
-    val a11yLoading = stringResource(R.string.splash_loading_a11y)
-    val mutedColor = if (darkTheme) Color(0xFFA3A3A3) else Color(0xFF5F636A)
-    val churchBlue = if (darkTheme) Color.White else GrPrimary
-    val churchInk = if (darkTheme) Color.White else Color(0xFF474A4F)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val p = if (!visible && !shouldAnimate) 1f else exitProgress.value
-                val scale = 1f - 0.03f * p
-                alpha = (1f - p).coerceIn(0f, 1f)
-                translationY = -28.dp.toPx() * p
-                scaleX = scale
-                scaleY = scale
-            }
-            .background(MaterialTheme.colorScheme.background)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent().changes.forEach { it.consume() }
-                    }
-                }
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .displayCutoutPadding()
-            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
-            .semantics(mergeDescendants = true) {
-                isTraversalGroup = true
-                contentDescription = a11yLoading
-            },
-    ) {
-        val markSize = (maxHeight * 0.28f).coerceIn(88.dp, 168.dp)
-        val wordSize = if (maxHeight < 480.dp) 30.sp else 38.sp
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.weight(1f))
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
-                GraceRideBrandMark(
-                    modifier = Modifier.size(markSize),
-                    animated = true,
-                    showRipples = true,
-                    darkTheme = darkTheme,
-                )
-                GraceRideWordmark(
-                    fontSize = wordSize,
-                    darkTheme = darkTheme,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = wordAlpha.value
-                        translationY = 18f * (1f - wordAlpha.value)
-                    },
-                )
-                Text(
-                    text = stringResource(R.string.splash_tagline),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 2.5.sp,
-                    color = mutedColor,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = tagAlpha.value
-                        translationY = 14f * (1f - tagAlpha.value)
-                    },
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Column(
-                modifier = Modifier
-                    .padding(bottom = Spacing.sm)
-                    .graphicsLayer {
-                        alpha = churchAlpha.value
-                        translationY = 14f * (1f - churchAlpha.value)
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = churchBlue, fontWeight = FontWeight.Medium)) {
-                            append("卫理公会八达灵")
-                        }
-                        withStyle(SpanStyle(color = churchInk, fontWeight = FontWeight.Bold)) {
-                            append("新市堂")
-                        }
-                    },
-                    fontSize = 15.sp,
-                    letterSpacing = 3.sp,
-                )
-                Text(
-                    text = "PJ STATE",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 3.sp,
-                    color = mutedColor,
-                )
-            }
-        }
-    }
 }

@@ -180,14 +180,13 @@ async fn an_old_bad_row_leaves_the_rule_unvalidated_instead_of_failing() {
 /// existing databases. Put schema changes in a new numbered file.
 #[test]
 fn the_initial_schema_is_frozen() {
-    use sha2::{Digest, Sha256};
     let sql = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/migrations/0001_init.sql"
     ))
     .unwrap();
     assert_eq!(
-        hex::encode(Sha256::digest(&sql)),
+        hex::encode(grace_ride::util::sha256(&sql)),
         "9a082ec2d8dd9073133dc1bc90c2008ba9e84bef83e6cf7e913c0bf062bbafb7",
         "0001_init.sql changed; add a new migration file instead"
     );

@@ -294,8 +294,8 @@ pub struct AppState {
     pub codes: Arc<CodeRegistry>,
     /// Bounded 15s TTL cache of expensive user authorization/group scopes.
     pub session_cache: Arc<crate::security::SessionCache>,
-    /// Pluggable object/file storage backend (`LocalFileStorage` by default).
-    pub storage: Arc<dyn crate::storage::FileStorage>,
+    /// Uploaded file and thumbnail storage (`LocalFileStorage`).
+    pub storage: Arc<crate::storage::LocalFileStorage>,
     /// Live updates for open tabs (`/api/stream`).
     pub events: EventHub,
     /// Signals open SSE streams and background tasks to drain on `SIGTERM`/`SIGINT`.

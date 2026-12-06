@@ -259,9 +259,13 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
         (today_total, today_confirmed),
         today_changes,
         (pending_approval, oldest_approval_at, no_driver, next_no_driver_at, attention, live),
+    ) = tokio::try_join!(rides_today_fut, rides_changes_fut, rides_queues_fut)?;
+    let (
         (pending_reimb, awaiting_payment),
         (open_help, help_claimed_by_me, oldest_help_at),
         (members, pending_members),
+    ) = tokio::try_join!(reimb_fut, help_fut, users_fut)?;
+    let (
         (
             recovery,
             open_invites,
@@ -272,16 +276,7 @@ async fn dashboard(State(st): State<AppState>, u: CurrentUser) -> AppResult<Json
             my_returned_ride_drafts,
         ),
         unmatched_24h_rows,
-    ) = tokio::try_join!(
-        rides_today_fut,
-        rides_changes_fut,
-        rides_queues_fut,
-        reimb_fut,
-        help_fut,
-        users_fut,
-        misc_fut,
-        unmatched_24h_fut,
-    )?;
+    ) = tokio::try_join!(misc_fut, unmatched_24h_fut)?;
 
     let max_live_drivers = max_live_drivers_val
         .and_then(|s| s.parse::<i64>().ok())

@@ -215,15 +215,16 @@ pub async fn event_moved(db: &PgPool, event_id: i64, starts_at: &str) -> AppResu
     let n = now();
     for (pass, pickup) in open {
         let opens = shift(&pickup, -OPENS_BEFORE_HOURS);
-        let valid_from = if opens < n { n.clone() } else { opens };
         let latest = if pickup.as_str() > starts_at {
             pickup
         } else {
             starts_at.to_string()
         };
+        let valid_until = shift(&latest, CLOSES_AFTER_HOURS);
+        let valid_from = (if opens < n { n.clone() } else { opens }).min(valid_until.clone());
         pass_ids.push(pass);
         froms.push(valid_from);
-        untils.push(shift(&latest, CLOSES_AFTER_HOURS));
+        untils.push(valid_until);
     }
     sqlx::query(
         "UPDATE visitor_passes vp SET valid_from = u.vfrom, valid_until = u.until

@@ -42,39 +42,85 @@ pub fn best_order(
     }
 }
 
-/// Every permutation (Heap's algorithm), keeping the cheapest.
+/// Held-Karp bitmask DP over positions `0..k` (`k <= EXACT_MAX`), preserving
+/// left-to-right floating-point addition order and keeping `stops` on `1e-9` ties.
 fn exact_order(
     m: &[Vec<f64>],
     start: Option<usize>,
     stops: &[usize],
     end: Option<usize>,
 ) -> Vec<usize> {
-    let mut a = stops.to_vec();
-    let mut best = a.clone();
-    let mut best_cost = path_cost(m, start, &a, end);
-    let n = a.len();
-    let mut c = vec![0usize; n];
-    let mut i = 1;
-    while i < n {
-        if c[i] < i {
-            if i % 2 == 0 {
-                a.swap(0, i);
-            } else {
-                a.swap(c[i], i);
+    let k = stops.len();
+    let init_cost = path_cost(m, start, stops, end);
+    let masks = 1usize << k;
+    let size = masks * k;
+    let mut dp = vec![f64::INFINITY; size];
+    let mut parent = vec![u8::MAX; size];
+
+    for (i, &stop) in stops.iter().enumerate() {
+        let mask = 1usize << i;
+        dp[mask * k + i] = match start {
+            Some(s) => m[s][stop],
+            None => 0.0,
+        };
+    }
+
+    for mask in 1usize..masks {
+        let base = mask * k;
+        for last in 0..k {
+            let cur_cost = dp[base + last];
+            if !cur_cost.is_finite() {
+                continue;
             }
-            let cost = path_cost(m, start, &a, end);
-            if cost < best_cost - 1e-9 {
-                best_cost = cost;
-                best.clone_from(&a);
+            let from = stops[last];
+            let mut rem = ((masks - 1) ^ mask) as u32;
+            while rem != 0 {
+                let next = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let next_mask = mask | (1usize << next);
+                let cand = cur_cost + m[from][stops[next]];
+                let slot = next_mask * k + next;
+                if cand < dp[slot] {
+                    dp[slot] = cand;
+                    parent[slot] = last as u8;
+                }
             }
-            c[i] += 1;
-            i = 1;
-        } else {
-            c[i] = 0;
-            i += 1;
         }
     }
-    best
+
+    let full = masks - 1;
+    let full_base = full * k;
+    let mut best_last = 0usize;
+    let mut best_cost = f64::INFINITY;
+    for last in 0..k {
+        let c = dp[full_base + last]
+            + match end {
+                Some(e) => m[stops[last]][e],
+                None => 0.0,
+            };
+        if c < best_cost {
+            best_cost = c;
+            best_last = last;
+        }
+    }
+
+    if best_cost + 1e-9 >= init_cost {
+        return stops.to_vec();
+    }
+
+    let mut order = vec![0usize; k];
+    let mut mask = full;
+    let mut cur = best_last;
+    for pos in (0..k).rev() {
+        order[pos] = stops[cur];
+        let prev = parent[mask * k + cur];
+        mask ^= 1usize << cur;
+        if pos > 0 {
+            debug_assert_ne!(prev, u8::MAX);
+            cur = prev as usize;
+        }
+    }
+    order
 }
 
 fn heuristic_order(
@@ -100,19 +146,51 @@ fn heuristic_order(
         cur = left.remove(k);
         seq.push(cur);
     }
+    let len = seq.len();
+    if len < 2 {
+        return seq;
+    }
     let mut cost = path_cost(m, start, &seq, end);
+    let mut fwd = vec![0.0_f64; len];
+    let mut bwd = vec![0.0_f64; len];
     let mut improved = true;
     while improved {
         improved = false;
-        for i in 0..seq.len() {
-            for j in i + 1..seq.len() {
-                let mut cand = seq.clone();
-                cand[i..=j].reverse();
-                let c = path_cost(m, start, &cand, end);
-                if c + 1e-9 < cost {
-                    seq = cand;
-                    cost = c;
-                    improved = true;
+        fwd[0] = 0.0;
+        bwd[0] = 0.0;
+        for t in 1..len {
+            fwd[t] = fwd[t - 1] + m[seq[t - 1]][seq[t]];
+            bwd[t] = bwd[t - 1] + m[seq[t]][seq[t - 1]];
+        }
+        'outer: for i in 0..len {
+            let prev_node = if i > 0 { Some(seq[i - 1]) } else { start };
+            let si = seq[i];
+            let prev_old = match prev_node {
+                Some(p) => m[p][si],
+                None => 0.0,
+            };
+            for j in i + 1..len {
+                let sj = seq[j];
+                let next_node = if j + 1 < len { Some(seq[j + 1]) } else { end };
+                let prev_new = match prev_node {
+                    Some(p) => m[p][sj],
+                    None => 0.0,
+                };
+                let (next_old, next_new) = match next_node {
+                    Some(nx) => (m[sj][nx], m[si][nx]),
+                    None => (0.0, 0.0),
+                };
+                let old_seg = prev_old + (fwd[j] - fwd[i]) + next_old;
+                let new_seg = prev_new + (bwd[j] - bwd[i]) + next_new;
+                if new_seg + 5e-10 < old_seg {
+                    seq[i..=j].reverse();
+                    let c = path_cost(m, start, &seq, end);
+                    if c + 1e-9 < cost {
+                        cost = c;
+                        improved = true;
+                        break 'outer;
+                    }
+                    seq[i..=j].reverse();
                 }
             }
         }
@@ -131,7 +209,13 @@ pub fn choose_order(
 ) -> Vec<usize> {
     let best = best_order(m, start, stops, end);
     if let Some(prev) = previous {
-        let same_set = prev.len() == stops.len() && stops.iter().all(|s| prev.contains(s));
+        let same_set = prev.len() == stops.len() && {
+            let mut a = prev.to_vec();
+            let mut b = stops.to_vec();
+            a.sort_unstable();
+            b.sort_unstable();
+            a == b
+        };
         if same_set
             && path_cost(m, start, prev, end)
                 <= path_cost(m, start, &best, end) + KEEP_ORDER_MARGIN_S
@@ -166,9 +250,13 @@ pub struct StopOrderResult {
 /// Validates indices and computes the optimal stop sequence using either the supplied
 /// travel-time matrix or straight-line fallback estimates from `points`.
 pub fn optimize_stop_order(input: &StopOrderInput) -> Result<StopOrderResult, String> {
-    let matrix = match &input.matrix {
-        Some(m) => m.clone(),
-        None => straight_matrix(&input.points),
+    let computed_matrix;
+    let matrix: &[Vec<f64>] = match &input.matrix {
+        Some(m) => m.as_slice(),
+        None => {
+            computed_matrix = straight_matrix(&input.points);
+            &computed_matrix
+        }
     };
     let n = matrix.len();
     if matrix.iter().any(|row| row.len() != n) {
@@ -194,17 +282,24 @@ pub fn optimize_stop_order(input: &StopOrderInput) -> Result<StopOrderResult, St
     }
 
     let order = choose_order(
-        &matrix,
+        matrix,
         input.start,
         &input.stops,
         input.end,
         input.previous.as_deref(),
     );
-    let total_seconds = path_cost(&matrix, input.start, &order, input.end);
+    let total_seconds = path_cost(matrix, input.start, &order, input.end);
     Ok(StopOrderResult {
         order,
         total_seconds,
     })
+}
+
+/// Optimizes a batch of stop-ordering requests in a single call.
+pub fn optimize_stop_orders_batch(
+    inputs: &[StopOrderInput],
+) -> Result<Vec<StopOrderResult>, String> {
+    inputs.iter().map(optimize_stop_order).collect()
 }
 
 #[cfg(test)]
@@ -262,6 +357,11 @@ mod tests {
         assert_eq!(
             choose_order(&m, Some(0), &[1, 2], Some(3), Some(&[2])),
             vec![1, 2]
+        );
+        // Duplicate multiset stops must reject stale previous containing an outsider stop.
+        assert_eq!(
+            choose_order(&m, Some(0), &[1, 1], Some(3), Some(&[1, 2])),
+            vec![1, 1]
         );
     }
 

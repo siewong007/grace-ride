@@ -1,5 +1,31 @@
 # Grace Ride iOS App (`恩典同行 · Grace Ride`)
 
+> [!WARNING]
+> **Status: PAUSED (2026-12-06)** — Active native iOS development is paused while Rust core/backend optimization, the Bun frontend migration, and Web/Android work proceed. All existing source code under `ios/` (`GraceRide`, `GraceRideKit`, `GraceRideFFI`, `GraceRideWidget`, `GraceRideUITests`) and backend Apple integration (`/.well-known/apple-app-site-association`, `IOS_APP_IDS`, APNs support) remain preserved in the repository, while automated CI builds and dependency updates are suspended:
+> - `.github/workflows/ci.yml`: the `ios` job is gated off (`if: false`) so `ci-gate` skips it cleanly without running `macos-15` builds.
+> - `.github/workflows/ios-testflight.yml`: paused (do not trigger manual `workflow_dispatch` uploads until the resume checklist below is completed).
+> - `.github/dependabot.yml`: `/ios` (`bundler`) dependency updates are commented out.
+>
+> ### Resume Checklist
+> 1. Restore `if: needs.changes.outputs.ios == 'true'` on the `ios` job in `.github/workflows/ci.yml` and uncomment the `/ios` `bundler` block in `.github/dependabot.yml`.
+> 2. On macOS with Xcode 16+, run `make test-ios` (`crates/graceride-ffi` and `scripts/build_mobile_ffi.sh` have been removed from the workspace because there were 0 callers across Android and iOS; delete `ios/GraceRideFFI/` and remove the `GraceRideFFI` test reference when iOS resumes).
+> 3. Reconcile any API contracts, auth/security rules, or migrations added during the pause across `GraceRideKit`, `GraceRide`, and `Localizable.xcstrings` before re-enabling `.github/workflows/ios-testflight.yml`.
+> 4. Address the paused iOS invariant/parity items identified in the Wave 2 audit (left untouched during the pause):
+>    - `OfflineActionQueue.swift` + `AuthRepository.swift`: add `userId` to `QueuedRideAction`, enforce 24h action staleness TTL on flush, and add `prevId != m.id` user-switch queue clearing in `AuthRepository.refresh()`.
+>    - `AuthRepository.swift::isCachedIdleExpired`: add the `hasUnlockMethod` guard (`passkeyCount > 0 || totpEnabled || devMode`) matching Android and backend `eval_lock_fields`.
+>    - `Routes.swift`: add `"admin_events"` and `"admin_bills"` to `adminMenuPerms`, and reconcile `.family`, `.reimbursements`, and `.settlementNew` route gates with Android/Web.
+>    - `Format.swift::KlTime.parse`: fix lowercase `z`/`t`, minute-precision UTC `Z`, and compact `+0000` offsets (which currently cause an 8-hour shift).
+> 5. Address the paused Wave 4 & Wave 5 iOS parity/cleanup items:
+>    - Delete `ios/GraceRideFFI/` (unwired UniFFI SPM wrapper whose Rust crate was removed in Wave 5B).
+>    - Prune ~240 unused keys in `Localizable.xcstrings` and simplify manual `CodingKeys` / `init(from decoder:)` boilerplate in `GraceRideKit/API/Dtos*.swift` to Foundation `.convertFromSnakeCase`.
+>    - Verify `GraceRideKit` against `contracts/golden/*.json` (`perms_contract.json`, `kltime_vectors.json`, `fare_sheet_vectors.json`, `plan_logic_vectors.json`).
+>    - Add Swift property-style fuzz / deterministic vector tests covering `KlTime.parse`, `Money.equalSplit`, `Money.parseCents`, `NotifLinkRouter.resolve`, and `OfflineActionQueue` replay ordering once item 4 fixes above are applied.
+> 6. **Recommended Architectural Simplification (Tier 2-Full Thin Native iOS Shell):**
+>    - Mirror Android's Wave 6 architecture to eliminate ~25k LOC of duplicated SwiftUI feature screens while preserving 100% native Apple OS value:
+>      1. Keep a lean native SwiftUI pre-auth / biometric / Face ID & Touch ID (`ASAuthorizationController` passkey + Keychain `SecAccessControl` biometric gate + Unlock / Pending / Terms) entry layer.
+>      2. Host all authenticated workflows inside a hardened same-origin `WKWebView` backed by `WKHTTPCookieStore` ↔ `PersistentCookieJar` bidirectional Keychain sync, strict `navigationDelegate` host/HTTPS checks, and universal link forwarding (`NSUserActivity` / `/invite/`, `/visit/`, `/care/`).
+>      3. Expose an origin-checked `WKScriptMessageHandler` (`window.GraceRideNative` / `webkit.messageHandlers.graceRide`) wired to `CoreLocation` (`LiveTripLocationManager` background blue bar), APNs device registration + `UNNotificationContentExtension` / inline reply, `WidgetKit` (`GraceRideWidget` timeline reload), `EventKit`, and `QLPreviewController`/`UIActivityViewController` file share.
+
 Native Swift / SwiftUI iOS 17+ companion client for **PJ State Chinese Methodist Church — Grace Ride** (`org.pjstatecm.graceride`), alongside the shared `GraceRideKit` Swift Package (`ios/GraceRideKit`) and WidgetKit + AppIntents extension (`ios/GraceRideWidget`).
 
 ---
@@ -25,7 +51,7 @@ Native Swift / SwiftUI iOS 17+ companion client for **PJ State Chinese Methodist
 | TestFlight upload (Fastlane) | `cd ios && bundle install && IOS_CONFIRM=upload bundle exec fastlane ios beta` |
 | Open in Xcode | `open ios/GraceRide.xcodeproj` |
 
-`.github/workflows/ci.yml` runs the `ios` job on `macos-15` (`swift test --package-path ios/GraceRideKit` + unsigned iOS Simulator `xcodebuild build-for-testing`). `.github/workflows/ios-testflight.yml` provides manual `workflow_dispatch` Archive & TestFlight upload via Fastlane (`ios/fastlane/`).
+`.github/workflows/ci.yml` retains the `ios` job definition for `macos-15` (`swift test --package-path ios/GraceRideKit` + unsigned iOS Simulator `xcodebuild build-for-testing`), currently gated with `if: false` while iOS development is paused. `.github/workflows/ios-testflight.yml` provides manual `workflow_dispatch` Archive & TestFlight upload via Fastlane (`ios/fastlane/`, also paused).
 
 ---
 

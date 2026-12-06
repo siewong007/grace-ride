@@ -51,9 +51,18 @@ function versionManifest(): Plugin {
           fs.writeFileSync(`${full}.gz`, gz);
         }
       }
-      const assets = assetFiles
-        .filter((name) => !name.endsWith('.wasm'))
-        .map((name) => `/assets/${name}`);
+      const indexPath = path.join(outDir, 'index.html');
+      const indexHtml = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : '';
+      const bootAssets = new Set<string>();
+      for (const m of indexHtml.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) {
+        bootAssets.add(m[1]);
+      }
+      for (const name of assetFiles) {
+        if (name.endsWith('.woff2')) {
+          bootAssets.add(`/assets/${name}`);
+        }
+      }
+      const assets = [...bootAssets];
       if (!src.includes(SW_ASSETS_PLACEHOLDER)) {
         throw new Error(`Expected ${SW_ASSETS_PLACEHOLDER} in ${swPath}`);
       }

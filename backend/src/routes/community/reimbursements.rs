@@ -810,9 +810,24 @@ pub(super) async fn review_reimbursement(
         return Err(conflict(u.lang, ErrorKey::ReimbAlreadyReviewed));
     }
     // Approving a mileage receipt confirms the ride's reimbursement (unless excluded) and
-    // clears any sibling trip receipt-needed flags.
+    // clears any sibling trip receipt-needed flags. Guard against another sibling ride
+    // on the same carpool trip already having auto-fare or approved/paid mileage.
     if status == "approved" && r_kind == "mileage" {
         if let Some(rid) = r_ride_id {
+            if let Some(tid) =
+                sqlx::query_scalar::<_, Option<i64>>("SELECT trip_id FROM rides WHERE id=$1")
+                    .bind(rid)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .flatten()
+            {
+                sqlx::query(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_trip_fare', $1))",
+                )
+                .bind(tid)
+                .execute(&mut *tx)
+                .await?;
+            }
             let ride_row: Option<(i64, Option<i64>)> = sqlx::query_as(
                 "SELECT reimbursement_excluded, trip_id FROM rides WHERE id=$1 FOR UPDATE",
             )
@@ -824,6 +839,40 @@ pub(super) async fn review_reimbursement(
             };
             if excluded == 1 {
                 return Err(conflict(u.lang, ErrorKey::InvalidAction));
+            }
+            if let Some(tid) = ride_trip_id {
+                let sibling_rows: Vec<(i64, i64)> = sqlx::query_as(
+                    "SELECT id, reimbursement_amount_cents FROM rides
+                     WHERE trip_id=$1 AND driver_id=$2 ORDER BY id FOR UPDATE",
+                )
+                .bind(tid)
+                .bind(r_user_id)
+                .fetch_all(&mut *tx)
+                .await?;
+                if sibling_rows
+                    .iter()
+                    .any(|(sid, amt)| *sid != rid && *amt > 0)
+                {
+                    return Err(conflict(u.lang, ErrorKey::ReimbursementAlreadyClaimed));
+                }
+                let sibling_approved: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM reimbursements rm
+                         JOIN rides s ON s.id = rm.ride_id
+                         WHERE s.trip_id=$1 AND s.driver_id=$2 AND s.id <> $3
+                           AND rm.kind='mileage' AND rm.status IN ('approved','paid')
+                           AND rm.id <> $4
+                     )",
+                )
+                .bind(tid)
+                .bind(r_user_id)
+                .bind(rid)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if sibling_approved {
+                    return Err(conflict(u.lang, ErrorKey::ReimbursementAlreadyClaimed));
+                }
             }
             sqlx::query(
                 "UPDATE rides SET reimbursement_amount_cents=$1, mileage_receipt_needed=0 WHERE id=$2",
@@ -967,6 +1016,10 @@ pub(super) async fn has_duplicate_paid_ref_on(
     if trimmed.is_empty() {
         return Ok(false);
     }
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("grace_ride_paid_ref:{}", trimmed.to_lowercase()))
+        .execute(&mut **tx)
+        .await?;
     let dup: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM reimbursements

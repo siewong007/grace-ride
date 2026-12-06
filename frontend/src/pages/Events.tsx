@@ -348,6 +348,7 @@ export default function Events() {
       }
     },
     disabled: scope !== 'past',
+    cursor: nextPast,
   });
 
   const upcomingLoaded = Array.isArray(upcomingRes.data);

@@ -242,8 +242,47 @@ pub(super) async fn approve_recovery(
         .await;
         return Ok(Json(json!({"awaiting_second": true})));
     }
-    if status == "awaiting_second" && resolved_by == Some(u.id) {
-        return Err(forbidden(u.lang, ErrorKey::SecondAdminRequired));
+    if status == "awaiting_second" {
+        if resolved_by == Some(u.id) {
+            return Err(forbidden(u.lang, ErrorKey::SecondAdminRequired));
+        }
+        let mut first_still_eligible = false;
+        if let Some(first_id) = resolved_by {
+            if let Some((first_status, first_roles_raw)) = sqlx::query_as::<_, (String, String)>(
+                "SELECT status, roles FROM users WHERE id = $1 FOR SHARE",
+            )
+            .bind(first_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                if first_status == "active" {
+                    let first_roles = perms::parse_roles(&first_roles_raw);
+                    first_still_eligible = perms::for_roles(&mut *tx, &first_roles)
+                        .await?
+                        .has(Page::AdminRecovery, Act::Update);
+                }
+            }
+        }
+        if !first_still_eligible {
+            sqlx::query(
+                "UPDATE recovery_requests SET resolved_by=$1 WHERE id=$2 AND status='awaiting_second'",
+            )
+            .bind(u.id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            audit(
+                &st.db,
+                Some(u.id),
+                "recovery.await_second",
+                "recovery",
+                Some(id),
+                format!("user_id={uid}; email={email}; stale_first_replaced=true"),
+            )
+            .await;
+            return Ok(Json(json!({"awaiting_second": true})));
+        }
     }
     // Only the hash is stored (see `routes::auth::INVITE_BY_TOKEN`); the link is returned once.
     let token = random_token(32);
@@ -324,6 +363,10 @@ pub(super) async fn approve_recovery(
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM oauth_states WHERE user_id=$1")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM passkey_resets WHERE user_id=$1")
         .bind(uid)
         .execute(&mut *tx)
         .await?;

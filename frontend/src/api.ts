@@ -191,9 +191,11 @@ function fetchGetShared<T>(path: string, signal?: AbortSignal): Promise<T> {
   });
 }
 
+const NO_CACHE_INVALIDATE_RE = /\/(notifications\/read-path|messages\/read)$/;
+
 export async function api<T = unknown>(
   path: string,
-  opts: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  opts: { method?: string; body?: unknown; signal?: AbortSignal; keepCache?: boolean } = {},
 ): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
   if (method === 'GET' && opts.body === undefined) {
@@ -214,7 +216,7 @@ export async function api<T = unknown>(
   }
   const res = await fetch(`/api${path}`, init);
   const data = await parseApiResponse<T>(path, res);
-  if (method !== 'GET') {
+  if (method !== 'GET' && !opts.keepCache && !NO_CACHE_INVALIDATE_RE.test(path.split('?')[0])) {
     clearApiCache();
   }
   if (path.startsWith('/auth/logout')) {
@@ -231,7 +233,11 @@ export async function api<T = unknown>(
   return data;
 }
 
-export const post = <T = unknown>(path: string, body: unknown = {}) => api<T>(path, { method: 'POST', body });
+export const post = <T = unknown>(
+  path: string,
+  body: unknown = {},
+  opts?: { keepCache?: boolean },
+) => api<T>(path, { method: 'POST', body, keepCache: opts?.keepCache });
 export const put = <T = unknown>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body });
 export const del = <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' });
 
@@ -359,12 +365,17 @@ if (typeof window !== 'undefined') {
       listeners.forEach((fn) => fn('unlocked'));
     }
   });
+  let lastResumeAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       closeStream();
     } else if (listeners.size && !sessionLocked) {
       openStream();
-      listeners.forEach((fn) => fn('resume'));
+      const nowMs = Date.now();
+      if (nowMs - lastResumeAt >= 10_000) {
+        lastResumeAt = nowMs;
+        listeners.forEach((fn) => fn('resume'));
+      }
     }
   });
 }

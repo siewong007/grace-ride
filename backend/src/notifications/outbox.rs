@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use ring::digest::{Context, SHA256};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::sync::RwLock;
 
@@ -18,7 +18,7 @@ async fn cached_fcm_config(fcm_json: &str) -> Option<Arc<FcmConfig>> {
     if trimmed.is_empty() {
         return None;
     }
-    let key = hex::encode(Sha256::digest(trimmed.as_bytes()));
+    let key = hex::encode(crate::util::sha256(trimmed.as_bytes()));
     let lock = FCM_CFG_CACHE.get_or_init(|| RwLock::new(None));
     {
         let guard = lock.read().await;
@@ -56,7 +56,7 @@ async fn cached_apns_config(
     if p8.is_empty() || key_id.is_empty() || team_id.is_empty() || bundle_id.is_empty() {
         return None;
     }
-    let mut h = Sha256::new();
+    let mut h = Context::new(&SHA256);
     h.update(p8.as_bytes());
     h.update(b"\0");
     h.update(key_id.as_bytes());
@@ -65,7 +65,7 @@ async fn cached_apns_config(
     h.update(b"\0");
     h.update(bundle_id.as_bytes());
     h.update(if sandbox { b"\x01" } else { b"\x00" });
-    let key = hex::encode(h.finalize());
+    let key = hex::encode(h.finish().as_ref());
     let lock = APNS_CFG_CACHE.get_or_init(|| RwLock::new(None));
     {
         let guard = lock.read().await;
@@ -707,9 +707,13 @@ async fn dispatch_claimed_rows(db: &PgPool, rows: Vec<ClaimedDelivery>) {
         None
     };
 
+    static DELIVERY_SEM: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
     let client = crate::util::alert_client().clone();
     let subject = crate::util::vapid_subject();
-    let sem = Arc::new(tokio::sync::Semaphore::new(8));
+    let sem = DELIVERY_SEM
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(8)))
+        .clone();
     let mut join_set = tokio::task::JoinSet::new();
 
     for row in rows {
@@ -786,7 +790,7 @@ async fn deliver_one(
                     .await;
                 return;
             };
-            if !crate::util::validate_push_endpoint(endpoint, dev_mode).await {
+            if !crate::util::is_allowed_push_endpoint_url(endpoint, dev_mode) {
                 mark_delivery_terminal(db, row.id, next_attempt, "failed", "endpoint blocked")
                     .await;
                 return;
@@ -1150,7 +1154,7 @@ pub(crate) async fn send_unifiedpush(
     dev_mode: bool,
 ) -> PushOutcome {
     let trimmed = endpoint.trim();
-    if trimmed.is_empty() || !crate::util::validate_webhook_target(trimmed, dev_mode).await {
+    if trimmed.is_empty() {
         return PushOutcome::Failed("invalid unifiedpush endpoint".to_string());
     }
     let Some((target_url, client)) = build_pinned_client_with_url(trimmed, dev_mode).await else {

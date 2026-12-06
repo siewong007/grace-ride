@@ -1,0 +1,53 @@
+{
+  "admin_pages": [
+    "admin_dashboard",
+    "admin_rides",
+    "admin_live",
+    "admin_plan",
+    "admin_events",
+    "admin_reimb_review",
+    "admin_announcements",
+    "admin_help",
+    "admin_reports",
+    "admin_fares",
+    "admin_area_photos",
+    "admin_reimb_pay",
+    "admin_bills",
+    "admin_members",
+    "admin_invites",
+    "admin_recovery",
+    "admin_groups",
+    "admin_areas",
+    "admin_roles",
+    "admin_audit",
+    "admin_settings"
+  ],
+  "system_roles": [
+    "member",
+    "superadmin",
+    "admin",
+    "president",
+    "vice_president",
+    "secretary",
+    "traffic_head",
+    "traffic_member",
+    "cell_leader",
+    "transport",
+    "finance",
+    "auditor",
+    "leader",
+    "driver"
+  ],
+  "mileage_authorisers": [
+    "superadmin",
+    "president",
+    "vice_president"
+  ],
+  "plan_approvers": [
+    "traffic_head",
+    "admin",
+    "superadmin",
+    "president",
+    "vice_president"
+  ]
+}

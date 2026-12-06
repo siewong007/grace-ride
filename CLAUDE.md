@@ -12,11 +12,11 @@
 | Backend | Rust stable · Axum 0.8 · SQLx 0.9 · Tokio · shared `graceride-core` workspace crate |
 | Database | PostgreSQL 18 · integer cents · KL local-time text timestamps |
 | Frontend | React 19 · TypeScript 6 · Vite 8 · i18next · Leaflet · lazy WebAssembly modules (`qr`, `admin`, `studio`, `member` built from Rust via `wasm-pack`, Brotli-11 budget checked) |
-| Android | Kotlin 2.4 · AGP 9.5 · Gradle 9.9 · Jetpack Compose · Material 3 · MVVM (`com.graceride`) · `GraceRideCoreBridge.kt` UniFFI bridge |
-| iOS | Swift 5.10 · SwiftUI (iOS 17+) · `GraceRideKit` SPM · `GraceRideFFI` UniFFI XCFramework SPM · WidgetKit + AppIntents · `GraceRideUITests` |
+| Android | Kotlin 2.5 · AGP 9.5 · Gradle 9.9 · Hardened Thin Native WebView Shell (`GraceRideWebShell` + `GraceRideNativeBridge`) + Compose Passkey/Biometric auth gates + native GPS/FCM/Glance (`com.graceride`) |
+| iOS *(Paused)* | Swift 5.10 / 6.0 · SwiftUI (iOS 17+) · `GraceRideKit` SPM · `GraceRideFFI` UniFFI XCFramework SPM · WidgetKit + AppIntents (code preserved; CI paused — see [`docs/IOS.md`](docs/IOS.md)) |
 | Auth | WebAuthn passkeys · Android hardware biometrics · Google OAuth PKCE (Web + native) · leader passkey resets · TOTP · backup codes · NIST SP 800-63-4 15-char Argon2id policy |
-| Infra | Docker (multi-stage) · Caddy · GitHub Actions CI/CD · Fastlane (Android Play & iOS TestFlight) |
-| Package managers | cargo (backend) · npm (frontend) · gradle / bundler (android) · SwiftPM / Xcode (ios) |
+| Infra | Docker (multi-stage, `oven/bun:1-alpine`) · Caddy · GitHub Actions CI/CD · Fastlane (Android Play; iOS TestFlight paused) |
+| Package managers | cargo (backend) · bun (frontend & root hooks) · gradle / bundler (android) · SwiftPM / Xcode (ios, paused) |
 
 ---
 
@@ -45,14 +45,12 @@
 
 ```
 /
-├── Cargo.toml               # root Cargo workspace (`backend`, `crates/graceride-core`, `crates/graceride-wasm-{qr,admin,studio,member}`, `crates/graceride-ffi`) + workspace `Cargo.lock`
+├── Cargo.toml               # root Cargo workspace (`backend`, `crates/graceride-core`, `crates/graceride-wasm-{qr,admin,member}`) + workspace `Cargo.lock`
 ├── crates/
-│   ├── graceride-core/      # `#![forbid(unsafe_code)]` shared Rust core (multi-strategy planner/TSP, ER connector router, QR codec, OOXML XLSX + fare sheet parser, A4 WinAnsi/JPEG PDF writer, Grok Bot engine, NIST password policy, receipt `/FlateDecode` ref extractor, EXIF/PNG/WebP stripper)
+│   ├── graceride-core/      # `#![forbid(unsafe_code)]` shared Rust core (multi-strategy planner/TSP, ER connector router, QR codec, OOXML XLSX + fare sheet parser, A4 WinAnsi/JPEG PDF writer, NIST password policy, receipt `/FlateDecode` ref extractor, EXIF/PNG/WebP stripper)
 │   ├── graceride-wasm-qr/   # lazy Web Worker QR scanner (`rqrr`) + pure-Rust SVG QR generator (`qrcode`)
 │   ├── graceride-wasm-admin/ # lazy admin WASM (`plan` + scenarios, `xlsx`, `fare-sheet`, `pdf`, `plan-diagram`)
-│   ├── graceride-wasm-studio/ # lazy Grok Bot 64-segment Bezier & 60 fps delta-tracked motion engine
-│   ├── graceride-wasm-member/ # lazy member WASM (`password-policy`, `receipt`, `media`)
-│   └── graceride-ffi/       # UniFFI 0.29 native Kotlin/Swift bridge exposing `graceride-core` to Android & iOS
+│   └── graceride-wasm-member/ # lazy member WASM (`password-policy`, `receipt`, `media`)
 ├── backend/
 │   ├── src/
 │   │   ├── routes/          # Axum route handlers (one file or dir per domain)
@@ -194,16 +192,15 @@
 │   │   ├── webShare.ts      # native share sheet wrapper with WhatsApp/copy fallback
 │   │   ├── hooks/useWakeLock.ts # Screen Wake Lock during live trips and QR display/scan
 │   │   └── styles.css       # ordered CSS entry point importing ./styles/*.css
-│   └── .nvmrc               # pins Node 22
+│   └── bun.lock             # Bun lockfile for frontend dependencies
 ├── android/
 │   ├── app/                 # Kotlin Android app (applicationId com.graceride; Kotlin namespace org.pjstatecm.graceride)
-│   │   ├── src/main/java/   # Jetpack Compose UI, MVVM, AdaptiveLayout (phone/foldable), SeasonalTheme.kt, DateTimePickers.kt, FLAG_SECURE, Retrofit + ApiProvider, AndroidKeyStore AES-256-GCM SecureStore, BiometricPrompt + ECDSA P-256 direct login & app gate, OkHttp SSE, WorkManager, DriveHub, TripChat, LiveTripLocationService, ZXing/Code Scanner QR, Glance widget, OfflineCache, per-user OfflineActionQueue, NetworkMonitor
-│   │   ├── src/main/assets/ # 77 bundled lossless WebP icon assets (avatars, badges, events)
-│   │   ├── src/test/        # 222 MockWebServer / JVM unit tests across 25 files
-│   │   └── src/androidTest/ # 60 Compose UI tests across 10 files
+│   │   ├── src/main/java/   # Thin Native WebView Shell (GraceRideWebShell + GraceRideNativeBridge) + lean Compose Auth/Biometric/Passkey/Unlock gates + AndroidKeyStore SecureStore, PersistentCookieJar, OkHttp SSE, FCM/WorkManager/inline actions, LiveTripLocationService, Play Services QR, Glance widget, NetworkMonitor
+│   │   ├── src/test/        # Unit & security tests (WebShellSecurityTest, SecurityAndAuthTest, GoldenContractAndPropertyTest, NotificationsTest, ApiSessionTest, DomainTest, LocationServicePolicyTest, PersistentCookieJarTest)
+│   │   └── src/androidTest/ # ShellSmokeAndroidTest release smoke check
 │   ├── fastlane/            # Fastlane Play upload lanes (Appfile, Fastfile, README.md) + Gemfile (Ruby 3.3)
-│   ├── build.gradle.kts     # Gradle root configuration (AGP 9.5.3, Kotlin 2.4.21)
-│   └── gradle/              # Gradle 9.9.2 wrapper & version catalog
+│   ├── build.gradle.kts     # Gradle root configuration (AGP 9.5.3, Kotlin 2.5.0)
+│   └── gradle/              # Gradle 9.9.3 wrapper & version catalog
 ├── ios/
 │   ├── GraceRide.xcodeproj/ # Xcode app, WidgetKit extension & GraceRideUITests project + shared scheme
 │   ├── GraceRideKit/        # Zero-dependency Swift 6 strict-concurrency SPM package (DTOs, URLSession/SSE/cookie/Keychain, OfflineActionQueue, GrokBotMotion, SeasonalTheme, ManagedTask, domain, repositories, ViewModels)
@@ -212,19 +209,19 @@
 │   ├── GraceRideUITests/    # XCTest UI launch/surface smoke target
 │   ├── GraceRideWidget/     # WidgetKit Next-Trip widget + MarkRideReadyIntent AppIntent (group.org.pjstatecm.graceride)
 │   └── fastlane/            # TestFlight lanes (Appfile, Fastfile, README.md) + Gemfile (Ruby 3.3)
-├── scripts/                 # build_wasm.sh, check_wasm_budgets.mjs, build_mobile_ffi.sh, backup.sh, backup_cron.example, restore.sh, restore_drill.sh, deploy_aic.sh (w/ migration rollback guard), test_android_release.sh, setup_osrm_malaysia.sh, capacity_baseline.sh, generate_animated_icon_gifs.py
+├── scripts/                 # build_wasm.sh, check_wasm_budgets.mjs, backup.sh, backup_cron.example, restore.sh, restore_drill.sh, deploy_aic.sh (w/ migration rollback guard), test_android_release.sh, setup_osrm_malaysia.sh, capacity_baseline.sh, generate_animated_icon_gifs.py
 ├── docs/
 │   ├── TECHNICAL.md         # authoritative technical reference (single-manual policy)
 │   ├── ANDROID.md           # consolidated native Android architecture, design system & test guide
-│   ├── IOS.md               # consolidated native iOS SwiftUI architecture, design system & test guide
+│   ├── IOS.md               # consolidated native iOS SwiftUI architecture, pause status & resume checklist
 │   ├── USER_MANUAL.md       # end-user guide (Chinese, elder-friendly)
 │   ├── ADMIN_MANUAL.md      # administration, reports & transport operations manual (Chinese)
 │   └── brand/               # logo kit, brand guidelines, SVG/PNG assets
 ├── .github/workflows/
-│   ├── ci.yml               # backend + frontend + Android unit/lint/release-APK API 36 emulator smoke + iOS macos-15 (SwiftPM + build-for-testing) + Docker image
+│   ├── ci.yml               # backend + frontend (Bun) + Android unit/lint/release-APK API 36 emulator smoke + Docker image (iOS job paused)
 │   ├── deploy.yml           # auto-deploy to AIC VPS on passing CI on master (encrypted pre-roll DB dump)
 │   ├── android-play.yml     # manual workflow_dispatch Play Store AAB build & Fastlane upload (com.graceride)
-│   └── ios-testflight.yml   # manual workflow_dispatch iOS Archive & Fastlane TestFlight upload (org.pjstatecm.graceride)
+│   └── ios-testflight.yml   # manual workflow_dispatch iOS Archive & Fastlane TestFlight upload (PAUSED — see docs/IOS.md)
 ├── CHANGELOG.md
 ├── CLAUDE.md                # (this file)
 ├── LICENSE                  # Private proprietary — PJ State CMC church use
@@ -241,19 +238,18 @@
 |---|---|
 | Start API (dev, auto-applies migrations) | `make dev-api` |
 | Start frontend (dev) | `make dev-web` |
-| Build WebAssembly modules (`qr`, `admin`, `studio`, `member`) | `make build-wasm` (or `./scripts/build_wasm.sh` + `scripts/check_wasm_budgets.mjs`) |
-| Build UniFFI Kotlin/Swift native bindings (`graceride-ffi`) | `make build-mobile-ffi` (or `./scripts/build_mobile_ffi.sh` + `swift test --package-path ios/GraceRideFFI`) |
+| Build WebAssembly modules (`qr`, `admin`, `member`) | `make build-wasm` (or `./scripts/build_wasm.sh` + `scripts/check_wasm_budgets.mjs`) |
 | Start Android debug | `cd android && ./gradlew :app:assembleDebug` |
 | Lint everything | `make lint` |
 | Lint Android | `make lint-android` |
 | Format everything | `make fmt` |
-| Type-check | `cd frontend && npm run typecheck` |
+| Type-check | `cd frontend && bun run typecheck` |
 | Run all unit/integration tests | `make test` |
 | Run backend tests only | `make test-api` (or `cd backend && cargo test --locked` with `TEST_DATABASE_URL`) |
-| Run frontend unit tests only | `make test-web` (or `cd frontend && npm test`) |
+| Run frontend unit tests only | `make test-web` (or `cd frontend && bun run test`) |
 | Run Playwright E2E | `make test-e2e` |
 | Run Android unit & compile UI tests | `make test-android` (or `cd android && ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`) |
-| Run iOS package tests & Simulator build | `make test-ios` (or `swift test --package-path ios/GraceRideKit` + `xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing`) |
+| Run iOS package tests & Simulator build *(paused)* | `make test-ios` (paused in CI — see [`docs/IOS.md`](docs/IOS.md)) |
 | Production build | `make build` |
 | Direct production deploy (AIC VPS, no GitHub Actions) | `make deploy-aic` |
 | Seed dev DB (`full`, `scenarios`, `scale`, `verify`, `reset`) | `make seed-full` / `make seed-verify` / `make seed-reset` |
@@ -281,6 +277,6 @@
 ## Active Status & Boundaries
 
 1. **Production Readiness:** Backend modularization complete across all domains; frontend modularized; all 73 permissions, 29 pages, and 14 built-in roles tested.
-2. **Multi-Client Support:** React 19 PWA web app + Kotlin Jetpack Compose native Android client + SwiftUI native iOS client.
+2. **Multi-Client Support:** React 19 PWA web app + thin Kotlin/Compose native Android shell (`GraceRideWebShell` + `GraceRideNativeBridge`, preserving native Auth/Passkeys/Biometrics, background GPS, notifications, Play Services QR, and Glance widget; SwiftUI native iOS client is preserved in `ios/` and currently paused — see `docs/IOS.md`).
 3. **Single-Manual Policy (One File Per Document Type):** All engineering and operational reference lives in `docs/TECHNICAL.md`; native Android reference in `docs/ANDROID.md`; native iOS reference in `docs/IOS.md`; user operations in `docs/USER_MANUAL.md` and `docs/ADMIN_MANUAL.md`; overview in `README.md`; security policy in `SECURITY.md`; release history in `CHANGELOG.md`. Do not keep duplicate PDFs or separate implemented/stale plans.
-4. **Governance & Pre-Launch:** Android internal testing (`com.graceride`, `v0.1.5` / `versionCode 6`) is active on Google Play via manual `android-play.yml`; legal review of PDPA notices, written church licensing confirmation, production `ANDROID_CERT_SHA256_FINGERPRINTS` / `IOS_APP_IDS` verification, and Play/App Store production rollout remain before public launch.
+4. **Governance & Pre-Launch:** Android internal testing (`com.graceride`, `v0.1.8` / `versionCode 9`) is active on Google Play via manual `android-play.yml`; legal review of PDPA notices, written church licensing confirmation, production `ANDROID_CERT_SHA256_FINGERPRINTS` / `IOS_APP_IDS` verification, and Play/App Store production rollout remain before public launch.

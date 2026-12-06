@@ -17,7 +17,6 @@
 //! handed off to Google Maps or Waze in the driver's phone.
 
 mod geocode;
-mod order;
 #[cfg(test)]
 mod tests;
 mod trip;
@@ -27,7 +26,7 @@ pub use geocode::{
     address_variants, cached_points, geocode, parse_photon, place_label, search_places,
     warm_geocodes, Place,
 };
-pub use order::{best_order, choose_order, path_cost};
+pub use graceride_core::order::{best_order, choose_order, path_cost};
 pub use trip::{driver_route, ride_eta, Destination, Origin, Stop, TripRoute};
 
 use std::{

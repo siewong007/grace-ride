@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::CurrentUser;
-use crate::error::{bad, forbidden, not_found, AppResult};
+use crate::error::{bad, conflict, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
 use crate::perms::{Act, Page};
 use crate::state::AppState;
@@ -123,7 +123,8 @@ pub(super) async fn submit_proof(
     .bind(sid)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("UPDATE settlement_shares SET status='pending', proof_file_id=$1, txn_ref=$2, paid_date=$3, updated_at=$4, paid_cents=GREATEST(paid_cents, amount_cents) WHERE id=$5")
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(txn)).await?;
+    sqlx::query("UPDATE settlement_shares SET status='pending', proof_file_id=$1, txn_ref=$2, paid_date=$3, updated_at=$4 WHERE id=$5")
         .bind(req.proof_file_id)
         .bind(txn)
         .bind(req.paid_date)
@@ -189,14 +190,14 @@ pub(super) async fn verify(
     .fetch_optional(&mut *tx)
     .await?;
     let (sid, payee, title, s_status) = settlement_row.ok_or(not_found(u.lang))?;
-    let share_row: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT user_id, amount_cents FROM settlement_shares WHERE id=$1 AND settlement_id=$2 FOR UPDATE",
+    let share_row: Option<(i64, i64, String)> = sqlx::query_as(
+        "SELECT user_id, amount_cents, status FROM settlement_shares WHERE id=$1 AND settlement_id=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(sid)
     .fetch_optional(&mut *tx)
     .await?;
-    let (member, amt) = share_row.ok_or(not_found(u.lang))?;
+    let (member, amt, cur_status) = share_row.ok_or(not_found(u.lang))?;
     if !(payee == u.id && u.can(Page::Settlements, Act::Update)) && !super::can_finance_override(&u)
     {
         return Err(forbidden(u.lang, ErrorKey::OnlyPayeeCanVerify));
@@ -233,11 +234,15 @@ pub(super) async fn verify(
         ),
         _ => return Err(bad(u.lang, ErrorKey::InvalidAction)),
     };
-    // Confirming records the share as paid in full; a reset says nothing was received.
-    // Asking for more information leaves what was paid as it stands.
+    if cur_status == status {
+        return Err(conflict(u.lang, ErrorKey::InvalidAction));
+    }
+    // Confirming reconciles the share as paid in exact amount; a reset says nothing was received.
+    // Asking for more information leaves what was previously confirmed intact.
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(&note)).await?;
     sqlx::query(
         "UPDATE settlement_shares SET status=$1, note=$2, updated_at=$3,
-            paid_cents = CASE $1 WHEN 'confirmed' THEN GREATEST(paid_cents, amount_cents) WHEN 'unpaid' THEN 0 ELSE paid_cents END,
+            paid_cents = CASE $1 WHEN 'confirmed' THEN amount_cents WHEN 'unpaid' THEN 0 ELSE paid_cents END,
             proof_file_id = CASE WHEN $1 = 'unpaid' THEN NULL ELSE proof_file_id END,
             txn_ref = CASE WHEN $1 = 'unpaid' THEN '' ELSE txn_ref END,
             paid_date = CASE WHEN $1 = 'unpaid' THEN NULL ELSE paid_date END

@@ -10,7 +10,7 @@
   },
   "lint-staged": {
     "frontend/**/*.{ts,tsx}": [
-      "bash -c 'cd frontend && npx eslint --fix \"${@/#frontend\\//}\"' --"
+      "bash -c 'cd frontend && bunx eslint --fix \"${@/#frontend\\//}\"' --"
     ],
     "backend/**/*.rs": [
       "rustfmt --edition 2021"

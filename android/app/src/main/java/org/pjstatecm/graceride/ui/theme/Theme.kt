@@ -83,11 +83,11 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = GrDangerDark,
 )
 
-/** Consistent primary CTA button fill in both Light and Dark themes (matching `--btn-bg`). */
+/** Consistent primary CTA button fill in both Light and Dark themes. */
 @Composable
 fun graceRidePrimaryButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
-    containerColor = LocalSeasonalColors.current.btnBg,
-    contentColor = LocalSeasonalColors.current.btnInk,
+    containerColor = MaterialTheme.colorScheme.primary,
+    contentColor = MaterialTheme.colorScheme.onPrimary,
 )
 
 enum class ThemeMode(val key: String) {
@@ -113,7 +113,6 @@ val LocalStatusColors = staticCompositionLocalOf {
     StatusColors(GrSuccess, GrSuccessSoft, GrWarning, GrWarningSoft, GrDanger, GrDangerSoft, GrInfo, GrInfoSoft)
 }
 
-// Native Material 3 shape progression while keeping pills explicitly CircleShape.
 private val GrShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(10.dp),
@@ -135,21 +134,15 @@ object Spacing {
 @Composable
 fun GraceRideTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    seasonalTheme: SeasonalTheme = SeasonalTheme.NORMAL,
     content: @Composable () -> Unit,
 ) {
-    val colors = seasonalColorScheme(seasonalTheme, darkTheme, LightColors, DarkColors)
-    val seasonal = seasonalPalette(seasonalTheme, darkTheme)
+    val colors = if (darkTheme) DarkColors else LightColors
     val status = if (darkTheme) {
         StatusColors(GrSuccessDark, GrSuccessSoftDark, GrWarningDark, GrWarningSoftDark, GrDangerDark, GrDangerSoftDark, GrInfoDark, GrInfoSoftDark)
     } else {
         StatusColors(GrSuccess, GrSuccessSoft, GrWarning, GrWarningSoft, GrDanger, GrDangerSoft, GrInfo, GrInfoSoft)
     }
-    CompositionLocalProvider(
-        LocalStatusColors provides status,
-        LocalSeasonalTheme provides seasonalTheme,
-        LocalSeasonalColors provides seasonal,
-    ) {
+    CompositionLocalProvider(LocalStatusColors provides status) {
         MaterialTheme(
             colorScheme = colors,
             typography = GrTypography,

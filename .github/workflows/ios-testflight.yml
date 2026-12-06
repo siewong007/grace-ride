@@ -1,5 +1,8 @@
 name: iOS TestFlight
 
+# PAUSED: Active iOS development is paused (see docs/IOS.md for current status and Resume Checklist).
+# Do not trigger TestFlight uploads until the iOS resume checklist is completed.
+#
 # Manual only. Archives GraceRide (Release) and uploads to App Store Connect / TestFlight.
 # Actions -> iOS TestFlight -> Run workflow.
 #

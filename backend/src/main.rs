@@ -184,7 +184,11 @@ async fn main() -> anyhow::Result<()> {
 
     let state = init(cfg.clone()).await?;
     let shutdown_tx = state.shutdown.clone();
-    state.events.attach_relay_db(state.db.clone());
+    if std::env::var("SSE_PG_RELAY")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    {
+        state.events.attach_relay_db(state.db.clone());
+    }
     let bg = jobs::spawn_with_shutdown(state.db.clone(), cfg.clone(), shutdown_tx.subscribe());
     let cfg_listener = grace_ride::pg_listener::spawn_config_listener_with_cache(
         state.db.clone(),

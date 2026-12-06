@@ -1,0 +1,19 @@
+{
+  "kl_local_norm_cases": [
+    { "input": "2026-12-10T09:30", "expected": "2026-12-10T09:30" },
+    { "input": "2026-12-10 09:30", "expected": "2026-12-10T09:30" },
+    { "input": "2026-12-10 09:30:45", "expected": "2026-12-10T09:30" },
+    { "input": "2024-02-29T18:05", "expected": "2024-02-29T18:05" },
+    { "input": "not-a-date", "expected": null }
+  ],
+  "kltime_parse_cases": [
+    { "input": "2026-12-10T09:30", "year": 2026, "month": 12, "day": 10, "hour": 9, "minute": 30 },
+    { "input": "2026-12-10 09:30:00", "year": 2026, "month": 12, "day": 10, "hour": 9, "minute": 30 },
+    { "input": "2026-12-10T09:30:00+08:00", "year": 2026, "month": 12, "day": 10, "hour": 9, "minute": 30 },
+    { "input": "2026-12-10T01:30:00Z", "year": 2026, "month": 12, "day": 10, "hour": 9, "minute": 30 },
+    { "input": "2026-12-10t01:30z", "year": 2026, "month": 12, "day": 10, "hour": 9, "minute": 30 },
+    { "input": "2026-12-10T01:30:00+0000", "year": 2026, "month": 12, "day": 10, "hour": 9, "minute": 30 },
+    { "input": "2026-12-10T16:30:00Z", "year": 2026, "month": 12, "day": 11, "hour": 0, "minute": 30 },
+    { "input": "2024-02-29 23:45:00", "year": 2024, "month": 2, "day": 29, "hour": 23, "minute": 45 }
+  ]
+}

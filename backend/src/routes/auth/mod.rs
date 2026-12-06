@@ -192,13 +192,37 @@ pub(super) fn verify_password(pw: &str, hash: &str) -> bool {
             .is_ok()
 }
 
+fn argon2_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let cap = std::env::var("ARGON2_MAX_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(4)
+            .clamp(1, 16);
+        tokio::sync::Semaphore::new(cap)
+    })
+}
+
 pub(super) async fn hash_password_async(pw: String) -> AppResult<String> {
+    let _permit = tokio::time::timeout(Duration::from_secs(15), argon2_semaphore().acquire())
+        .await
+        .map_err(|_| {
+            too_many_requests(crate::error::current_request_lang(), ErrorKey::RateLimited)
+        })?
+        .map_err(|e| AppError::Other(anyhow::anyhow!("argon2 sem: {e}")))?;
     tokio::task::spawn_blocking(move || hash_password(&pw))
         .await
         .map_err(|e| AppError::Other(anyhow::anyhow!("argon2 task: {e}")))?
 }
 
 pub(super) async fn verify_password_async(pw: String, hash: String) -> AppResult<bool> {
+    let _permit = tokio::time::timeout(Duration::from_secs(15), argon2_semaphore().acquire())
+        .await
+        .map_err(|_| {
+            too_many_requests(crate::error::current_request_lang(), ErrorKey::RateLimited)
+        })?
+        .map_err(|e| AppError::Other(anyhow::anyhow!("argon2 sem: {e}")))?;
     tokio::task::spawn_blocking(move || verify_password(&pw, &hash))
         .await
         .map_err(|e| AppError::Other(anyhow::anyhow!("argon2 task: {e}")))
@@ -624,11 +648,9 @@ async fn turnstile_config(State(st): State<AppState>) -> Json<Value> {
 }
 
 fn dummy_password_hash() -> &'static str {
-    static DUMMY: OnceLock<String> = OnceLock::new();
-    DUMMY.get_or_init(|| {
-        hash_password("dummy-timing-guard-placeholder")
-            .unwrap_or_else(|_| "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string())
-    })
+    // Pre-formatted Argon2id PHC string (m=19456, t=2, p=1) so the timing guard never runs a
+    // synchronous Argon2 hash on a Tokio worker thread during the first unknown-email login.
+    "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 }
 
 pub(super) enum SecondFactorOutcome {
@@ -1040,4 +1062,17 @@ pub(super) async fn ensure_other_sign_in_method(
         return Err(bad(lang, ErrorKey::CannotDeleteLastSignInMethod));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dummy_password_hash_is_valid_phc_and_never_matches() {
+        let phc = dummy_password_hash();
+        assert!(PasswordHash::new(phc).is_ok());
+        assert!(!verify_password("wrong", phc));
+        assert!(!verify_password("", phc));
+    }
 }

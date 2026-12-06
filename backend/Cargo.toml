@@ -11,7 +11,6 @@ axum = { version = "0.8", features = ["multipart"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync", "time"] }
-futures-util = "0.3"
 async-stream = "0.3"
 tower-http = { version = "0.7", features = ["fs", "trace", "compression-gzip", "compression-br"] }
 sqlx = { version = "0.9", features = ["runtime-tokio", "postgres", "migrate", "chrono"] }
@@ -24,7 +23,6 @@ rand = "0.10"
 totp-rs = { version = "6", features = ["gen_secret", "otpauth"] }
 webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation"] }
 url = "2"
-thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 # rustls: TLS 1.3 on every platform (macOS's native TLS stops at 1.2; the public OSRM server requires 1.3).
@@ -33,7 +31,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 dotenvy = "0.15"
 base64 = "0.23"
 time = "0.3"
-sha2 = "0.11"
 hex = "0.4"
 chrono-tz = "0.10"
 ring = "0.17"
@@ -43,6 +40,7 @@ sentry = { version = "0.49", default-features = false, features = ["anyhow", "ba
 graceride-core = { path = "../crates/graceride-core", default-features = false, features = ["plan", "password-policy", "unicode-nfc", "receipt", "media"] }
 
 [dev-dependencies]
+proptest = "1"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 # Soft authenticator for WebAuthn register/login round-trips in integration tests.

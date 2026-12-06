@@ -242,17 +242,28 @@ pub fn measure_wrap(
     if let Some(limit) = max_lines.filter(|l| *l >= 1) {
         if lines.len() > limit {
             lines.truncate(limit);
-            let mut last = lines[limit - 1].trim_end().to_string();
+            let mut trimmed_len = lines[limit - 1].trim_end().len();
+            let mut last = String::with_capacity(trimmed_len + '…'.len_utf8());
+            last.push_str(&lines[limit - 1][..trimmed_len]);
             if let Some(max_w) = max_width_mm.filter(|w| w.is_finite() && *w > 0.0) {
-                while !last.is_empty() && text_width_mm(&format!("{last}…"), size_pt, bold) > max_w
-                {
+                while !last.is_empty() {
+                    let base_len = last.len();
+                    last.push('…');
+                    let w = text_width_mm(&last, size_pt, bold);
+                    last.truncate(base_len);
+                    if w <= max_w {
+                        break;
+                    }
                     last.pop();
-                    last = last.trim_end().to_string();
+                    trimmed_len = last.trim_end().len();
+                    last.truncate(trimmed_len);
                 }
             } else if let Some(idx) = last.rfind(char::is_whitespace) {
-                last = last[..idx].trim_end().to_string();
+                trimmed_len = last[..idx].trim_end().len();
+                last.truncate(trimmed_len);
             }
-            lines[limit - 1] = format!("{last}…");
+            last.push('…');
+            lines[limit - 1] = last;
         }
     }
 

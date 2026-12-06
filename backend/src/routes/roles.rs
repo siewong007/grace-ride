@@ -402,13 +402,29 @@ async fn update(
         let now_ts = crate::util::now();
         let blocked_by_recovery: Option<i64> = if key == MEMBER_ROLE {
             sqlx::query_scalar(
-                "SELECT i.id
-                 FROM invites i
-                 JOIN users tgt ON tgt.id = i.user_id
-                 WHERE i.kind = 'recovery'
-                   AND i.created_by = $1
-                   AND tgt.status = 'active'
-                   AND ((i.used_at IS NULL AND i.expires_at > $2) OR i.used_at >= $3)
+                "SELECT id FROM (
+                     SELECT i.id
+                     FROM invites i
+                     JOIN users tgt ON tgt.id = i.user_id
+                     WHERE i.kind = 'recovery'
+                       AND i.created_by = $1
+                       AND tgt.status = 'active'
+                       AND ((i.used_at IS NULL AND i.expires_at > $2) OR i.used_at >= $3)
+                     UNION ALL
+                     SELECT pr.user_id AS id
+                     FROM passkey_resets pr
+                     JOIN users tgt ON tgt.id = pr.user_id
+                     WHERE tgt.status = 'active'
+                       AND (pr.requested_by = $1 OR pr.approved_by = $1)
+                       AND pr.expires_at > $2
+                     UNION ALL
+                     SELECT prh.id
+                     FROM passkey_reset_history prh
+                     JOIN users tgt ON tgt.id = prh.user_id
+                     WHERE tgt.status = 'active'
+                       AND prh.actor_id = $1
+                       AND prh.completed_at >= $3
+                 ) hits
                  LIMIT 1",
             )
             .bind(u.id)
@@ -418,13 +434,29 @@ async fn update(
             .await?
         } else {
             sqlx::query_scalar(
-                "SELECT i.id
-                 FROM invites i
-                 JOIN member_roles mr ON mr.user_id = i.user_id
-                 WHERE mr.role_key = $1
-                   AND i.kind = 'recovery'
-                   AND i.created_by = $2
-                   AND ((i.used_at IS NULL AND i.expires_at > $3) OR i.used_at >= $4)
+                "SELECT id FROM (
+                     SELECT i.id
+                     FROM invites i
+                     JOIN member_roles mr ON mr.user_id = i.user_id
+                     WHERE mr.role_key = $1
+                       AND i.kind = 'recovery'
+                       AND i.created_by = $2
+                       AND ((i.used_at IS NULL AND i.expires_at > $3) OR i.used_at >= $4)
+                     UNION ALL
+                     SELECT pr.user_id AS id
+                     FROM passkey_resets pr
+                     JOIN member_roles mr ON mr.user_id = pr.user_id
+                     WHERE mr.role_key = $1
+                       AND (pr.requested_by = $2 OR pr.approved_by = $2)
+                       AND pr.expires_at > $3
+                     UNION ALL
+                     SELECT prh.id
+                     FROM passkey_reset_history prh
+                     JOIN member_roles mr ON mr.user_id = prh.user_id
+                     WHERE mr.role_key = $1
+                       AND prh.actor_id = $2
+                       AND prh.completed_at >= $4
+                 ) hits
                  LIMIT 1",
             )
             .bind(&key)

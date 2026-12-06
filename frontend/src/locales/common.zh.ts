@@ -64,7 +64,6 @@ export default {
     body: '如因职务需要，请联系管理员开通。',
     mfa: '请使用通行密钥或双重验证（2FA）登录后，再使用管理页面。',
   },
-  offlineNotice: '当前处于离线状态。网络恢复后将自动同步数据与位置。',
   queuedOffline: '已离线保存，恢复网络后将自动同步。',
   offlinePendingBanner_one: '有 {count} 项接送更新已离线保存，等待网络恢复后同步。',
   offlinePendingBanner_other: '有 {count} 项接送更新已离线保存，等待网络恢复后同步。',

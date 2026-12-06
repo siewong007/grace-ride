@@ -157,14 +157,14 @@ impl RateLimiter {
             &self.ip_windows
         };
         let mut map = target.lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() > 50_000 {
+        if map.len() > 10_000 {
             map.retain(|_, (start, w, _)| now.duration_since(*start) < *w);
-            if !map.contains_key(key) && map.len() >= 50_000 {
+            if !map.contains_key(key) && map.len() >= 10_000 {
                 let mut entries: Vec<(String, Instant)> = map
                     .iter()
                     .map(|(k, (start, _, _))| (k.clone(), *start))
                     .collect();
-                let drop_n = 5_000.min(entries.len().saturating_sub(1));
+                let drop_n = 1_000.min(entries.len().saturating_sub(1));
                 if drop_n > 0 {
                     entries.select_nth_unstable_by_key(drop_n, |(_, start)| *start);
                     for (k, _) in entries.into_iter().take(drop_n) {
@@ -527,6 +527,7 @@ pub(crate) fn terms_bypass_path(path: &str) -> bool {
         || path.starts_with("/auth/biometric/")
         || path.starts_with("/auth/totp/")
         || path.starts_with("/auth/google/")
+        || path.starts_with("/auth/apple/")
         || path == "/auth/password-reset/status"
         || path == "/auth/password-reset/complete"
         || path.starts_with("/invites/")
@@ -548,6 +549,7 @@ fn lock_bypass_path(path: &str) -> bool {
         || path == "/auth/google/native/exchange"
         || path == "/auth/google/totp/status"
         || path == "/auth/google/totp/complete"
+        || path.starts_with("/auth/apple/")
         || path == "/auth/password-reset/status"
         || path == "/auth/password-reset/complete"
         || path == "/auth/lock"
@@ -605,22 +607,28 @@ struct LockFields<'a> {
     privileged: bool,
 }
 
+enum LockOutcome {
+    Active,
+    Locked(Lang, bool),
+    Expired,
+}
+
 async fn eval_lock_fields(
     st: &AppState,
     token_hash: &str,
     fields: LockFields<'_>,
     touch: bool,
-) -> Option<(Lang, bool)> {
+) -> LockOutcome {
     let now_str = now();
     if fields.expires_at < now_str.as_str() {
-        return None;
+        return LockOutcome::Expired;
     }
     let has_unlock_method = fields.passkey_count > 0
         || fields.biometric_count > 0
         || fields.totp_enabled == 1
         || st.cfg.dev_mode;
     if fields.locked_at.is_some() {
-        return Some((Lang::from_code(fields.lang), !has_unlock_method));
+        return LockOutcome::Locked(Lang::from_code(fields.lang), !has_unlock_method);
     }
     let org_timeout = fields
         .org_timeout
@@ -644,19 +652,32 @@ async fn eval_lock_fields(
     };
     if effective_mins > 0
         && fields.status == "active"
-        && has_unlock_method
         && fields.last_seen_at < crate::util::minutes_ago(effective_mins).as_str()
     {
-        if let Err(e) =
-            sqlx::query("UPDATE sessions SET locked_at = $1 WHERE token = $2 AND locked_at IS NULL")
-                .bind(&now_str)
+        if has_unlock_method {
+            if let Err(e) = sqlx::query(
+                "UPDATE sessions SET locked_at = $1 WHERE token = $2 AND locked_at IS NULL",
+            )
+            .bind(&now_str)
+            .bind(token_hash)
+            .execute(&st.db)
+            .await
+            {
+                tracing::warn!("failed to set session locked_at: {e}");
+            }
+            return LockOutcome::Locked(Lang::from_code(fields.lang), false);
+        }
+        if fields.privileged {
+            if let Err(e) = sqlx::query("DELETE FROM sessions WHERE token = $1")
                 .bind(token_hash)
                 .execute(&st.db)
                 .await
-        {
-            tracing::warn!("failed to set session locked_at: {e}");
+            {
+                tracing::warn!("failed to expire idle privileged session: {e}");
+            }
+            crate::stream::revoke_session(token_hash);
+            return LockOutcome::Expired;
         }
-        return Some((Lang::from_code(fields.lang), false));
     }
     if touch && fields.last_seen_at < crate::util::minutes_ago(1).as_str() {
         if let Err(e) = sqlx::query("UPDATE sessions SET last_seen_at = $1 WHERE token = $2")
@@ -668,7 +689,7 @@ async fn eval_lock_fields(
             tracing::warn!("failed to touch session last_seen_at: {e}");
         }
     }
-    None
+    LockOutcome::Active
 }
 
 /// Evaluates whether a session is currently locked (or has exceeded its idle timeout),
@@ -700,7 +721,7 @@ pub async fn evaluate_session_lock(
     let row = row?;
     let privileged =
         row.status == "active" && PermSet::from_keys(row.granted.split(',')).privileged();
-    eval_lock_fields(
+    match eval_lock_fields(
         st,
         token_hash,
         LockFields {
@@ -719,6 +740,10 @@ pub async fn evaluate_session_lock(
         touch,
     )
     .await
+    {
+        LockOutcome::Locked(lang, no_mfa) => Some((lang, no_mfa)),
+        LockOutcome::Active | LockOutcome::Expired => None,
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -774,26 +799,28 @@ pub(crate) async fn evaluate_session_alive_and_lock_checked(
     } else {
         false
     };
-    Ok(eval_lock_fields(
-        st,
-        token_hash,
-        LockFields {
-            locked_at: row.locked_at.as_deref(),
-            last_seen_at: &row.last_seen_at,
-            auto_lock_mins: row.auto_lock_mins,
-            lang: &row.lang,
-            expires_at: &row.expires_at,
-            status: &row.status,
-            totp_enabled: row.totp_enabled,
-            passkey_count: row.passkey_count,
-            biometric_count: row.biometric_count,
-            org_timeout: row.org_timeout.as_deref(),
-            privileged,
-        },
-        false,
-    )
-    .await
-    .is_none())
+    Ok(matches!(
+        eval_lock_fields(
+            st,
+            token_hash,
+            LockFields {
+                locked_at: row.locked_at.as_deref(),
+                last_seen_at: &row.last_seen_at,
+                auto_lock_mins: row.auto_lock_mins,
+                lang: &row.lang,
+                expires_at: &row.expires_at,
+                status: &row.status,
+                totp_enabled: row.totp_enabled,
+                passkey_count: row.passkey_count,
+                biometric_count: row.biometric_count,
+                org_timeout: row.org_timeout.as_deref(),
+                privileged,
+            },
+            false,
+        )
+        .await,
+        LockOutcome::Active
+    ))
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -815,7 +842,6 @@ struct SessionCoreRow {
     auto_lock_mins: i64,
     totp_enabled: i64,
     direct_groups: String,
-    group_count: i64,
 }
 
 /// Unified per-request guard: resolves the session + user + lock/pending state, reuses the
@@ -832,8 +858,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         "SELECT u.id, u.name, u.email, u.roles, u.status, s.mfa_ok, s.expires_at, s.created_at, u.lang,
                 u.terms_accepted_at, u.terms_version,
                 s.token AS session_id, s.locked_at, s.last_seen_at, u.auto_lock_mins, u.totp_enabled,
-                COALESCE((SELECT string_agg(gm.group_id::text, ',' ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id = u.id), '') AS direct_groups,
-                (SELECT COUNT(*)::BIGINT FROM groups) AS group_count
+                COALESCE((SELECT string_agg(gm.group_id::text, ',' ORDER BY gm.group_id) FROM group_members gm WHERE gm.user_id = u.id), '') AS direct_groups
          FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token = $1 AND u.status IN ('active', 'pending')",
     )
@@ -887,7 +912,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         return forbidden(user_lang, ErrorKey::TermsRequired).into_response();
     }
 
-    let auth_fingerprint = format!("{}|{}|{}", core.roles, core.direct_groups, core.group_count);
+    let auth_fingerprint = format!("{}|{}", core.roles, core.direct_groups);
     let cached_scope = if core.status == "active" {
         st.session_cache.get(core.id, &auth_fingerprint)
     } else {
@@ -984,7 +1009,7 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
             != Some("1");
         let privileged =
             data.status == "active" && PermSet::from_keys(data.granted.split(',')).privileged();
-        if let Some((lang, _no_mfa)) = eval_lock_fields(
+        match eval_lock_fields(
             &st,
             &token_hash,
             LockFields {
@@ -1004,7 +1029,14 @@ pub async fn session_guard(State(st): State<AppState>, mut req: Request, next: N
         )
         .await
         {
-            return locked(lang, ErrorKey::SessionLocked).into_response();
+            LockOutcome::Active => {}
+            LockOutcome::Locked(lang, _no_mfa) => {
+                return locked(lang, ErrorKey::SessionLocked).into_response();
+            }
+            LockOutcome::Expired => {
+                req.extensions_mut().insert(ResolvedSession::Invalid);
+                return next.run(req).await;
+            }
         }
     }
 
@@ -1140,6 +1172,22 @@ pub async fn security_headers(State(st): State<AppState>, req: Request, next: Ne
         } else {
             set(h, "cache-control", "no-store");
         }
+    } else if status == StatusCode::OK
+        && !is_html
+        && (path.starts_with("/icons/")
+            || matches!(
+                path.as_str(),
+                "/icon-192.png"
+                    | "/icon-512.png"
+                    | "/icon-maskable-512.png"
+                    | "/apple-touch-icon.png"
+                    | "/badge-monochrome.png"
+                    | "/icon.svg"
+                    | "/third-party-licenses.json"
+                    | "/third-party-licenses.txt"
+            ))
+    {
+        set(h, "cache-control", "public, max-age=86400");
     } else {
         set(h, "cache-control", "no-cache");
     }

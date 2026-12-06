@@ -232,6 +232,7 @@ export default function Notifications() {
     hasMore: nextBefore != null && !loadMoreError,
     loading: loadingMore || loading,
     onLoadMore: loadMore,
+    cursor: nextBefore,
   });
 
   const open = async (n: Notif) => {

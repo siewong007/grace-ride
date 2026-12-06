@@ -15,7 +15,7 @@ import initAdminWasm, {
   read_xlsx_workbook_json,
   route_er_connectors_json,
 } from './pkg/admin/graceride_wasm_admin.js';
-import { createWasmLoader } from './loader';
+import { canUseBrowserWorker, createWasmLoader } from './loader';
 
 const adminLoader = createWasmLoader(
   () => new URL('./pkg/admin/graceride_wasm_admin_bg.wasm', import.meta.url).href,
@@ -60,7 +60,7 @@ const pendingWorker = new Map<
 >();
 
 function getAdminWorker(): Worker | null {
-  if (typeof Worker === 'undefined') return null;
+  if (!canUseBrowserWorker()) return null;
   if (!adminWorker) {
     adminWorker = new Worker(new URL('./adminWorker.ts', import.meta.url), { type: 'module' });
     adminWorker.onmessage = (event: MessageEvent<AdminWorkerResponse>) => {
@@ -112,7 +112,7 @@ function callAdminWorker(
 }
 
 export async function runArrangeEventPlanWasm(inputJson: string): Promise<string> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const res = await callAdminWorker({ op: 'arrangePlan', inputJson });
     return res.resultJson ?? '{}';
   }
@@ -121,7 +121,7 @@ export async function runArrangeEventPlanWasm(inputJson: string): Promise<string
 }
 
 export async function runArrangeEventPlanScenariosWasm(inputJson: string): Promise<string> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const res = await callAdminWorker({ op: 'arrangeScenarios', inputJson });
     return res.resultJson ?? '[]';
   }
@@ -135,7 +135,7 @@ export function runRouteErConnectorsSync(geomJson: string): string | null {
 }
 
 export async function runOptimizeStopOrderWasm(inputJson: string): Promise<string> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const res = await callAdminWorker({ op: 'optimizeStopOrder', inputJson });
     return res.resultJson ?? '{}';
   }
@@ -144,7 +144,7 @@ export async function runOptimizeStopOrderWasm(inputJson: string): Promise<strin
 }
 
 export async function runReadXlsxWasm(bytes: Uint8Array): Promise<string> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const res = await callAdminWorker({ op: 'readXlsx', buffer: copy.buffer }, [copy.buffer]);
@@ -160,7 +160,7 @@ export async function runParseFareFileWasm(
   areasJson: string,
   existingFaresJson: string,
 ): Promise<string> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const res = await callAdminWorker(
@@ -208,7 +208,7 @@ export function runParseFareGridSync(
 }
 
 export async function runBuildXlsxWasmAsync(specJson: string): Promise<Uint8Array> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const res = await callAdminWorker({ op: 'buildXlsx', specJson });
     return res.buffer ? new Uint8Array(res.buffer) : new Uint8Array();
   }
@@ -217,7 +217,7 @@ export async function runBuildXlsxWasmAsync(specJson: string): Promise<Uint8Arra
 }
 
 export async function runBuildVectorPdfWasmAsync(pagesJson: string): Promise<Uint8Array> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const res = await callAdminWorker({ op: 'buildVectorPdf', pagesJson });
     return res.buffer ? new Uint8Array(res.buffer) : new Uint8Array();
   }
@@ -230,7 +230,7 @@ export async function runBuildJpegPdfWasmAsync(
   widths: Uint32Array,
   heights: Uint32Array,
 ): Promise<Uint8Array> {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const buffers = jpegPages.map((p) => {
       const copy = new Uint8Array(p.byteLength);
       copy.set(p);

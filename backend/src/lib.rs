@@ -4,7 +4,6 @@
 // sqlx row tuples (`query_as::<_, (i64, String, ...)>`) trip this lint by design.
 #![allow(clippy::type_complexity)]
 
-pub mod arrange;
 pub mod attestation;
 pub mod audience;
 pub mod auth;
@@ -46,7 +45,10 @@ use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use sqlx::{Connection, Executor, PgPool};
 use tower_http::{
-    compression::CompressionLayer,
+    compression::{
+        predicate::{NotForContentType, Predicate, SizeAbove},
+        CompressionLayer, CompressionLevel,
+    },
     services::{ServeDir, ServeFile},
     trace::TraceLayer,
 };
@@ -67,7 +69,12 @@ pub async fn connect_db(url: &str) -> anyhow::Result<PgPool> {
 /// Run migrations on a connection of their own (no statement timeout: building an
 /// index may take a while), then open the pool every request uses.
 pub async fn connect_db_with(url: &str, cfg: &DbConfig) -> anyhow::Result<PgPool> {
-    let opts = PgConnectOptions::from_str(url)?.statement_cache_capacity(512);
+    let stmt_cap: usize = std::env::var("DB_STATEMENT_CACHE_CAPACITY")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(128)
+        .min(512);
+    let opts = PgConnectOptions::from_str(url)?.statement_cache_capacity(stmt_cap);
     let session = session_settings(cfg);
 
     let mut conn = PgConnection::connect_with(&opts).await?;
@@ -110,7 +117,7 @@ fn set_time_zone(cfg: &DbConfig) -> String {
 /// Statements run on every new pool connection.
 fn session_settings(cfg: &DbConfig) -> String {
     format!(
-        "{}; SET statement_timeout = {}; SET idle_in_transaction_session_timeout = 60000",
+        "{}; SET statement_timeout = {}; SET idle_in_transaction_session_timeout = 30000",
         set_time_zone(cfg),
         cfg.statement_timeout_secs * 1000
     )
@@ -293,8 +300,7 @@ pub async fn init(cfg: Config) -> anyhow::Result<AppState> {
     ));
     let codes = Arc::new(codes::CodeRegistry::load(&db).await?);
     let session_cache = Arc::new(security::SessionCache::new());
-    let storage: Arc<dyn storage::FileStorage> =
-        Arc::new(storage::LocalFileStorage::new(cfg.upload_dir.clone()));
+    let storage = Arc::new(storage::LocalFileStorage::new(cfg.upload_dir.clone()));
     let (shutdown, _) = tokio::sync::watch::channel(false);
     Ok(AppState {
         db,
@@ -539,10 +545,24 @@ pub fn router(state: AppState) -> Router {
     }
 
     // Layers run bottom-up on the way in: request_id → trace → headers → compression → body limit → origin → rate limit.
+    let compress_predicate = SizeAbove::new(512)
+        .and(NotForContentType::GRPC)
+        .and(NotForContentType::IMAGES)
+        .and(NotForContentType::const_new("text/event-stream"))
+        .and(NotForContentType::const_new("application/pdf"))
+        .and(NotForContentType::const_new("application/zip"))
+        .and(NotForContentType::const_new("application/octet-stream"))
+        .and(NotForContentType::const_new("font/woff2"))
+        .and(NotForContentType::const_new("video/"))
+        .and(NotForContentType::const_new("audio/"));
     app.layer(from_fn_with_state(state.clone(), security::rate_limit))
         .layer(from_fn_with_state(state.clone(), security::origin_guard))
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY))
-        .layer(CompressionLayer::new())
+        .layer(
+            CompressionLayer::new()
+                .quality(CompressionLevel::Fastest)
+                .compress_when(compress_predicate),
+        )
         .layer(from_fn_with_state(
             state.clone(),
             security::security_headers,

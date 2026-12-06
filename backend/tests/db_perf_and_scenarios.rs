@@ -179,6 +179,7 @@ async fn bug_regressions_vehicles_null_fks_visitors_readiness_checkin_housekeepi
             "seats": 7,
             "vehicle_type": "standard",
             "wheelchair_ok": true,
+            "child_seat": true,
             "is_active": true,
         })),
     )

@@ -59,7 +59,7 @@ pub fn sniff(b: &[u8]) -> Option<(&'static str, &'static str)> {
     graceride_core::media::sniff_media_mime(b)
 }
 
-/// Validate and resolve a stored upload filename strictly inside `upload_dir` without symlinks.
+/// Validate and resolve a stored upload filename strictly inside `upload_dir` without symlinks (sync).
 pub fn safe_upload_path(
     upload_dir: &std::path::Path,
     stored_name: &str,
@@ -83,6 +83,62 @@ pub fn safe_upload_path(
         }
     }
     Ok(candidate)
+}
+
+/// Async variant of [`safe_upload_path`] using `tokio::fs::symlink_metadata` so async workers never block.
+pub async fn safe_upload_path_async(
+    upload_dir: &std::path::Path,
+    stored_name: &str,
+) -> anyhow::Result<std::path::PathBuf> {
+    if stored_name.is_empty()
+        || !stored_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        anyhow::bail!("invalid stored upload filename");
+    }
+    let mut comps = std::path::Path::new(stored_name).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => anyhow::bail!("non-local upload path component"),
+    }
+    let candidate = upload_dir.join(stored_name);
+    if let Ok(meta) = tokio::fs::symlink_metadata(&candidate).await {
+        if meta.file_type().is_symlink() {
+            anyhow::bail!("refusing symlink in upload directory");
+        }
+    }
+    Ok(candidate)
+}
+
+fn media_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(2))
+}
+
+async fn strip_and_verify_image(
+    mime: &'static str,
+    data: Bytes,
+    check_residual_markers: bool,
+) -> Result<Vec<u8>, ()> {
+    let Ok(_permit) = media_semaphore().acquire().await else {
+        return Err(());
+    };
+    tokio::task::spawn_blocking(move || {
+        let stripped = match mime {
+            "image/jpeg" => strip_jpeg_metadata_strict(&data),
+            "image/png" => strip_png_metadata_strict(&data),
+            "image/webp" => strip_webp_metadata_strict(&data),
+            _ => Ok(None),
+        }?;
+        let out = stripped.unwrap_or_else(|| data.to_vec());
+        if check_residual_markers && contains_metadata_markers(mime, &out) {
+            return Err(());
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 /// A JPEG without APP1 (Exif/XMP), APP2 (MPF/extended ICC), APP13 (IPTC), COM comments, or
@@ -191,19 +247,18 @@ async fn upload(
         if u.status == "pending" && !mime.starts_with("image/") {
             return Err(bad(u.lang, ErrorKey::InvalidFileType));
         }
-        // Strip EXIF/XMP/IPTC/text metadata across JPEG, PNG, and WebP; reject metadata-bearing
-        // containers or unstrippable metadata fail-closed after stripping.
-        let stripped = match mime {
-            "image/jpeg" => strip_jpeg_metadata_strict(&data),
-            "image/png" => strip_png_metadata_strict(&data),
-            "image/webp" => strip_webp_metadata_strict(&data),
-            _ => Ok(None),
-        }
-        .map_err(|()| bad(u.lang, ErrorKey::InvalidFileType))?;
-        let payload = stripped.as_deref().unwrap_or(&data);
-        if mime.starts_with("image/") && contains_metadata_markers(mime, payload) {
-            return Err(bad(u.lang, ErrorKey::InvalidFileType));
-        }
+        // Strip EXIF/XMP/IPTC/text metadata across JPEG, PNG, and WebP in blocking pool
+        // (bounded by `MEDIA_SEM` to cap peak RAM); fail closed on invalid/unstripped images.
+        let owned_payload: Option<Vec<u8>> = if mime.starts_with("image/") {
+            Some(
+                strip_and_verify_image(mime, data.clone(), true)
+                    .await
+                    .map_err(|()| bad(u.lang, ErrorKey::InvalidFileType))?,
+            )
+        } else {
+            None
+        };
+        let payload: &[u8] = owned_payload.as_deref().unwrap_or(&data);
         let (user_bytes, total_bytes): (i64, i64) = sqlx::query_as(
             "SELECT COALESCE(SUM(size) FILTER (WHERE owner_id = $1), 0)::BIGINT,
                     COALESCE(SUM(size), 0)::BIGINT
@@ -356,8 +411,11 @@ async fn load_file_and_access(
          )
          OR EXISTS (
              SELECT 1 FROM reimbursements
-             WHERE (receipt_file_id = $1 OR paid_proof_file_id = $1)
-               AND (user_id = $3 OR $5 OR ($6 AND status IN ('approved', 'paid')))
+             WHERE (
+                 (receipt_file_id = $1 AND (user_id = $3 OR $5 OR ($6 AND status IN ('approved', 'paid'))))
+                 OR
+                 (paid_proof_file_id = $1 AND (user_id = $3 OR ($6 AND status IN ('approved', 'paid'))))
+             )
          )",
     )
     .bind(file_id)
@@ -445,15 +503,32 @@ async fn download(
                 .read_bytes(&stored)
                 .await
                 .map_err(|_| not_found(u.lang))?;
-            let stripped = match mime.as_str() {
-                "image/jpeg" => strip_jpeg_metadata_strict(&orig).ok().flatten(),
-                "image/png" => strip_png_metadata_strict(&orig).ok().flatten(),
-                "image/webp" => strip_webp_metadata_strict(&orig).ok().flatten(),
-                _ => None,
+            let static_mime: &'static str = match mime.as_str() {
+                "image/jpeg" => "image/jpeg",
+                "image/png" => "image/png",
+                "image/webp" => "image/webp",
+                _ => "application/octet-stream",
             };
-            let clean = stripped.as_deref().unwrap_or(&orig);
+            let clean = if static_mime != "application/octet-stream" {
+                let Ok(_permit) = media_semaphore().acquire().await else {
+                    return Err(not_found(u.lang));
+                };
+                tokio::task::spawn_blocking(move || {
+                    let stripped = match static_mime {
+                        "image/jpeg" => strip_jpeg_metadata_strict(&orig).ok().flatten(),
+                        "image/png" => strip_png_metadata_strict(&orig).ok().flatten(),
+                        "image/webp" => strip_webp_metadata_strict(&orig).ok().flatten(),
+                        _ => None,
+                    };
+                    stripped.unwrap_or(orig)
+                })
+                .await
+                .map_err(|_| not_found(u.lang))?
+            } else {
+                orig
+            };
             st.storage
-                .put_thumb(&stored, clean)
+                .put_thumb(&stored, &clean)
                 .await
                 .map_err(AppError::Other)?;
         }

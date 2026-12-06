@@ -10,7 +10,6 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::error::{unauthorized, AppError};
 use crate::perms::{self, Act, Page, PermSet};
@@ -41,7 +40,7 @@ pub fn extract_session_token(
 }
 
 pub fn hash_token(token: &str) -> String {
-    hex::encode(Sha256::digest(token.as_bytes()))
+    hex::encode(crate::util::sha256(token.as_bytes()))
 }
 
 #[derive(Debug, Clone, Serialize)]

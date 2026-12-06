@@ -287,6 +287,36 @@ pub(super) const RIDE_SELECT: &str = "SELECT r.id, r.passenger_id, r.driver_id, 
         WHERE eg.event_id = r.event_id
     ) eg_agg ON r.event_id IS NOT NULL";
 
+#[derive(sqlx::FromRow, Debug)]
+pub(super) struct RideLight {
+    pub(super) id: i64,
+    pub(super) passenger_id: i64,
+    pub(super) driver_id: Option<i64>,
+    pub(super) trip_id: Option<i64>,
+    pub(super) status: String,
+    pub(super) picked_up_at: Option<String>,
+    pub(super) destination: String,
+    pub(super) event_created_by: Option<i64>,
+}
+
+pub(super) async fn load_ride_light(
+    st: &AppState,
+    lang: crate::i18n::Lang,
+    id: i64,
+) -> AppResult<RideLight> {
+    sqlx::query_as::<_, RideLight>(
+        "SELECT r.id, r.passenger_id, r.driver_id, r.trip_id, r.status, r.picked_up_at,
+                r.destination, e.created_by AS event_created_by
+         FROM rides r
+         LEFT JOIN events e ON e.id = r.event_id
+         WHERE r.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| not_found(lang))
+}
+
 pub async fn get_trip(
     State(st): State<AppState>,
     u: CurrentUser,
@@ -340,23 +370,18 @@ pub async fn get_trip(
     let staff_view = u.can(Page::AdminRides, Act::View) || u.can(Page::AdminPlan, Act::View);
     let staff = if !staff_view {
         false
-    } else if !u.is_traffic_lead()
-        && u.roles.iter().any(|r| r == crate::perms::CELL_LEADER_ROLE)
-        && !u.roles.iter().any(|r| r == crate::perms::TRANSPORT_ROLE)
-    {
-        // Scoped cell leaders may only view trips belonging to events they created.
-        if let Some(eid) = event_id {
-            let creator: Option<i64> =
-                sqlx::query_scalar("SELECT created_by FROM events WHERE id = $1")
-                    .bind(eid)
-                    .fetch_optional(&st.db)
-                    .await?;
-            creator == Some(u.id)
-        } else {
-            false
-        }
-    } else {
+    } else if u.traffic_is_global() {
         true
+    } else if let Some(eid) = event_id {
+        // Scoped cell leaders and non-global custom roles may only view trips for events they created.
+        let creator: Option<i64> =
+            sqlx::query_scalar("SELECT created_by FROM events WHERE id = $1")
+                .bind(eid)
+                .fetch_optional(&st.db)
+                .await?;
+        creator == Some(u.id)
+    } else {
+        false
     };
     if !member_of_trip && !staff {
         return Err(crate::error::forbidden(
@@ -564,8 +589,13 @@ pub(super) fn traffic_scope_ok(u: &CurrentUser, event_created_by: Option<i64>) -
 }
 
 /// Traffic-page permission for one ride, honouring the event scope above.
+pub(crate) fn traffic_can_scope(u: &CurrentUser, event_created_by: Option<i64>, act: Act) -> bool {
+    u.can(Page::AdminRides, act) && traffic_scope_ok(u, event_created_by)
+}
+
+/// Traffic-page permission for one ride, honouring the event scope above.
 pub(crate) fn traffic_can(u: &CurrentUser, r: &RideRow, act: Act) -> bool {
-    u.can(Page::AdminRides, act) && traffic_scope_ok(u, r.event_created_by)
+    traffic_can_scope(u, r.event_created_by, act)
 }
 
 /// SQL condition limiting the traffic pages to events the caller created.
@@ -607,10 +637,17 @@ async fn search_places(
 
 pub(crate) fn assistance_compatible(assistance: &str, wheelchair_ok: i64, child_seat: i64) -> bool {
     let assist = assistance.trim().to_ascii_lowercase();
-    let needs_wheelchair = assist.contains("wheelchair") || assistance.contains("轮椅");
+    let needs_wheelchair = assist.contains("wheelchair")
+        || assist.contains("kerusi roda")
+        || assistance.contains("轮椅")
+        || assistance.contains("輪椅");
     let needs_child_seat = assist.contains("stroller")
         || assist.contains("child")
+        || assist.contains("kereta sorong")
         || assistance.contains("婴儿车")
+        || assistance.contains("嬰兒車")
+        || assistance.contains("儿童座椅")
+        || assistance.contains("兒童座椅")
         || assistance.contains("安全座椅");
     (!needs_wheelchair || wheelchair_ok != 0) && (!needs_child_seat || child_seat != 0)
 }

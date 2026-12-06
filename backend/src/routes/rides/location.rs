@@ -13,7 +13,7 @@ use crate::perms::Act;
 use crate::state::AppState;
 use crate::util::{audit, now, ErrorKey};
 
-use super::{load_ride, traffic_can};
+use super::{load_ride_light, traffic_can_scope};
 
 pub(super) async fn clear_passenger_location(st: &AppState, ride: i64) -> AppResult<()> {
     sqlx::query("DELETE FROM passenger_locations WHERE ride_id=$1")
@@ -116,8 +116,11 @@ pub(super) async fn ride_location(
     u: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    let r = load_ride(&st, u.lang, id).await?;
-    if r.passenger_id != u.id && r.driver_id != Some(u.id) && !traffic_can(&u, &r, Act::View) {
+    let r = load_ride_light(&st, u.lang, id).await?;
+    if r.passenger_id != u.id
+        && r.driver_id != Some(u.id)
+        && !traffic_can_scope(&u, r.event_created_by, Act::View)
+    {
         return Err(forbidden(u.lang, ErrorKey::CannotViewLocation));
     }
     if r.status != "in_progress" {
@@ -149,7 +152,8 @@ pub(super) async fn ride_location(
     // Distance and ETA to this passenger (or to the destination once aboard).
     if let (true, Some(driver)) = (out["sharing"] == true, r.driver_id) {
         let trip = r.trip_id.unwrap_or(r.id);
-        let full_view = r.driver_id == Some(u.id) || traffic_can(&u, &r, Act::View);
+        let full_view =
+            r.driver_id == Some(u.id) || traffic_can_scope(&u, r.event_created_by, Act::View);
         if let Ok(Some(route)) = crate::routing::driver_route(&st, driver, Some(trip)).await {
             if let Some(mut eta) =
                 crate::routing::ride_eta(&route, id, r.picked_up_at.is_some(), full_view)
@@ -189,7 +193,7 @@ pub(super) async fn post_passenger_location(
     if !(-90.0..=90.0).contains(&req.lat) || !(-180.0..=180.0).contains(&req.lng) {
         return Err(bad(u.lang, ErrorKey::InvalidLocation));
     }
-    let r = load_ride(&st, u.lang, id).await?;
+    let r = load_ride_light(&st, u.lang, id).await?;
     if r.passenger_id != u.id {
         return Err(forbidden(u.lang, ErrorKey::NotRidePassenger));
     }
@@ -229,7 +233,7 @@ pub(super) async fn stop_passenger_location(
     u: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    let r = load_ride(&st, u.lang, id).await?;
+    let r = load_ride_light(&st, u.lang, id).await?;
     if r.passenger_id != u.id {
         return Err(forbidden(u.lang, ErrorKey::NotRidePassenger));
     }

@@ -108,25 +108,91 @@ pub(super) async fn put_fare(
     if found != if lo == hi { 1 } else { 2 } {
         return Err(bad(u.lang, ErrorKey::InvalidAction));
     }
+    let today = today_local().format("%Y-%m-%d").to_string();
     let mut tx = st.db.begin().await?;
-    sqlx::query("SELECT set_config('app.fare_effective_date', $1, true), set_config('app.actor_id', $2, true)")
-        .bind(&eff_date)
-        .bind(u.id.to_string())
-        .execute(&mut *tx)
-        .await?;
-    let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO area_fares (area_a_id, area_b_id, amount_cents, updated_at)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (area_a_id, area_b_id) DO UPDATE
-         SET amount_cents = EXCLUDED.amount_cents, updated_at = EXCLUDED.updated_at
-         RETURNING id",
+    let existing_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM area_fares WHERE area_a_id = $1 AND area_b_id = $2 FOR UPDATE",
     )
     .bind(lo)
     .bind(hi)
-    .bind(req.amount_cents)
-    .bind(now())
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    let id = if eff_date > today {
+        if let Some(id) = existing_id {
+            // Schedule a future fare period in `area_fare_history` without overwriting today's active `area_fares.amount_cents`.
+            sqlx::query(
+                "DELETE FROM area_fare_history
+                 WHERE area_a_id = $1 AND area_b_id = $2 AND lower(valid_period) >= $3::date",
+            )
+            .bind(lo)
+            .bind(hi)
+            .bind(&eff_date)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE area_fare_history
+                 SET valid_period = daterange(lower(valid_period), $3::date, '[)')
+                 WHERE area_a_id = $1 AND area_b_id = $2
+                   AND lower(valid_period) < $3::date
+                   AND (upper(valid_period) IS NULL OR upper(valid_period) > $3::date)",
+            )
+            .bind(lo)
+            .bind(hi)
+            .bind(&eff_date)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO area_fare_history (area_a_id, area_b_id, valid_period, amount_cents, updated_by, created_at)
+                 VALUES ($1, $2, daterange($3::date, NULL, '[)'), $4, $5, app_now())",
+            )
+            .bind(lo)
+            .bind(hi)
+            .bind(&eff_date)
+            .bind(req.amount_cents)
+            .bind(u.id)
+            .execute(&mut *tx)
+            .await?;
+            id
+        } else {
+            sqlx::query("SELECT set_config('app.fare_effective_date', $1, true), set_config('app.actor_id', $2, true)")
+                .bind(&eff_date)
+                .bind(u.id.to_string())
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query_scalar(
+                "INSERT INTO area_fares (area_a_id, area_b_id, amount_cents, updated_at)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (area_a_id, area_b_id) DO UPDATE
+                 SET amount_cents = EXCLUDED.amount_cents, updated_at = EXCLUDED.updated_at
+                 RETURNING id",
+            )
+            .bind(lo)
+            .bind(hi)
+            .bind(req.amount_cents)
+            .bind(now())
+            .fetch_one(&mut *tx)
+            .await?
+        }
+    } else {
+        sqlx::query("SELECT set_config('app.fare_effective_date', $1, true), set_config('app.actor_id', $2, true)")
+            .bind(&eff_date)
+            .bind(u.id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query_scalar(
+            "INSERT INTO area_fares (area_a_id, area_b_id, amount_cents, updated_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (area_a_id, area_b_id) DO UPDATE
+             SET amount_cents = EXCLUDED.amount_cents, updated_at = EXCLUDED.updated_at
+             RETURNING id",
+        )
+        .bind(lo)
+        .bind(hi)
+        .bind(req.amount_cents)
+        .bind(now())
+        .fetch_one(&mut *tx)
+        .await?
+    };
     tx.commit().await?;
     audit(
         &st.db,

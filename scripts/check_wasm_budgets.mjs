@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Enforces Brotli-11 compressed size budgets for each Grace Ride WASM module
  * under frontend/src/wasm/pkg/.
@@ -8,7 +8,7 @@
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const PKG_ROOT = join(ROOT, 'frontend', 'src', 'wasm', 'pkg');
@@ -17,7 +17,6 @@ const PKG_ROOT = join(ROOT, 'frontend', 'src', 'wasm', 'pkg');
 const BUDGETS_KIB = {
   qr: 105,
   admin: 195,
-  studio: 75,
   member: 45,
 };
 
@@ -43,6 +42,15 @@ for (const [pkg, maxKiB] of Object.entries(BUDGETS_KIB)) {
 
   const wasmPath = join(pkgDir, wasmFile);
   const raw = readFileSync(wasmPath);
+  try {
+    const jsEntry = join(pkgDir, wasmFile.replace(/_bg\.wasm$/, '.js'));
+    const mod = await import(pathToFileURL(jsEntry).href);
+    mod.initSync({ module: raw });
+  } catch (err) {
+    console.error(`  [FAIL] ${pkg} (${wasmFile}): WASM initSync smoke check failed (${err?.message ?? err})`);
+    failed = true;
+    continue;
+  }
   const rawKiB = statSync(wasmPath).size / 1024;
   const compressed = brotliCompressSync(raw, {
     params: {

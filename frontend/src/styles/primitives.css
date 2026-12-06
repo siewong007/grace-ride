@@ -56,10 +56,8 @@
 .gap-sm { gap: var(--space-2); }
 .gap-md { gap: var(--space-3); }
 .items-center { align-items: center; }
-.items-baseline { align-items: baseline; }
-.items-start { align-items: flex-start; }
 .stack-xs { display: flex; flex-direction: column; gap: var(--space-1); }
-.pre-wrap, .text-pre-wrap { white-space: pre-wrap; }
+.pre-wrap { white-space: pre-wrap; }
 .text-break { overflow-wrap: anywhere; }
 .text-left { text-align: left; }
 .text-accent, .text-primary { color: var(--primary); }
@@ -225,7 +223,7 @@
 @media (max-width: 767px) { .stat .num { font-size: var(--fs-2xl); } .card.stat { padding: var(--space-3); } }
 .stat .num { font-size: var(--fs-3xl); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 /* "RM 25.00" reads as one value: never break after the currency. */
-.stat .num .nowrap, .num-nowrap { white-space: nowrap; }
+.stat .num .nowrap { white-space: nowrap; }
 .stat .label { color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
 /* Several key numbers in one framed block, divided by hairlines (admin dashboard). */
 .stat-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
@@ -504,8 +502,6 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 .table tr.clickable:hover td { background: var(--surface-2); }
 .table.row-clickable tr { position: relative; }
 .table.row-clickable tr:hover td { background: var(--surface-2); }
-.row-link { color: inherit; text-decoration: none; }
-.row-link::after { content: ''; position: absolute; inset: 0; z-index: 1; }
 /* Tables collapse to stacked cards on phones */
 @media (max-width: 767px) {
   table.table.responsive thead { display: none; }
@@ -525,7 +521,6 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 }
 .flow > div.done { background: var(--primary); }
 .flow > div.now { background: var(--accent); }
-.flow-labels { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--muted); margin-top: var(--space-2); }
 .steps { counter-reset: step; display: grid; gap: var(--space-3); }
 .steps li { list-style: none; display: flex; gap: var(--space-3); }
 .steps li::before { counter-increment: step; content: counter(step); flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); color: var(--text); display: grid; place-items: center; font-weight: 700; font-size: var(--fs-sm); }
@@ -653,8 +648,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
   position: absolute;
   inset: 0;
   width: 45%;
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
-  filter: blur(8px);
+  background: var(--bg);
+  opacity: 0.45;
   transform: translateX(-140%);
   animation: skeletonSweep 1.45s ease-in-out infinite;
   pointer-events: none;
@@ -678,7 +673,6 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 p.empty-title { font-weight: 400; color: var(--muted); }
 .empty-desc { margin-top: var(--space-1); }
 .empty-action { margin-top: var(--space-3); display: flex; justify-content: center; }
-.badge-tile { display: flex; gap: var(--space-3); align-items: center; }
 .badge-char { position: relative; width: 52px; height: 52px; border-radius: var(--radius); display: grid; place-items: center; font-size: 1.5rem; font-weight: 700; background: var(--surface-2); color: var(--muted); flex: none; }
 .badge-char.earned { background: var(--primary); color: var(--primary-ink); }
 .bar { height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }

@@ -2,6 +2,8 @@
 
 use axum::{
     extract::{Path, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
@@ -56,16 +58,45 @@ pub async fn load_seasonal_theme(db: &sqlx::PgPool) -> AppResult<String> {
     })
 }
 
-pub async fn get_public_theme(State(st): State<AppState>) -> AppResult<Json<Value>> {
+pub async fn get_public_theme(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let theme = st.codes.seasonal_theme().await;
     let mut available = st.codes.active_codes("seasonal_theme").await;
     if available.is_empty() {
         available = SEASONAL_THEMES.iter().map(|s| (*s).to_string()).collect();
     }
-    Ok(Json(json!({
-        "seasonal_theme": theme,
-        "available": available,
-    })))
+    let etag = format!("\"{}:{}\"", theme, available.join("+"));
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| {
+            raw.split(',').any(|tag| {
+                let t = tag.trim();
+                let candidate = t.strip_prefix("W/").unwrap_or(t);
+                candidate == etag || candidate == "*"
+            })
+        })
+    {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, "public, max-age=60".to_string()),
+            ],
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::ETAG, etag),
+            (header::CACHE_CONTROL, "public, max-age=60".to_string()),
+        ],
+        Json(json!({
+            "seasonal_theme": theme,
+            "available": available,
+        })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1075,11 +1106,7 @@ pub(super) async fn test_push_channel(
     let channel = req.channel.trim().to_ascii_lowercase();
     let secrets = crate::notifications::outbox::load_alert_secrets(&st.db).await;
     let started = std::time::Instant::now();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap_or_default();
+    let client = crate::util::shared_http_10s_client();
     match channel.as_str() {
         "fcm" => {
             let Some(fcm) = secrets.fcm.as_ref() else {
@@ -1090,7 +1117,7 @@ pub(super) async fn test_push_channel(
                     "latency_ms": started.elapsed().as_millis() as i64,
                 })));
             };
-            match fcm.access_token(&client).await {
+            match fcm.access_token(client).await {
                 Ok(_) => Ok(Json(json!({
                     "ok": true,
                     "channel": "fcm",

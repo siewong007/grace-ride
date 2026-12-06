@@ -64,7 +64,6 @@ export default {
     body: 'Ask an administrator if you need it for your role.',
     mfa: 'Sign in with a passkey or two-factor authentication (2FA) to use staff pages.',
   },
-  offlineNotice: 'You are currently offline. Actions and location updates will resume when reconnected.',
   queuedOffline: 'Saved offline — will sync automatically when signal returns.',
   offlinePendingBanner_one: '{count} ride update saved offline — waiting for signal to sync.',
   offlinePendingBanner_other: '{count} ride updates saved offline — waiting for signal to sync.',

@@ -5,9 +5,7 @@ members = [
   "crates/graceride-core",
   "crates/graceride-wasm-qr",
   "crates/graceride-wasm-admin",
-  "crates/graceride-wasm-studio",
   "crates/graceride-wasm-member",
-  "crates/graceride-ffi",
 ]
 
 [profile.dev]

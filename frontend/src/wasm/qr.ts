@@ -4,7 +4,7 @@ import initQrWasm, {
   encode_qr_svg,
   initSync,
 } from './pkg/qr/graceride_wasm_qr.js';
-import { createWasmLoader } from './loader';
+import { canUseBrowserWorker, createWasmLoader } from './loader';
 
 const qrLoader = createWasmLoader(
   () => new URL('./pkg/qr/graceride_wasm_qr_bg.wasm', import.meta.url).href,
@@ -57,7 +57,7 @@ export interface QrDecoder {
 }
 
 export function createQrDecoder(): QrDecoder {
-  if (typeof Worker !== 'undefined') {
+  if (canUseBrowserWorker()) {
     const worker = new Worker(new URL('./qrWorker.ts', import.meta.url), { type: 'module' });
     let nextId = 1;
     const inflight = new Map<number, (val: string | null) => void>();

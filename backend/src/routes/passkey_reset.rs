@@ -326,6 +326,27 @@ pub(super) async fn finish(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    let completed_at = now();
+    sqlx::query(
+        "INSERT INTO passkey_reset_history (user_id, actor_id, completed_at) VALUES ($1, $2, $3)",
+    )
+    .bind(user_id)
+    .bind(reset.requested_by)
+    .bind(&completed_at)
+    .execute(&mut *tx)
+    .await?;
+    if let Some(app_id) = reset.approved_by {
+        if app_id != reset.requested_by {
+            sqlx::query(
+                "INSERT INTO passkey_reset_history (user_id, actor_id, completed_at) VALUES ($1, $2, $3)",
+            )
+            .bind(user_id)
+            .bind(app_id)
+            .bind(&completed_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     sqlx::query("DELETE FROM passkey_resets WHERE user_id=$1")
         .bind(user_id)
         .execute(&mut *tx)

@@ -22,43 +22,6 @@
   border-bottom: 1px solid var(--border); margin: 0;
 }
 
-/* Route display & dots (Home next ride hero & RideDetail) */
-.route-display {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: var(--space-3);
-  margin: var(--space-2) 0;
-}
-.route-track {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 16px;
-  flex-shrink: 0;
-  padding: 4px 0;
-}
-.route-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.route-dot.pickup {
-  background: var(--primary);
-  border: 2px solid var(--primary);
-}
-.route-line {
-  flex: 1;
-  width: 2px;
-  min-height: 20px;
-  background: color-mix(in srgb, currentColor 35%, transparent);
-  margin: 2px 0;
-}
-.route-dot.dropoff {
-  background: transparent;
-  border: 2px solid currentColor;
-}
 .route-stops {
   display: flex;
   flex-direction: column;
@@ -72,10 +35,6 @@
   flex-direction: column;
   gap: 1px;
 }
-.route-location {
-  font-size: var(--fs-md);
-  line-height: 1.3;
-}
 
 /* Home: greeting + one main action, the next ride, then plain titled lists. */
 .home { display: flex; flex-direction: column; gap: var(--space-8); }
@@ -87,21 +46,11 @@
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-1); }
 .section-head h2 { font-size: var(--fs-xl); }
 .home-section > .list { border-top: 1px solid var(--border); }
-/* "A driver offered to drive you" — the whole notice is the link to answer. */
-.home-reply { padding: 0; }
-.home-reply .notice-icon { margin: var(--space-3) 0 0 var(--space-4); }
-.home-reply-link { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-3) 0; color: inherit; text-decoration: none; min-height: 44px; }
-.home-reply-link > .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.home-reply-cta { display: inline-flex; align-items: center; gap: 2px; color: var(--primary); font-weight: 600; }
-.home-reply-link:hover .home-reply-cta { text-decoration: underline; }
 /* "Needs you": one row per thing only the member can do, each ending in a single verb. */
 .home-need { min-height: 44px; }
 .home-need > .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .home-need-cta { display: inline-flex; align-items: center; gap: 2px; color: var(--primary); font-weight: 600; }
 .home-need:hover .home-need-cta { text-decoration: underline; }
-/* Nothing booked: the empty card holds the screen's only blue button. */
-.home-empty { display: flex; flex-direction: column; gap: var(--space-3); }
-.home-empty > h2 { font-size: var(--fs-xl); }
 /* Announcements: one line that opens to show the latest few. */
 .home-announce { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .home-announce > summary { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: var(--space-2) 0; cursor: pointer; list-style: none; }
@@ -457,33 +406,6 @@
 }
 .ride-new-event-banner-title { font-weight: 700; }
 .ride-new-event-banner-meta { color: var(--muted); }
-
-/* Trip type selector: horizontal chips */
-.trip-type-chips {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.trip-type-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 44px;
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font-weight: 600;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: all var(--dur-fast) var(--ease);
-}
-.trip-type-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
-.trip-type-chip.active {
-  background: var(--primary);
-  color: var(--primary-ink);
-  border-color: var(--primary);
-}
 
 /* ---- RideDetail: status header ---- */
 .ride-status-header {

@@ -460,7 +460,6 @@
 
 /* Notifications: unread = bold title + blue dot; no tinted rows or filled icons. */
 .stack-none { display: flex; flex-direction: column; gap: 0; }
-.overflow-hidden { overflow: hidden; }
 .notif-item {
   display: flex; align-items: flex-start; gap: var(--space-3);
   padding: var(--space-3) 0; width: 100%; text-align: left;
@@ -541,9 +540,6 @@
 }
 
 /* Reports */
-.report-month-input {
-  max-width: 200px;
-}
 .badge-card {
   display: flex;
   flex-direction: row;

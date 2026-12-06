@@ -43,7 +43,7 @@ pub fn router() -> Router<AppState> {
 /// Split `total` cents among `n` people. Remainder cents go to the first members
 /// so the sum always equals the total exactly (不整除时以分为单位处理尾差).
 pub fn equal_split(total: i64, n: usize) -> Vec<i64> {
-    if n == 0 {
+    if n == 0 || total < 0 {
         return vec![];
     }
     let n_i = n as i64;
@@ -83,11 +83,23 @@ pub(super) struct SettlementIn {
 
 const MAX_AMOUNT_CENTS: i64 = 1_000_000_000;
 
+pub(super) fn parse_due_date(lang: Lang, raw: Option<&str>) -> AppResult<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.len() == 10 && chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok() {
+        Ok(Some(trimmed.to_string()))
+    } else {
+        Err(bad(lang, ErrorKey::InvalidDate))
+    }
+}
+
 /// Validates the request and returns (user_id, amount) pairs.
 pub(super) fn compute_shares(lang: Lang, req: &SettlementIn) -> AppResult<Vec<(i64, i64)>> {
     if req.title.trim().is_empty() {
         return Err(bad(lang, ErrorKey::SettlementNameRequired));
     }
+    parse_due_date(lang, req.due_date.as_deref())?;
     if req.items.is_empty() {
         return Err(bad(lang, ErrorKey::AtLeastOneExpenseItem));
     }
@@ -356,7 +368,7 @@ pub(super) async fn write_body(
         .bind(req.payee_name.trim())
         .bind(req.payee_account.trim())
         .bind(req.payee_qr_file_id)
-        .bind(req.due_date.clone().filter(|d| !d.is_empty()))
+        .bind(req.due_date.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(str::to_string))
         .bind(now())
         .bind(sid)
         .execute(&mut **tx)

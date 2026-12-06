@@ -1,0 +1,25 @@
+{
+  "amount_cases": [
+    { "raw": "0.00", "kind": "ok", "cents": 0 },
+    { "raw": "12.50", "kind": "ok", "cents": 1250 },
+    { "raw": "RM 25", "kind": "ok", "cents": 2500 },
+    { "raw": "MYR 123.45", "kind": "ok", "cents": 12345 },
+    { "raw": "500.00", "kind": "ok", "cents": 50000 },
+    { "raw": "", "kind": "blank", "cents": null },
+    { "raw": "-", "kind": "blank", "cents": null },
+    { "raw": "N/A", "kind": "blank", "cents": null },
+    { "raw": "未设定", "kind": "blank", "cents": null },
+    { "raw": "-1.00", "kind": "invalid", "cents": null },
+    { "raw": "1e2", "kind": "invalid", "cents": null },
+    { "raw": "12.345", "kind": "invalid", "cents": null },
+    { "raw": "500.01", "kind": "invalid", "cents": null }
+  ],
+  "equal_split_cases": [
+    { "total": 100, "n": 3, "expected": [34, 33, 33] },
+    { "total": 1000, "n": 1, "expected": [1000] },
+    { "total": 0, "n": 4, "expected": [0, 0, 0, 0] },
+    { "total": 2, "n": 5, "expected": [1, 1, 0, 0, 0] },
+    { "total": -10, "n": 3, "expected": [] },
+    { "total": 500, "n": 0, "expected": [] }
+  ]
+}

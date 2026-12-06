@@ -561,6 +561,22 @@ pub(super) async fn delete_biometric(
     .bind(u.id)
     .fetch_optional(&mut *tx)
     .await?;
+    if gone.is_some() {
+        let remaining_strong: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM passkeys WHERE user_id = $1)
+                  + (SELECT COUNT(*) FROM biometric_credentials WHERE user_id = $1)
+                  + (SELECT totp_enabled FROM users WHERE id = $1)",
+        )
+        .bind(u.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if remaining_strong == 0 {
+            sqlx::query("UPDATE sessions SET mfa_ok = 0 WHERE user_id = $1")
+                .bind(u.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     tx.commit().await?;
     st.session_cache.invalidate_user(u.id);
     if let Some((label,)) = gone {

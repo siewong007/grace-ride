@@ -19,6 +19,14 @@ run() {
   fi
 }
 
+if command -v wasm-opt >/dev/null 2>&1; then
+  WASM_OPT_VER="$(wasm-opt --version | grep -oE '[0-9]+' | head -n1 || true)"
+  if [[ -n "$WASM_OPT_VER" ]] && (( WASM_OPT_VER < 117 )); then
+    echo "ERROR: wasm-opt version $WASM_OPT_VER is too old (< 117); Binaryen < 117 corrupts __wbindgen_externrefs table exports. Upgrade to Binaryen version_134.a+." >&2
+    exit 1
+  fi
+fi
+
 PKG_ROOT="$ROOT/frontend/src/wasm/pkg"
 mkdir -p "$PKG_ROOT"
 
@@ -43,18 +51,17 @@ build_pkg() {
 
 build_pkg "crates/graceride-wasm-qr" "graceride_wasm_qr" "qr"
 build_pkg "crates/graceride-wasm-admin" "graceride_wasm_admin" "admin"
-build_pkg "crates/graceride-wasm-studio" "graceride_wasm_studio" "studio"
 build_pkg "crates/graceride-wasm-member" "graceride_wasm_member" "member"
 
 # Collect third-party Rust crate licence texts for the shipped WASM dependency graphs.
 META_JSON="$(run cargo metadata --format-version 1 --locked)"
-node -e '
+bun -e '
 const fs = require("node:fs");
 const path = require("node:path");
 const meta = JSON.parse(fs.readFileSync(0, "utf8"));
 const pkgById = new Map(meta.packages.map((p) => [p.id, p]));
 const resolveNodes = new Map((meta.resolve?.nodes || []).map((n) => [n.id, n]));
-const targets = new Set(["graceride-wasm-qr", "graceride-wasm-admin", "graceride-wasm-studio", "graceride-wasm-member"]);
+const targets = new Set(["graceride-wasm-qr", "graceride-wasm-admin", "graceride-wasm-member"]);
 const visited = new Set();
 const queue = [];
 
@@ -98,4 +105,4 @@ fs.writeFileSync(process.argv[1], `${JSON.stringify(out, null, 2)}\n`);
 console.log(`wasm-licenses.json: ${out.length} Rust crates`);
 ' "$PKG_ROOT/wasm-licenses.json" <<<"$META_JSON"
 
-node "$ROOT/scripts/check_wasm_budgets.mjs"
+bun "$ROOT/scripts/check_wasm_budgets.mjs"

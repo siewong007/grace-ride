@@ -7,7 +7,6 @@ use std::{fmt, time::Duration};
 
 use base64::Engine as _;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::error::{bad, AppError, AppResult};
@@ -154,7 +153,7 @@ impl GoogleOAuthClient {
     }
 
     pub fn pkce_challenge(verifier: &str) -> String {
-        let digest = Sha256::digest(verifier.as_bytes());
+        let digest = crate::util::sha256(verifier.as_bytes());
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
     }
 

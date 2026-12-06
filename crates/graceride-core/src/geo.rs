@@ -28,10 +28,16 @@ pub fn estimate(a: LatLng, b: LatLng) -> (f64, f64) {
 }
 
 pub fn straight_matrix(points: &[LatLng]) -> Vec<Vec<f64>> {
-    points
-        .iter()
-        .map(|&a| points.iter().map(|&b| estimate(a, b).1).collect())
-        .collect()
+    let n = points.len();
+    let mut out = vec![vec![0.0_f64; n]; n];
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let secs = estimate(points[i], points[j]).1;
+            out[i][j] = secs;
+            out[j][i] = secs;
+        }
+    }
+    out
 }
 
 pub fn round5(x: f64) -> f64 {
@@ -50,9 +56,16 @@ pub fn split_points(line: &[[f64; 2]], waypoints: &[LatLng]) -> Vec<usize> {
         } else if k == waypoints.len() - 1 {
             line.len() - 1
         } else {
-            (from..line.len())
-                .min_by(|&a, &b| d2(line[a], w).total_cmp(&d2(line[b], w)))
-                .unwrap_or(from)
+            let mut best_idx = from;
+            let mut best_dist = f64::INFINITY;
+            for (pos, &pt) in line.iter().enumerate().skip(from) {
+                let d = d2(pt, w);
+                if d < best_dist {
+                    best_dist = d;
+                    best_idx = pos;
+                }
+            }
+            best_idx
         };
         from = idx;
         out.push(idx);

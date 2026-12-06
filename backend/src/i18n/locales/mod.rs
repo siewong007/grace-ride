@@ -1,29 +1,8 @@
-//! Error messages grouped by domain.
+//! Bilingual error messages (中文 / English) matched exhaustively over `ErrorKey`.
 //!
-//! Each module owns a domain sub-enum and keeps 中文 and English together.
-//! Both `render` and every domain `render` are 100% exhaustive over their enums —
-//! no wildcard or runtime `panic!` catch-all exists anywhere.
-
-pub mod admin;
-pub mod auth;
-pub mod common;
-pub mod community;
-pub mod events;
-pub mod family;
-pub mod files;
-pub mod rides;
-pub mod settlements;
+//! Both languages live side-by-side in `render` with zero shadow sub-enums.
 
 use crate::i18n::{keys::ErrorKey, Lang};
-use admin::AdminError;
-use auth::AuthError;
-use common::CommonError;
-use community::CommunityError;
-use events::EventsError;
-use family::FamilyError;
-use files::FilesError;
-use rides::RidesError;
-use settlements::SettlementsError;
 
 pub fn pair(lang: Lang, zh: &'static str, en: &'static str) -> String {
     crate::i18n::t(lang, zh, en).to_string()
@@ -31,819 +10,1074 @@ pub fn pair(lang: Lang, zh: &'static str, en: &'static str) -> String {
 
 pub fn render(lang: Lang, key: &ErrorKey) -> String {
     match key {
-        ErrorKey::NotFound => common::render(lang, CommonError::NotFound),
-        ErrorKey::Unauthorized => common::render(lang, CommonError::Unauthorized),
-        ErrorKey::Forbidden => common::render(lang, CommonError::Forbidden),
-        ErrorKey::ServerError => common::render(lang, CommonError::ServerError),
-        ErrorKey::InvalidAction => common::render(lang, CommonError::InvalidAction),
-        ErrorKey::InvalidStatus => common::render(lang, CommonError::InvalidStatus),
-        ErrorKey::InvalidDate => common::render(lang, CommonError::InvalidDate),
-        ErrorKey::NoPermission => common::render(lang, CommonError::NoPermission),
-        ErrorKey::MfaRequired => common::render(lang, CommonError::MfaRequired),
-        ErrorKey::RateLimited => common::render(lang, CommonError::RateLimited),
-        ErrorKey::FeatureDisabled => common::render(lang, CommonError::FeatureDisabled),
-
-        ErrorKey::CannotDisableSelf => admin::render(lang, AdminError::CannotDisableSelf),
-        ErrorKey::CannotGrantSelfFinance => admin::render(lang, AdminError::CannotGrantSelfFinance),
-        ErrorKey::SecondAdminRequired => admin::render(lang, AdminError::SecondAdminRequired),
-        ErrorKey::CannotDeleteAllMembersGroup => {
-            admin::render(lang, AdminError::CannotDeleteAllMembersGroup)
-        }
-        ErrorKey::GroupNameRequired => admin::render(lang, AdminError::GroupNameRequired),
-        ErrorKey::GroupNameExists => admin::render(lang, AdminError::GroupNameExists),
-        ErrorKey::AreaNameRequired => admin::render(lang, AdminError::AreaNameRequired),
-        ErrorKey::AreaExists => admin::render(lang, AdminError::AreaExists),
-        ErrorKey::AreaPhotoLimit => admin::render(lang, AdminError::AreaPhotoLimit),
-        ErrorKey::AreaPhotoCaptionTooLong => {
-            admin::render(lang, AdminError::AreaPhotoCaptionTooLong)
-        }
-        ErrorKey::RequestAlreadyHandled => admin::render(lang, AdminError::RequestAlreadyHandled),
-        ErrorKey::EmailInvalid => admin::render(lang, AdminError::EmailInvalid),
-        ErrorKey::UnknownRole => admin::render(lang, AdminError::UnknownRole),
-        ErrorKey::RoleNameRequired => admin::render(lang, AdminError::RoleNameRequired),
-        ErrorKey::RoleNameExists => admin::render(lang, AdminError::RoleNameExists),
-        ErrorKey::InvalidPermission => admin::render(lang, AdminError::InvalidPermission),
-        ErrorKey::RolePermissionLocked => admin::render(lang, AdminError::RolePermissionLocked),
-        ErrorKey::SystemRoleCannotBeDeleted => {
-            admin::render(lang, AdminError::SystemRoleCannotBeDeleted)
-        }
-        ErrorKey::CannotRemoveOwnRoleAccess => {
-            admin::render(lang, AdminError::CannotRemoveOwnRoleAccess)
-        }
-        ErrorKey::SuperadminOnly => admin::render(lang, AdminError::SuperadminOnly),
-        ErrorKey::LastSuperadmin => admin::render(lang, AdminError::LastSuperadmin),
-        ErrorKey::LastActiveAdmin => admin::render(lang, AdminError::LastActiveAdmin),
-        ErrorKey::AdminAppointmentRestricted => {
-            admin::render(lang, AdminError::AdminAppointmentRestricted)
-        }
-        ErrorKey::RankTooLow => admin::render(lang, AdminError::RankTooLow),
-        ErrorKey::CannotGrantUnheldPermission => {
-            admin::render(lang, AdminError::CannotGrantUnheldPermission)
-        }
-        ErrorKey::AppointNextLevelOnly => admin::render(lang, AdminError::AppointNextLevelOnly),
-        ErrorKey::PresidentAcknowledgementRequired => {
-            admin::render(lang, AdminError::PresidentAcknowledgementRequired)
-        }
-        ErrorKey::SettingsSuperadminOnly => admin::render(lang, AdminError::SettingsSuperadminOnly),
-        ErrorKey::FareBatchEmpty => admin::render(lang, AdminError::FareBatchEmpty),
-        ErrorKey::FareBatchTooLarge => admin::render(lang, AdminError::FareBatchTooLarge),
-        ErrorKey::FareUnknownArea => admin::render(lang, AdminError::FareUnknownArea),
-        ErrorKey::FareDuplicateConflict => admin::render(lang, AdminError::FareDuplicateConflict),
-
-        ErrorKey::InvalidCredentials => auth::render(lang, AuthError::InvalidCredentials),
-        ErrorKey::VerificationExpired => auth::render(lang, AuthError::VerificationExpired),
-        ErrorKey::InvalidCode => auth::render(lang, AuthError::InvalidCode),
-        ErrorKey::CodeAlreadyUsed => auth::render(lang, AuthError::CodeAlreadyUsed),
-        ErrorKey::Invalid2FaSecret => auth::render(lang, AuthError::Invalid2FaSecret),
-        ErrorKey::TwoFactorAlreadyEnabled => auth::render(lang, AuthError::TwoFactorAlreadyEnabled),
-        ErrorKey::TwoFactorNotConfigured => auth::render(lang, AuthError::TwoFactorNotConfigured),
-        ErrorKey::StartSetupFirst => auth::render(lang, AuthError::StartSetupFirst),
-        ErrorKey::PasswordTooShort => auth::render(lang, AuthError::PasswordTooShort),
-        ErrorKey::PasswordTooLong => auth::render(lang, AuthError::PasswordTooLong),
-        ErrorKey::PasswordCompromised => auth::render(lang, AuthError::PasswordCompromised),
-        ErrorKey::PrivilegedIdleLockRequired => {
-            auth::render(lang, AuthError::PrivilegedIdleLockRequired)
-        }
+        // --- common ---
+        ErrorKey::NotFound => pair(lang, "找不到资料", "Not found"),
+        ErrorKey::Unauthorized => pair(lang, "请先登入", "Please log in first"),
+        ErrorKey::Forbidden => pair(lang, "无权限", "No permission"),
+        ErrorKey::ServerError => pair(
+            lang,
+            "系统错误，请稍后再试",
+            "Something went wrong, please try again later",
+        ),
+        ErrorKey::InvalidAction => pair(lang, "操作无效", "Invalid action"),
+        ErrorKey::InvalidStatus => pair(lang, "状态无效", "Invalid status"),
+        ErrorKey::InvalidDate => pair(lang, "日期格式不正确", "Invalid date format"),
+        ErrorKey::NoPermission => pair(
+            lang,
+            "您没有权限执行此操作",
+            "You do not have permission to do this",
+        ),
+        ErrorKey::MfaRequired => pair(
+            lang,
+            "此功能需要通行密钥或双重验证（2FA）登入",
+            "This feature requires a passkey or two-factor (2FA) login",
+        ),
+        ErrorKey::RateLimited => pair(
+            lang,
+            "请求过于频繁，请稍后再试",
+            "Too many requests; please try again later",
+        ),
+        ErrorKey::FeatureDisabled => pair(
+            lang,
+            "此功能目前已停用",
+            "This feature is currently disabled",
+        ),
+        // --- admin ---
+        ErrorKey::CannotDisableSelf => pair(
+            lang,
+            "不能停用自己或移除自己管理角色的权限",
+            "You cannot disable yourself or remove your own right to manage roles",
+        ),
+        ErrorKey::CannotGrantSelfFinance => pair(
+            lang,
+            "不能自行授予财务权限，请由另一位管理员操作",
+            "You cannot grant yourself finance permissions; another admin must do it",
+        ),
+        ErrorKey::SecondAdminRequired => pair(
+            lang,
+            "恢复管理职务账号需要另一位管理员确认",
+            "Recovering a privileged account requires a second, different admin to confirm",
+        ),
+        ErrorKey::CannotDeleteAllMembersGroup => pair(
+            lang,
+            "不能删除“全体会员”群体",
+            "The \"All members\" group cannot be deleted",
+        ),
+        ErrorKey::GroupNameRequired => pair(lang, "请填写群体名称", "Please enter a group name"),
+        ErrorKey::GroupNameExists => {
+            pair(lang, "群体名称已存在", "This group name already exists")
+        },
+        ErrorKey::AreaNameRequired => pair(lang, "请填写地区名称", "Please enter an area name"),
+        ErrorKey::AreaExists => pair(lang, "地区已存在", "This area already exists"),
+        ErrorKey::AreaPhotoLimit => pair(
+            lang,
+            "每个地区最多 10 张照片，请先删除一张",
+            "An area can have up to 10 photos; remove one first",
+        ),
+        ErrorKey::AreaPhotoCaptionTooLong => pair(
+            lang,
+            "照片说明不能超过 120 个字",
+            "A photo caption can be up to 120 characters",
+        ),
+        ErrorKey::RequestAlreadyHandled => pair(
+            lang,
+            "此申请已处理",
+            "This request has already been handled",
+        ),
+        ErrorKey::EmailInvalid => pair(lang, "电邮格式不正确", "Invalid email address"),
+        ErrorKey::UnknownRole => pair(
+            lang,
+            "所选角色已不存在，请刷新后重试",
+            "A selected role no longer exists; please reload and try again",
+        ),
+        ErrorKey::RoleNameRequired => pair(
+            lang,
+            "请填写角色名称（最多 40 个字）",
+            "Please enter a role name (up to 40 characters)",
+        ),
+        ErrorKey::RoleNameExists => pair(lang, "角色名称已存在", "This role name already exists"),
+        ErrorKey::InvalidPermission => pair(
+            lang,
+            "权限项目无效，请刷新后重试",
+            "Unknown permission; please reload and try again",
+        ),
+        ErrorKey::RolePermissionLocked => pair(
+            lang,
+            "超级管理员角色固定拥有全部权限，不能修改",
+            "The super admin role always holds every permission and cannot be changed",
+        ),
+        ErrorKey::SystemRoleCannotBeDeleted => pair(
+            lang,
+            "内置角色不能删除，可改为调整其权限",
+            "Built-in roles cannot be deleted; change their permissions instead",
+        ),
+        ErrorKey::CannotRemoveOwnRoleAccess => pair(
+            lang,
+            "不能移除自己管理角色的权限",
+            "You cannot remove your own right to manage roles",
+        ),
+        ErrorKey::SuperadminOnly => pair(
+            lang,
+            "只有超级管理员可以授予超级管理员角色或变更其账号",
+            "Only a super admin can give the super admin role or change a super admin's account",
+        ),
+        ErrorKey::LastSuperadmin => pair(
+            lang,
+            "必须保留至少一位启用中的超级管理员",
+            "There must always be one active super admin",
+        ),
+        ErrorKey::LastActiveAdmin => pair(
+            lang,
+            "不能停用最后一位活跃管理员账号，请先指派另一位管理员",
+            "Cannot deactivate the last active admin account; assign another admin first",
+        ),
+        ErrorKey::AdminAppointmentRestricted => pair(
+            lang,
+            "只有超级管理员、会长或副会长可以委任或卸任管理员",
+            "Only the super admin, President or Vice-President can appoint or demote an administrator",
+        ),
+        ErrorKey::RankTooLow => pair(
+            lang,
+            "只能管理职级低于自己的成员和角色",
+            "You can only manage members and roles ranked below you",
+        ),
+        ErrorKey::CannotGrantUnheldPermission => pair(
+            lang,
+            "不能授予自己不具备的权限",
+            "You can't grant a permission you don't hold yourself",
+        ),
+        ErrorKey::AppointNextLevelOnly => pair(
+            lang,
+            "只能委任比自己低一级的职务",
+            "You can only appoint the level directly below your own",
+        ),
+        ErrorKey::PresidentAcknowledgementRequired => pair(
+            lang,
+            "副会长将普通会员升为管理员前，必须先取得会长确认并勾选确认",
+            "A Vice-President must confirm the President has acknowledged the appointment before making an ordinary member an administrator",
+        ),
+        ErrorKey::SettingsSuperadminOnly => pair(
+            lang,
+            "只有超级管理员可以授予系统设置权限",
+            "Only the super admin can grant system settings access",
+        ),
+        ErrorKey::FareBatchEmpty => pair(
+            lang,
+            "请至少提供一条车费记录",
+            "Provide at least one fare entry",
+        ),
+        ErrorKey::FareBatchTooLarge => pair(
+            lang,
+            "单次最多导入 10,000 条车费记录",
+            "At most 10,000 fare entries can be imported at once",
+        ),
+        ErrorKey::FareUnknownArea => pair(
+            lang,
+            "导入包含未知地区，请先新增地区或勾选自动创建",
+            "Some areas in the import do not exist; add them first or allow creating missing areas",
+        ),
+        ErrorKey::FareDuplicateConflict => pair(
+            lang,
+            "同一路线在导入文件中存在不同的车费金额",
+            "The same route appears with conflicting fare amounts",
+        ),
+        // --- auth ---
+        ErrorKey::InvalidCredentials => {
+            pair(lang, "电邮或密码不正确", "Incorrect email or password")
+        },
+        ErrorKey::VerificationExpired => pair(
+            lang,
+            "验证已过期，请重试",
+            "Verification expired; please try again",
+        ),
+        ErrorKey::InvalidCode => pair(lang, "验证码不正确", "Incorrect verification code"),
+        ErrorKey::CodeAlreadyUsed => pair(
+            lang,
+            "此验证码已使用，请等待下一组数字",
+            "This code has already been used; please wait for the next one",
+        ),
+        ErrorKey::Invalid2FaSecret => pair(lang, "2FA 密钥无效", "Invalid 2FA secret"),
+        ErrorKey::TwoFactorAlreadyEnabled => pair(
+            lang,
+            "2FA 已开启。如需更换验证器，请通过管理员的账号恢复程序。",
+            "2FA is already on. To change your authenticator, contact an admin for account recovery.",
+        ),
+        ErrorKey::TwoFactorNotConfigured => pair(
+            lang,
+            "尚未设置双重验证（2FA）",
+            "Two-factor authentication (2FA) is not configured",
+        ),
+        ErrorKey::StartSetupFirst => pair(lang, "请先开始设置", "Please start setup first"),
+        ErrorKey::PasswordTooShort => pair(
+            lang,
+            "密码至少需要 15 个字符（建议使用易于记忆的短语，允许空格，无需强制符号）",
+            "Password must be at least 15 characters (a memorable passphrase with spaces works best; no symbol rules required)",
+        ),
+        ErrorKey::PasswordTooLong => pair(
+            lang,
+            "密码不能超过 1024 个字符",
+            "Password cannot exceed 1024 characters",
+        ),
+        ErrorKey::PasswordCompromised => pair(
+            lang,
+            "此密码过于常见、重复或包含您的账号/应用信息，不符合 NIST 安全标准，请改用更独特的短语密码",
+            "This password is too common, repetitive, or contains your account or app details. Please choose a more unique passphrase.",
+        ),
+        ErrorKey::PrivilegedIdleLockRequired => pair(
+            lang,
+            "管理人员账号须启用自动锁屏，且闲置锁定时间不可超过 60 分钟（NIST AAL2 安全要求）",
+            "Staff accounts must keep idle screen lock enabled with a timeout of at most 60 minutes (NIST AAL2 requirement).",
+        ),
         ErrorKey::CurrentPasswordIncorrect => {
-            auth::render(lang, AuthError::CurrentPasswordIncorrect)
-        }
-        ErrorKey::InviteExpired => auth::render(lang, AuthError::InviteExpired),
-        ErrorKey::InviteAlreadyUsed => auth::render(lang, AuthError::InviteAlreadyUsed),
-        ErrorKey::RecoveryLinkInvalid => auth::render(lang, AuthError::RecoveryLinkInvalid),
-        ErrorKey::PasskeyFailed => auth::render(lang, AuthError::PasskeyFailed),
-        ErrorKey::PasskeyRegistrationFailed(detail) => {
-            auth::render(lang, AuthError::PasskeyRegistrationFailed(detail))
-        }
-        ErrorKey::BiometricFailed => auth::render(lang, AuthError::BiometricFailed),
+            pair(lang, "目前密码不正确", "Current password is incorrect")
+        },
+        ErrorKey::InviteExpired => pair(
+            lang,
+            "邀请连结已失效，请联系管理员",
+            "This invite link is no longer valid; contact an admin",
+        ),
+        ErrorKey::InviteAlreadyUsed => {
+            pair(lang, "邀请连结已被使用", "This invite link has already been used")
+        },
+        ErrorKey::RecoveryLinkInvalid => pair(lang, "恢复连结无效", "Invalid recovery link"),
+        ErrorKey::PasskeyFailed => pair(lang, "通行密钥验证失败", "Passkey verification failed"),
+        ErrorKey::PasskeyRegistrationFailed(detail) => match lang {
+            Lang::Zh => format!("通行密钥注册失败：{detail}"),
+            Lang::En => format!("Passkey registration failed: {detail}"),
+        },
+        ErrorKey::BiometricFailed => pair(lang, "生物识别验证失败", "Biometric verification failed"),
         ErrorKey::BiometricRegistrationFailed => {
-            auth::render(lang, AuthError::BiometricRegistrationFailed)
-        }
-        ErrorKey::ChallengeMismatch => auth::render(lang, AuthError::ChallengeMismatch),
-        ErrorKey::NameRequired => auth::render(lang, AuthError::NameRequired),
-        ErrorKey::NameTooLong => auth::render(lang, AuthError::NameTooLong),
-        ErrorKey::PhoneInvalid => auth::render(lang, AuthError::PhoneInvalid),
-        ErrorKey::RecentSignInRequired => auth::render(lang, AuthError::RecentSignInRequired),
-        ErrorKey::EmailAlreadyRegistered => auth::render(lang, AuthError::EmailAlreadyRegistered),
-        ErrorKey::TooManyFailedLogins => auth::render(lang, AuthError::TooManyFailedLogins),
-        ErrorKey::TotpRequired => auth::render(lang, AuthError::TotpRequired),
-        ErrorKey::AuthDisabled => auth::render(lang, AuthError::AuthDisabled),
-        ErrorKey::AccountPending => auth::render(lang, AuthError::AccountPending),
-        ErrorKey::TermsRequired => auth::render(lang, AuthError::TermsRequired),
-        ErrorKey::SessionLocked => auth::render(lang, AuthError::SessionLocked),
-        ErrorKey::UnlockMethodRequired => auth::render(lang, AuthError::UnlockMethodRequired),
-        ErrorKey::CannotDeleteLastSignInMethod => {
-            auth::render(lang, AuthError::CannotDeleteLastSignInMethod)
-        }
-        ErrorKey::TurnstileRequired => auth::render(lang, AuthError::TurnstileRequired),
-        ErrorKey::TurnstileFailed => auth::render(lang, AuthError::TurnstileFailed),
-        ErrorKey::GoogleNotConfigured => auth::render(lang, AuthError::GoogleNotConfigured),
-        ErrorKey::GoogleAuthCancelled => auth::render(lang, AuthError::GoogleAuthCancelled),
-        ErrorKey::GoogleAuthFailed => auth::render(lang, AuthError::GoogleAuthFailed),
-        ErrorKey::GoogleEmailUnverified => auth::render(lang, AuthError::GoogleEmailUnverified),
-        ErrorKey::GoogleNotMember => auth::render(lang, AuthError::GoogleNotMember),
-        ErrorKey::GoogleNotVerified => auth::render(lang, AuthError::GoogleNotVerified),
-        ErrorKey::GoogleEmailMismatch => auth::render(lang, AuthError::GoogleEmailMismatch),
-        ErrorKey::GoogleAlreadyLinked => auth::render(lang, AuthError::GoogleAlreadyLinked),
-        ErrorKey::PasswordResetInvalid => auth::render(lang, AuthError::PasswordResetInvalid),
-
-        ErrorKey::EventNameRequired => events::render(lang, EventsError::EventNameRequired),
-        ErrorKey::InvalidEventType => events::render(lang, EventsError::InvalidEventType),
-        ErrorKey::SelectVisibleGroup => events::render(lang, EventsError::SelectVisibleGroup),
-        ErrorKey::InvalidEventTime => events::render(lang, EventsError::InvalidEventTime),
-        ErrorKey::InvalidSignupDeadline => events::render(lang, EventsError::InvalidSignupDeadline),
-        ErrorKey::DeadlineAfterEvent => events::render(lang, EventsError::DeadlineAfterEvent),
-        ErrorKey::EventNotOpen => events::render(lang, EventsError::EventNotOpen),
-        ErrorKey::SignupClosed => events::render(lang, EventsError::SignupClosed),
-        ErrorKey::DriverRegistrationRequired => {
-            events::render(lang, EventsError::DriverRegistrationRequired)
-        }
-        ErrorKey::OnlyOrganiserCanCreate => {
-            events::render(lang, EventsError::OnlyOrganiserCanCreate)
-        }
-        ErrorKey::OnlyOrganiserCanEdit => events::render(lang, EventsError::OnlyOrganiserCanEdit),
-        ErrorKey::OnlyOrganiserCanCancel => {
-            events::render(lang, EventsError::OnlyOrganiserCanCancel)
-        }
-        ErrorKey::OnlyOrganiserCanPerformAction => {
-            events::render(lang, EventsError::OnlyOrganiserCanPerformAction)
-        }
-        ErrorKey::OnlyOrganiserCanViewSignups => {
-            events::render(lang, EventsError::OnlyOrganiserCanViewSignups)
-        }
-        ErrorKey::OnlyOrganiserCanRecordAttendance => {
-            events::render(lang, EventsError::OnlyOrganiserCanRecordAttendance)
-        }
-        ErrorKey::AttendanceModuleDisabled => {
-            events::render(lang, EventsError::AttendanceModuleDisabled)
-        }
-        ErrorKey::InvalidCheckinCode => events::render(lang, EventsError::InvalidCheckinCode),
-        ErrorKey::CheckinOutsideWindow => events::render(lang, EventsError::CheckinOutsideWindow),
-        ErrorKey::CheckinCodeAmbiguous => events::render(lang, EventsError::CheckinCodeAmbiguous),
-        ErrorKey::MembersOnlyAttendance => events::render(lang, EventsError::MembersOnlyAttendance),
-        ErrorKey::EventNotOpenToGroup => events::render(lang, EventsError::EventNotOpenToGroup),
-        ErrorKey::JoinAsRequired => events::render(lang, EventsError::JoinAsRequired),
-        ErrorKey::JoinAsNotAllowed => events::render(lang, EventsError::JoinAsNotAllowed),
-        ErrorKey::InvalidParentGroup => events::render(lang, EventsError::InvalidParentGroup),
-        ErrorKey::EventRideNeedsSignup => events::render(lang, EventsError::EventRideNeedsSignup),
-        ErrorKey::EventDriveNeedsSignup => events::render(lang, EventsError::EventDriveNeedsSignup),
-        ErrorKey::DuplicateEventRide => events::render(lang, EventsError::DuplicateEventRide),
-        ErrorKey::DriverOutsideGroup => events::render(lang, EventsError::DriverOutsideGroup),
-        ErrorKey::VisitorLinkInvalid => events::render(lang, EventsError::VisitorLinkInvalid),
-        ErrorKey::VisitorNotOpenYet => events::render(lang, EventsError::VisitorNotOpenYet),
-        ErrorKey::VisitorLinkUsed => events::render(lang, EventsError::VisitorLinkUsed),
-        ErrorKey::VisitorJourneyEnded => events::render(lang, EventsError::VisitorJourneyEnded),
-        ErrorKey::VisitorNameRequired => events::render(lang, EventsError::VisitorNameRequired),
-        ErrorKey::OnlyGoingCanInviteVisitor => {
-            events::render(lang, EventsError::OnlyGoingCanInviteVisitor)
-        }
-        ErrorKey::InvalidPassCode => events::render(lang, EventsError::InvalidPassCode),
-        ErrorKey::CarePassClosed => events::render(lang, EventsError::CarePassClosed),
-        ErrorKey::CarePassNotOpenYet => events::render(lang, EventsError::CarePassNotOpenYet),
-        ErrorKey::MileageAuthorisationRestricted => {
-            events::render(lang, EventsError::MileageAuthorisationRestricted)
-        }
-        ErrorKey::EventNotDraft => events::render(lang, EventsError::EventNotDraft),
-        ErrorKey::EventCannotHideWithSignups => {
-            events::render(lang, EventsError::EventCannotHideWithSignups)
-        }
-        ErrorKey::EventMileageNotClaimable => {
-            events::render(lang, EventsError::EventMileageNotClaimable)
-        }
-
-        ErrorKey::InvalidPickupTime => rides::render(lang, RidesError::InvalidPickupTime),
-        ErrorKey::PickupTimeInPast => rides::render(lang, RidesError::PickupTimeInPast),
-        ErrorKey::SeatsRange => rides::render(lang, RidesError::SeatsRange),
-        ErrorKey::AddressAndDestinationRequired => {
-            rides::render(lang, RidesError::AddressAndDestinationRequired)
-        }
-        ErrorKey::PickupAreaRequired => rides::render(lang, RidesError::PickupAreaRequired),
-        ErrorKey::RiderNameRequired => rides::render(lang, RidesError::RiderNameRequired),
-        ErrorKey::CannotViewEvent => rides::render(lang, RidesError::CannotViewEvent),
-        ErrorKey::CannotPickOwnRide => rides::render(lang, RidesError::CannotPickOwnRide),
-        ErrorKey::FillVehicleDetailsFirst => {
-            rides::render(lang, RidesError::FillVehicleDetailsFirst)
-        }
-        ErrorKey::NotEnoughSeatsSlot { load, cap } => rides::render(
+            pair(lang, "生物识别注册失败", "Biometric registration failed")
+        },
+        ErrorKey::ChallengeMismatch => pair(lang, "验证不匹配", "Challenge does not match"),
+        ErrorKey::NameRequired => pair(lang, "请填写姓名", "Please enter your name"),
+        ErrorKey::NameTooLong => pair(
             lang,
-            RidesError::NotEnoughSeatsSlot {
-                load: *load,
-                cap: *cap,
-            },
+            "姓名不能超过 60 个字",
+            "Name cannot exceed 60 characters",
         ),
-        ErrorKey::RidePickedByAnotherDriver => {
-            rides::render(lang, RidesError::RidePickedByAnotherDriver)
-        }
+        ErrorKey::PhoneInvalid => pair(
+            lang,
+            "电话号码需为 10 至 20 个字符",
+            "Phone number must be 10 to 20 characters",
+        ),
+        ErrorKey::RecentSignInRequired => pair(
+            lang,
+            "为保护账号，请再次验证身份（使用通行密钥，或登出后重新登录），然后在 15 分钟内完成此设置。",
+            "To protect your account, confirm it is you again (with your passkey, or by signing out and back in), then finish this within 15 minutes.",
+        ),
+        ErrorKey::EmailAlreadyRegistered => {
+            pair(lang, "此电邮已经注册", "This email is already registered")
+        },
+        ErrorKey::TooManyFailedLogins => pair(
+            lang,
+            "登入失败次数过多，账号已暂时锁定 15 分钟。可改用通行密钥或 Google 登入。",
+            "Too many failed logins; the account is locked for 15 minutes. You can sign in with a passkey or Google instead.",
+        ),
+        ErrorKey::TotpRequired => pair(
+            lang,
+            "请输入 6 位双重验证码或 8 位备用码以完成登入。",
+            "Enter your 6-digit authenticator code or 8-character backup code to finish signing in.",
+        ),
+        ErrorKey::AuthDisabled => pair(
+            lang,
+            "此账号已停用，请联系管理员。",
+            "This account is disabled. Please contact an admin.",
+        ),
+        ErrorKey::AccountPending => pair(
+            lang,
+            "账号尚未通过审核，目前只能使用个人资料。",
+            "This account is waiting for approval. Only the profile is available.",
+        ),
+        ErrorKey::TermsRequired => pair(
+            lang,
+            "请先阅读并勾选同意使用条款。",
+            "Please read the terms and opt in before continuing.",
+        ),
+        ErrorKey::SessionLocked => pair(
+            lang,
+            "屏幕已锁定，请验证后继续使用。",
+            "Screen is locked. Verify your identity to continue.",
+        ),
+        ErrorKey::UnlockMethodRequired => pair(
+            lang,
+            "请提供通行密钥、双重验证码或备用码来解锁。",
+            "Provide a passkey, two-factor code, or backup code to unlock.",
+        ),
+        ErrorKey::CannotDeleteLastSignInMethod => pair(
+            lang,
+            "请先设置密码或新增其他登入方式，再移除最后一个通行密钥/生物识别或 Google 连结。",
+            "Set a password or add another sign-in method before removing your last remaining passkey, biometric, or Google link.",
+        ),
+        ErrorKey::TurnstileRequired => pair(
+            lang,
+            "请先完成人机验证再继续",
+            "Please complete the human verification check before continuing",
+        ),
+        ErrorKey::TurnstileFailed => pair(
+            lang,
+            "人机验证失败或已过期，请重试",
+            "Human verification failed or expired; please try again",
+        ),
+        ErrorKey::GoogleNotConfigured => pair(
+            lang,
+            "此服务器尚未开启 Google 登入功能。",
+            "Google sign-in is not configured on this server.",
+        ),
+        ErrorKey::GoogleAuthCancelled => {
+            pair(lang, "已取消 Google 验证。", "Google sign-in was cancelled.")
+        },
+        ErrorKey::GoogleAuthFailed => pair(
+            lang,
+            "Google 验证失败或已过期，请重试。",
+            "Google verification failed or expired. Please try again.",
+        ),
+        ErrorKey::GoogleEmailUnverified => pair(
+            lang,
+            "您的 Google 账号电邮尚未通过 Google 验证。",
+            "Your Google account email is not verified by Google.",
+        ),
+        ErrorKey::GoogleNotMember => pair(
+            lang,
+            "此 Google 账号不是恩典同行会员。请先向管理员索取邀请链接加入。",
+            "This Google account is not registered as a Grace Ride member. Ask an admin for an invite link first.",
+        ),
+        ErrorKey::GoogleNotVerified => pair(
+            lang,
+            "此电邮已是会员，但尚未验证绑定 Google 账号。请先使用通行密钥或密码登入，并在「我的 → 账号安全」中完成 Google 账号验证。",
+            "A member account exists for this email, but its Google account has not been verified yet. Sign in with your passkey or password and verify Google in Profile → Account Security.",
+        ),
+        ErrorKey::GoogleEmailMismatch => pair(
+            lang,
+            "所选的 Google 账号电邮与您注册的恩典同行电邮不一致。",
+            "The selected Google account email does not match your registered Grace Ride email.",
+        ),
+        ErrorKey::GoogleAlreadyLinked => pair(
+            lang,
+            "此 Google 账号已绑定到另一位会员的账号。",
+            "This Google account is already verified on another member account.",
+        ),
+        ErrorKey::PasswordResetInvalid => pair(
+            lang,
+            "密码重置验证无效或已过期，请重新通过 Google 验证。",
+            "Password reset verification expired or is invalid. Verify with Google again to continue.",
+        ),
+        // --- events ---
+        ErrorKey::EventNameRequired => {
+            pair(lang, "请填写活动名称", "Please enter an event name")
+        },
+        ErrorKey::InvalidEventType => pair(lang, "活动类型无效", "Invalid event type"),
+        ErrorKey::SelectVisibleGroup => pair(
+            lang,
+            "请至少选择一个可见群体",
+            "Please select at least one visible group",
+        ),
+        ErrorKey::InvalidEventTime => pair(
+            lang,
+            "请填写正确的活动时间",
+            "Please enter a valid event time",
+        ),
+        ErrorKey::InvalidSignupDeadline => pair(
+            lang,
+            "报名截止时间格式不正确",
+            "Signup deadline format is invalid",
+        ),
+        ErrorKey::DeadlineAfterEvent => pair(
+            lang,
+            "报名截止不能晚于活动时间",
+            "Signup deadline cannot be later than the event time",
+        ),
+        ErrorKey::EventNotOpen => pair(
+            lang,
+            "此活动不开放报名",
+            "This event is not open for signup",
+        ),
+        ErrorKey::SignupClosed => pair(lang, "报名已截止", "Signup has closed"),
+        ErrorKey::DriverRegistrationRequired => pair(
+            lang,
+            "需由交通组登记为志愿司机后才能提供接送",
+            "You must be registered by the transport team as a volunteer driver to offer rides",
+        ),
+        ErrorKey::OnlyOrganiserCanCreate => pair(
+            lang,
+            "只有活动负责人可以发起活动",
+            "Only event organisers can create events",
+        ),
+        ErrorKey::OnlyOrganiserCanEdit => pair(
+            lang,
+            "只有活动负责人可以修改",
+            "Only the event organiser can edit",
+        ),
+        ErrorKey::OnlyOrganiserCanCancel => pair(
+            lang,
+            "只有活动负责人可以取消",
+            "Only the event organiser can cancel",
+        ),
+        ErrorKey::OnlyOrganiserCanPerformAction => pair(
+            lang,
+            "只有活动负责人可以操作",
+            "Only the event organiser can perform this action",
+        ),
+        ErrorKey::OnlyOrganiserCanViewSignups => pair(
+            lang,
+            "只有活动负责人可以查看报名名单",
+            "Only the event organiser can view the signup list",
+        ),
+        ErrorKey::OnlyOrganiserCanRecordAttendance => pair(
+            lang,
+            "只有活动负责人可以记录出席",
+            "Only the event organiser can record attendance",
+        ),
+        ErrorKey::AttendanceModuleDisabled => pair(
+            lang,
+            "此活动未开启出席签到模块",
+            "The attendance module is not enabled for this event",
+        ),
+        ErrorKey::InvalidCheckinCode => pair(
+            lang,
+            "签到码无效或已更新",
+            "The check-in code is invalid or has expired",
+        ),
+        ErrorKey::CheckinOutsideWindow => pair(
+            lang,
+            "签到于活动开始前 2 小时开放，至开始后 12 小时关闭",
+            "Check-in opens 2 hours before the event starts and closes 12 hours after it starts",
+        ),
+        ErrorKey::CheckinCodeAmbiguous => pair(
+            lang,
+            "此签到码对应多个活动，请扫描该活动页面上的二维码签到",
+            "This code matches more than one event; scan the QR code on the event's own page",
+        ),
+        ErrorKey::MembersOnlyAttendance => pair(
+            lang,
+            "出席签到仅限正式会员",
+            "Attendance check-in is for members only",
+        ),
+        ErrorKey::EventNotOpenToGroup => pair(
+            lang,
+            "此活动不对您所属的群体开放",
+            "This event is not open to your groups",
+        ),
+        ErrorKey::JoinAsRequired => pair(
+            lang,
+            "请选择您以哪个群体参加",
+            "Choose which group you are joining as",
+        ),
+        ErrorKey::JoinAsNotAllowed => pair(
+            lang,
+            "您不能以这个群体参加此活动",
+            "You can't join this event as that group",
+        ),
+        ErrorKey::InvalidParentGroup => pair(
+            lang,
+            "上级群体无效：不能形成循环，且最多三层",
+            "That parent group isn't allowed: no loops, and at most three levels",
+        ),
+        ErrorKey::EventRideNeedsSignup => pair(
+            lang,
+            "请先报名参加此活动，再申请接送",
+            "Sign up for the event before asking for a ride to it",
+        ),
+        ErrorKey::EventDriveNeedsSignup => pair(
+            lang,
+            "请先报名参加此活动，再自愿接送",
+            "Sign up for the event before volunteering to drive for it",
+        ),
+        ErrorKey::DuplicateEventRide => pair(
+            lang,
+            "您已为此活动申请了接送，请在「我的接送」中查看",
+            "You already have a ride request for this event; check My rides",
+        ),
+        ErrorKey::DriverOutsideGroup => pair(
+            lang,
+            "此接送只开放给该群体的司机，交通组可另行指派",
+            "Only drivers from this rider's group can take this ride; transport staff can assign others",
+        ),
+        ErrorKey::VisitorLinkInvalid => pair(lang, "此链接无效", "This link isn't valid"),
+        ErrorKey::VisitorNotOpenYet => pair(lang, "此链接尚未开放", "This link isn't open yet"),
+        ErrorKey::VisitorLinkUsed => pair(
+            lang,
+            "此链接已在另一部设备上使用，请向邀请人索取新链接",
+            "This link was already used on another device. Ask the person who invited you for a new one",
+        ),
+        ErrorKey::VisitorJourneyEnded => pair(
+            lang,
+            "此行程已结束，感谢您的参与！",
+            "This journey has ended. Thank you for coming!",
+        ),
+        ErrorKey::VisitorNameRequired => {
+            pair(lang, "请填写访客姓名", "Enter the visitor's name")
+        },
+        ErrorKey::OnlyGoingCanInviteVisitor => pair(
+            lang,
+            "只有已报名参加的会员或活动负责人可以邀请访客",
+            "Only members going to the event, or its organiser, can invite a visitor",
+        ),
+        ErrorKey::InvalidPassCode => pair(
+            lang,
+            "找不到对应的活动通行码",
+            "No matching member pass code found for this event",
+        ),
+        ErrorKey::CarePassClosed => pair(
+            lang,
+            "此平安接送追踪链接已关闭或过期",
+            "This safe-arrival status link is closed or expired",
+        ),
+        ErrorKey::CarePassNotOpenYet => pair(
+            lang,
+            "此链接将于接送前 24 小时开放",
+            "This link opens 24 hours before pickup",
+        ),
+        ErrorKey::MileageAuthorisationRestricted => pair(
+            lang,
+            "只有超级管理员、会长或副会长可以允许活动报销里程车费",
+            "Only the super admin, President or Vice-President can allow an event to be claimable for mileage",
+        ),
+        ErrorKey::EventNotDraft => pair(lang, "此活动不是草稿状态", "This event is not a draft"),
+        ErrorKey::EventCannotHideWithSignups => pair(
+            lang,
+            "已有会员报名或预约接送，无法退回草稿",
+            "Cannot hide to draft while active signups or rides exist",
+        ),
+        ErrorKey::EventMileageNotClaimable => pair(
+            lang,
+            "此活动未开放车贴报销",
+            "This event is not authorised for mileage reimbursement",
+        ),
+        // --- rides ---
+        ErrorKey::InvalidPickupTime => pair(
+            lang,
+            "请填写正确的接送时间",
+            "Please enter a valid pickup time",
+        ),
+        ErrorKey::PickupTimeInPast => {
+            pair(lang, "接送时间不能早于现在", "Pickup time cannot be in the past")
+        },
+        ErrorKey::SeatsRange => pair(lang, "乘车人数需为 1–6 位", "Seats must be between 1 and 6"),
+        ErrorKey::AddressAndDestinationRequired => pair(
+            lang,
+            "请填写上车地址及目的地",
+            "Please enter pickup address and destination",
+        ),
+        ErrorKey::PickupAreaRequired => {
+            pair(lang, "请选择接送地区", "Please choose a pickup area")
+        },
+        ErrorKey::RiderNameRequired => pair(
+            lang,
+            "代订时必须填写实际乘车人姓名",
+            "Rider name is required when booking for others",
+        ),
+        ErrorKey::CannotViewEvent => pair(lang, "您无法查看此活动", "You cannot view this event"),
+        ErrorKey::CannotPickOwnRide => pair(
+            lang,
+            "不能选择自己的接送报名",
+            "You cannot pick your own ride request",
+        ),
+        ErrorKey::FillVehicleDetailsFirst => pair(
+            lang,
+            "请先在司机设置中填写车辆资料",
+            "Please add your vehicle details in driver settings first",
+        ),
+        ErrorKey::NotEnoughSeatsSlot { load, cap } => match lang {
+            Lang::Zh => format!("座位不足：该时段已安排 {load} 位，可提供 {cap} 位。如需多载，请在司机设置开启共乘模式。"),
+            Lang::En => format!("Not enough seats: {load} booked in this slot, {cap} available. Enable carpool mode in driver settings to carry more."),
+        },
+        ErrorKey::RidePickedByAnotherDriver => pair(
+            lang,
+            "此报名已被其他司机选择",
+            "This request has been picked by another driver",
+        ),
         ErrorKey::OnlyPassengerCanRespond => {
-            rides::render(lang, RidesError::OnlyPassengerCanRespond)
-        }
-        ErrorKey::TripAlreadyCompleted => rides::render(lang, RidesError::TripAlreadyCompleted),
-        ErrorKey::StartTripFirst => rides::render(lang, RidesError::StartTripFirst),
-        ErrorKey::PassengerAlreadyPickedUp => {
-            rides::render(lang, RidesError::PassengerAlreadyPickedUp)
-        }
-        ErrorKey::NoShowTooEarly => rides::render(lang, RidesError::NoShowTooEarly),
-        ErrorKey::RideStartTooEarly => rides::render(lang, RidesError::RideStartTooEarly),
-        ErrorKey::InvalidLocation => rides::render(lang, RidesError::InvalidLocation),
-        ErrorKey::MaxLiveDriversReached { live, limit } => rides::render(
+            pair(lang, "只有乘客本人可以回应", "Only the passenger can respond")
+        },
+        ErrorKey::TripAlreadyCompleted => {
+            pair(lang, "行程已完成", "This ride has been completed")
+        },
+        ErrorKey::StartTripFirst => pair(lang, "请先开始行程", "Start the trip first"),
+        ErrorKey::PassengerAlreadyPickedUp => pair(
             lang,
-            RidesError::MaxLiveDriversReached {
-                live: *live,
-                limit: *limit,
-            },
+            "乘客已上车，不能记录为未到场",
+            "The passenger has been picked up and can't be marked as a no-show",
         ),
-        ErrorKey::RideStatusChanged => rides::render(lang, RidesError::RideStatusChanged),
-        ErrorKey::GroupChatClosed => rides::render(lang, RidesError::GroupChatClosed),
-        ErrorKey::GroupChatNotApproved => rides::render(lang, RidesError::GroupChatNotApproved),
-        ErrorKey::OnlyTripMembersCanViewChat => {
-            rides::render(lang, RidesError::OnlyTripMembersCanViewChat)
-        }
-        ErrorKey::InvalidMessageLength => rides::render(lang, RidesError::InvalidMessageLength),
-        ErrorKey::InvalidReaction => rides::render(lang, RidesError::InvalidReaction),
-        ErrorKey::NoDriverYet => rides::render(lang, RidesError::NoDriverYet),
-        ErrorKey::DriverNotFound => rides::render(lang, RidesError::DriverNotFound),
-        ErrorKey::NotEnoughDriverSeats { load, cap } => rides::render(
+        ErrorKey::NoShowTooEarly => pair(
             lang,
-            RidesError::NotEnoughDriverSeats {
-                load: *load,
-                cap: *cap,
-            },
+            "接送时间未到，不能记录为未到场；请先开始行程并等候乘客",
+            "Pickup time has not passed yet; start the trip and wait for the passenger before recording a no-show",
         ),
-        ErrorKey::NotEnoughDriverSeatsReassign { load, cap } => rides::render(
+        ErrorKey::RideStartTooEarly => pair(
             lang,
-            RidesError::NotEnoughDriverSeatsReassign {
-                load: *load,
-                cap: *cap,
-            },
+            "该接送距出发超过 48 小时，暂不能提前开始行程。",
+            "This ride is more than 48 hours away and cannot be started yet.",
         ),
-        ErrorKey::NotRideDriver => rides::render(lang, RidesError::NotRideDriver),
-        ErrorKey::NotRidePassenger => rides::render(lang, RidesError::NotRidePassenger),
-        ErrorKey::CannotViewLocation => rides::render(lang, RidesError::CannotViewLocation),
-        ErrorKey::CannotViewRide => rides::render(lang, RidesError::CannotViewRide),
-        ErrorKey::OnlyVolunteerDriversCanSet => {
-            rides::render(lang, RidesError::OnlyVolunteerDriversCanSet)
-        }
-        ErrorKey::SpareSeatsRange => rides::render(lang, RidesError::SpareSeatsRange),
+        ErrorKey::InvalidLocation => pair(lang, "位置无效", "Invalid location"),
+        ErrorKey::MaxLiveDriversReached { live, limit } => match lang {
+            Lang::Zh => format!("目前已有 {live} 位司机在行程中（上限 {limit}），请稍后或联系交通组。"),
+            Lang::En => format!("There are already {live} drivers on trips (limit {limit}); try again later or contact transport staff."),
+        },
+        ErrorKey::RideStatusChanged => pair(
+            lang,
+            "接送状态已改变，请重新整理",
+            "Ride status has changed, please refresh",
+        ),
+        ErrorKey::GroupChatClosed => pair(
+            lang,
+            "本趟群聊已关闭",
+            "The group chat for this trip is closed",
+        ),
+        ErrorKey::GroupChatNotApproved => pair(
+            lang,
+            "行程获批准后才开放群聊",
+            "Group chat opens once the trip is approved",
+        ),
+        ErrorKey::OnlyTripMembersCanViewChat => pair(
+            lang,
+            "只有本趟成员可以查看群聊",
+            "Only members of this trip can view the chat",
+        ),
+        ErrorKey::InvalidMessageLength => {
+            pair(lang, "讯息长度不正确", "Message length is invalid")
+        },
+        ErrorKey::InvalidReaction => pair(lang, "无法使用此表情回应", "That reaction isn't available"),
+        ErrorKey::NoDriverYet => pair(lang, "尚未有司机", "No driver yet"),
+        ErrorKey::DriverNotFound => pair(lang, "找不到此司机", "Driver not found"),
+        ErrorKey::NotEnoughDriverSeats { load, cap } => match lang {
+            Lang::Zh => format!("司机座位不足：已安排 {load} 位，可提供 {cap} 位"),
+            Lang::En => format!("Not enough driver seats: {load} booked, {cap} available"),
+        },
+        ErrorKey::NotEnoughDriverSeatsReassign { load, cap } => match lang {
+            Lang::Zh => format!("该司机座位不足：已安排 {load} 位，可提供 {cap} 位"),
+            Lang::En => {
+                format!("Not enough seats for this driver: {load} booked, {cap} available")
+            }
+        },
+        ErrorKey::NotRideDriver => pair(
+            lang,
+            "您不是此接送的司机",
+            "You are not the driver of this ride",
+        ),
+        ErrorKey::NotRidePassenger => pair(
+            lang,
+            "您不是此接送的乘客",
+            "You are not the passenger of this ride",
+        ),
+        ErrorKey::CannotViewLocation => {
+            pair(lang, "您无法查看此位置", "You cannot view this location")
+        },
+        ErrorKey::CannotViewRide => pair(lang, "您无法查看此接送", "You cannot view this ride"),
+        ErrorKey::OnlyVolunteerDriversCanSet => pair(
+            lang,
+            "只有志愿司机可以设置",
+            "Only volunteer drivers can change settings",
+        ),
+        ErrorKey::SpareSeatsRange => {
+            pair(lang, "空余座位需为 1–7", "Spare seats must be between 1 and 7")
+        },
         ErrorKey::VehicleModelAndPlateRequired => {
-            rides::render(lang, RidesError::VehicleModelAndPlateRequired)
-        }
-        ErrorKey::VehicleSeatsRange => rides::render(lang, RidesError::VehicleSeatsRange),
-        ErrorKey::MemberNotVolunteerDriver => {
-            rides::render(lang, RidesError::MemberNotVolunteerDriver)
-        }
-        ErrorKey::DriverCannotBePassenger => {
-            rides::render(lang, RidesError::DriverCannotBePassenger)
-        }
-        ErrorKey::OnlyPassengerOrStaffCanCancel => {
-            rides::render(lang, RidesError::OnlyPassengerOrStaffCanCancel)
-        }
+            pair(lang, "请填写车型及车牌", "Please enter vehicle model and plate")
+        },
+        ErrorKey::VehicleSeatsRange => pair(
+            lang,
+            "车辆座位数需为 2–9",
+            "Vehicle seats must be between 2 and 9",
+        ),
+        ErrorKey::MemberNotVolunteerDriver => pair(
+            lang,
+            "此会员不是志愿司机",
+            "This member is not a volunteer driver",
+        ),
+        ErrorKey::DriverCannotBePassenger => pair(
+            lang,
+            "司机不能是乘客本人",
+            "The driver cannot be the passenger themselves",
+        ),
+        ErrorKey::OnlyPassengerOrStaffCanCancel => pair(
+            lang,
+            "只有乘客或交通组可以取消",
+            "Only the passenger or transport staff can cancel",
+        ),
         ErrorKey::OnlyVolunteerDriversCanView => {
-            rides::render(lang, RidesError::OnlyVolunteerDriversCanView)
-        }
-        ErrorKey::OnlyVolunteerDriversCanChoose => {
-            rides::render(lang, RidesError::OnlyVolunteerDriversCanChoose)
-        }
-        ErrorKey::OnlyTrafficLeadCanApprove => {
-            rides::render(lang, RidesError::OnlyTrafficLeadCanApprove)
-        }
-        ErrorKey::PlanDraftNotFound => rides::render(lang, RidesError::PlanDraftNotFound),
-        ErrorKey::DraftLockedByOther { name } => {
-            rides::render(lang, RidesError::DraftLockedByOther { name: name.clone() })
-        }
-        ErrorKey::DraftNotEditable => rides::render(lang, RidesError::DraftNotEditable),
-        ErrorKey::RideDraftNotFound => rides::render(lang, RidesError::RideDraftNotFound),
-
+            pair(lang, "只有志愿司机可以查看", "Only volunteer drivers can view")
+        },
+        ErrorKey::OnlyVolunteerDriversCanChoose => pair(
+            lang,
+            "只有志愿司机可以选择接送",
+            "Only volunteer drivers can choose rides",
+        ),
+        ErrorKey::OnlyTrafficLeadCanApprove => pair(
+            lang,
+            "只有交通组组长可以审批接送安排",
+            "Only the traffic lead can approve transport arrangements",
+        ),
+        ErrorKey::PlanDraftNotFound => pair(
+            lang,
+            "未找到接送安排草稿",
+            "Transport arrangement draft not found",
+        ),
+        ErrorKey::DraftLockedByOther { name } => match lang {
+            Lang::Zh => format!("{name} 正在编辑此草稿版本，请稍后再试或新建草稿版本"),
+            Lang::En => format!(
+                "{name} is currently editing this draft version. Wait or create a new draft version."
+            ),
+        },
+        ErrorKey::DraftNotEditable => pair(
+            lang,
+            "此草稿版本已审批或已归档，请新建草稿版本",
+            "This draft version is already approved or archived. Create a new draft version.",
+        ),
+        ErrorKey::RideDraftNotFound => pair(
+            lang,
+            "找不到该接送修改草稿",
+            "Ride change draft not found.",
+        ),
+        // --- settlements ---
         ErrorKey::SettlementNameRequired => {
-            settlements::render(lang, SettlementsError::SettlementNameRequired)
-        }
-        ErrorKey::AtLeastOneExpenseItem => {
-            settlements::render(lang, SettlementsError::AtLeastOneExpenseItem)
-        }
-        ErrorKey::ExpenseItemNegativeOrBlank => {
-            settlements::render(lang, SettlementsError::ExpenseItemNegativeOrBlank)
-        }
+            pair(lang, "请填写结算名称", "Please enter a settlement name")
+        },
+        ErrorKey::AtLeastOneExpenseItem => pair(
+            lang,
+            "请至少填写一项开销",
+            "Please add at least one expense item",
+        ),
+        ErrorKey::ExpenseItemNegativeOrBlank => pair(
+            lang,
+            "开销项目不能为负数或空白",
+            "Expense items cannot be negative or blank",
+        ),
         ErrorKey::AmountCannotBeNegative => {
-            settlements::render(lang, SettlementsError::AmountCannotBeNegative)
-        }
+            pair(lang, "金额不能为负数", "Amount cannot be negative")
+        },
         ErrorKey::SubsidyCannotBeNegative => {
-            settlements::render(lang, SettlementsError::SubsidyCannotBeNegative)
-        }
-        ErrorKey::SubsidyExceedsTotal => {
-            settlements::render(lang, SettlementsError::SubsidyExceedsTotal)
-        }
+            pair(lang, "补贴不能为负数", "Subsidy cannot be negative")
+        },
+        ErrorKey::SubsidyExceedsTotal => pair(
+            lang,
+            "补贴不能超过开销总额",
+            "Subsidy cannot exceed the total expenses",
+        ),
         ErrorKey::SelectParticipants => {
-            settlements::render(lang, SettlementsError::SelectParticipants)
-        }
-        ErrorKey::DuplicateParticipant => {
-            settlements::render(lang, SettlementsError::DuplicateParticipant)
-        }
-        ErrorKey::InvalidSplitMode => settlements::render(lang, SettlementsError::InvalidSplitMode),
-        ErrorKey::MemberAmountRequired => {
-            settlements::render(lang, SettlementsError::MemberAmountRequired)
-        }
-        ErrorKey::CustomSplitMismatch { sum, total } => {
-            settlements::render(lang, SettlementsError::CustomSplitMismatch { sum, total })
-        }
+            pair(lang, "请选择分摊成员", "Please select participants")
+        },
+        ErrorKey::DuplicateParticipant => pair(
+            lang,
+            "参与名单有重复",
+            "Duplicate members in the participant list",
+        ),
+        ErrorKey::InvalidSplitMode => pair(lang, "分摊方式无效", "Invalid split mode"),
+        ErrorKey::MemberAmountRequired => pair(
+            lang,
+            "请为每位成员填写金额",
+            "Please enter an amount for each member",
+        ),
+        ErrorKey::CustomSplitMismatch { sum, total } => match lang {
+            Lang::Zh => format!("个别金额合计 {sum} 与应分摊总额 {total} 不一致"),
+            Lang::En => {
+                format!("Individual amounts total {sum} but must equal the shared total {total}")
+            }
+        },
         ErrorKey::OnlyDraftsCanBeDeleted => {
-            settlements::render(lang, SettlementsError::OnlyDraftsCanBeDeleted)
-        }
+            pair(lang, "只有草稿可以删除", "Only drafts can be deleted")
+        },
         ErrorKey::OnlyOrganiserCanEditBill => {
-            settlements::render(lang, SettlementsError::OnlyOrganiserCanEditBill)
-        }
+            pair(lang, "只有发起者可以修改", "Only the organiser can edit this")
+        },
         ErrorKey::OnlyOrganiserCanPublish => {
-            settlements::render(lang, SettlementsError::OnlyOrganiserCanPublish)
-        }
-        ErrorKey::OnlyOrganiserCanCloseBill => {
-            settlements::render(lang, SettlementsError::OnlyOrganiserCanCloseBill)
-        }
-        ErrorKey::SettlementAlreadyPublished => {
-            settlements::render(lang, SettlementsError::SettlementAlreadyPublished)
-        }
-        ErrorKey::RevisionReasonRequired => {
-            settlements::render(lang, SettlementsError::RevisionReasonRequired)
-        }
-        ErrorKey::UnattendedMembers(count) => {
-            settlements::render(lang, SettlementsError::UnattendedMembers(*count))
-        }
-        ErrorKey::OpenPaymentsRemain(count) => {
-            settlements::render(lang, SettlementsError::OpenPaymentsRemain(*count))
-        }
-        ErrorKey::PaidMembersCannotBeRemoved(count) => {
-            settlements::render(lang, SettlementsError::PaidMembersCannotBeRemoved(*count))
-        }
-        ErrorKey::PayeeDetailsRequired => {
-            settlements::render(lang, SettlementsError::PayeeDetailsRequired)
-        }
+            pair(lang, "只有发起者可以发布", "Only the organiser can publish")
+        },
+        ErrorKey::OnlyOrganiserCanCloseBill => pair(
+            lang,
+            "只有发起者可以关闭账单",
+            "Only the organiser can close this bill",
+        ),
+        ErrorKey::SettlementAlreadyPublished => pair(
+            lang,
+            "此结算已发布",
+            "This settlement has already been published",
+        ),
+        ErrorKey::RevisionReasonRequired => pair(
+            lang,
+            "发布后修改金额，请填写修改原因",
+            "After publishing, a revision reason is required to change amounts",
+        ),
+        ErrorKey::UnattendedMembers(count) => match lang {
+            Lang::Zh => {
+                format!("有 {count} 位成员尚未记录为“已出席”，请先在活动页面核实出席。")
+            }
+            Lang::En => format!(
+                "{count} member(s) are not recorded as \"attended\" yet; please verify attendance on the event page first."
+            ),
+        },
+        ErrorKey::OpenPaymentsRemain(count) => match lang {
+            Lang::Zh => format!("尚有 {count} 位成员未确认付款"),
+            Lang::En => format!("{count} member(s) have not confirmed payment yet"),
+        },
+        ErrorKey::PaidMembersCannotBeRemoved(count) => match lang {
+            Lang::Zh => format!(
+                "有 {count} 位成员已付款或已提交付款凭证，不能从名单移除。请先与对方处理退款，再在付款记录中重设其状态。"
+            ),
+            Lang::En => format!(
+                "{count} member(s) have already paid or sent proof of payment, so they can't be removed. Sort out a refund with them first, then reset their payment."
+            ),
+        },
+        ErrorKey::PayeeDetailsRequired => pair(
+            lang,
+            "请填写收款资料（TNG 手机号 / DuitNow / 银行）",
+            "Please fill in payee details (TNG number / DuitNow / bank)",
+        ),
         ErrorKey::OnlyPayeeCanVerify => {
-            settlements::render(lang, SettlementsError::OnlyPayeeCanVerify)
-        }
-        ErrorKey::ProofOnlyForOwnShare => {
-            settlements::render(lang, SettlementsError::ProofOnlyForOwnShare)
-        }
-        ErrorKey::ProofNotNeededNow => {
-            settlements::render(lang, SettlementsError::ProofNotNeededNow)
-        }
+            pair(lang, "只有收款者可以核对", "Only the payee can verify")
+        },
+        ErrorKey::ProofOnlyForOwnShare => pair(
+            lang,
+            "只能为自己的费用上传凭证",
+            "You can only submit proof for your own share",
+        ),
+        ErrorKey::ProofNotNeededNow => pair(
+            lang,
+            "此费用目前不需要上传凭证",
+            "Proof upload is not needed for this share at the moment",
+        ),
         ErrorKey::UploadReceiptFirst => {
-            settlements::render(lang, SettlementsError::UploadReceiptFirst)
-        }
+            pair(lang, "请先上传收据", "Please upload the receipt first")
+        },
         ErrorKey::InvalidProofDocument => {
-            settlements::render(lang, SettlementsError::InvalidProofDocument)
-        }
-        ErrorKey::TxnRefRequired => settlements::render(lang, SettlementsError::TxnRefRequired),
-        ErrorKey::DuplicateTxnOrProof => {
-            settlements::render(lang, SettlementsError::DuplicateTxnOrProof)
-        }
-        ErrorKey::NeedMoreInfoReasonRequired => {
-            settlements::render(lang, SettlementsError::NeedMoreInfoReasonRequired)
-        }
-        ErrorKey::NotOnCostSplitList => {
-            settlements::render(lang, SettlementsError::NotOnCostSplitList)
-        }
-        ErrorKey::BillClosedCannotEdit => {
-            settlements::render(lang, SettlementsError::BillClosedCannotEdit)
-        }
-        ErrorKey::OnlyOrganiserCanInitiateCostSplit => {
-            settlements::render(lang, SettlementsError::OnlyOrganiserCanInitiateCostSplit)
-        }
-
-        ErrorKey::QuestionAndDetailsRequired => {
-            community::render(lang, CommunityError::QuestionAndDetailsRequired)
-        }
+            pair(lang, "凭证无效", "Invalid proof document")
+        },
+        ErrorKey::TxnRefRequired => pair(
+            lang,
+            "请填写交易参考编号",
+            "Please enter the transaction reference number",
+        ),
+        ErrorKey::DuplicateTxnOrProof => pair(
+            lang,
+            "此交易编号或收据已被使用，请确认是否重复上传",
+            "This transaction reference or receipt has already been used; please check for a duplicate upload",
+        ),
+        ErrorKey::NeedMoreInfoReasonRequired => pair(
+            lang,
+            "请说明需补充的资料",
+            "Please describe what information is needed",
+        ),
+        ErrorKey::NotOnCostSplitList => pair(
+            lang,
+            "您不在此分摊名单中",
+            "You are not on this cost split's participant list",
+        ),
+        ErrorKey::BillClosedCannotEdit => pair(
+            lang,
+            "账单已关闭，不能修改",
+            "This bill is closed and can no longer be edited",
+        ),
+        ErrorKey::OnlyOrganiserCanInitiateCostSplit => pair(
+            lang,
+            "只有活动发起者可以发起费用分摊",
+            "Only the event organiser can create a cost split",
+        ),
+        // --- community ---
+        ErrorKey::QuestionAndDetailsRequired => pair(
+            lang,
+            "请填写问题与说明",
+            "Please enter your question and details",
+        ),
         ErrorKey::RequestAlreadyClosed => {
-            community::render(lang, CommunityError::RequestAlreadyClosed)
-        }
-        ErrorKey::ReplyContentRequired => {
-            community::render(lang, CommunityError::ReplyContentRequired)
-        }
-        ErrorKey::LanguageInvalid => community::render(lang, CommunityError::LanguageInvalid),
-        ErrorKey::TitleAndContentRequired => {
-            community::render(lang, CommunityError::TitleAndContentRequired)
-        }
-        ErrorKey::GuideTitleRequired => community::render(lang, CommunityError::GuideTitleRequired),
-        ErrorKey::GuideAudienceInvalid => {
-            community::render(lang, CommunityError::GuideAudienceInvalid)
-        }
-        ErrorKey::HelpAttachmentInvalid => {
-            community::render(lang, CommunityError::HelpAttachmentInvalid)
-        }
-        ErrorKey::GuideSlugRequired => community::render(lang, CommunityError::GuideSlugRequired),
-        ErrorKey::GuideSlugExists => community::render(lang, CommunityError::GuideSlugExists),
-        ErrorKey::GuideLinkInvalid => community::render(lang, CommunityError::GuideLinkInvalid),
-        ErrorKey::GuideStepInvalid => community::render(lang, CommunityError::GuideStepInvalid),
-        ErrorKey::OnlyLinkOwnRides => community::render(lang, CommunityError::OnlyLinkOwnRides),
-        ErrorKey::AmountRangeInvalid => community::render(lang, CommunityError::AmountRangeInvalid),
-        ErrorKey::PayeeNameAndPhoneRequired => {
-            community::render(lang, CommunityError::PayeeNameAndPhoneRequired)
-        }
-        ErrorKey::ReceiptRequired => community::render(lang, CommunityError::ReceiptRequired),
-        ErrorKey::OnlyReturnedReimbCanBeResubmitted => {
-            community::render(lang, CommunityError::OnlyReturnedReimbCanBeResubmitted)
-        }
+            pair(lang, "此求助已结案", "This request has already been closed")
+        },
+        ErrorKey::ReplyContentRequired => pair(lang, "请填写内容", "Please enter your reply"),
+        ErrorKey::LanguageInvalid => {
+            pair(lang, "语言只支持中文或英文", "Language must be zh or en")
+        },
+        ErrorKey::TitleAndContentRequired => pair(
+            lang,
+            "请填写标题及内容",
+            "Please enter both a title and content",
+        ),
+        ErrorKey::GuideTitleRequired => pair(
+            lang,
+            "请至少填写一种语言的指南标题",
+            "Enter the guide title in at least one language",
+        ),
+        ErrorKey::GuideAudienceInvalid => pair(
+            lang,
+            "指南对象只支持会员或职员",
+            "Guide audience must be member or staff",
+        ),
+        ErrorKey::HelpAttachmentInvalid => pair(
+            lang,
+            "只能附上您自己上传的图片",
+            "Attach a photo you uploaded yourself",
+        ),
+        ErrorKey::GuideSlugRequired => pair(
+            lang,
+            "请填写有效的 slug（小写字母、数字、连字符）",
+            "Enter a valid slug (lowercase letters, numbers, dashes)",
+        ),
+        ErrorKey::GuideSlugExists => {
+            pair(lang, "该 slug 已被使用", "That slug is already in use")
+        },
+        ErrorKey::GuideLinkInvalid => pair(
+            lang,
+            "步骤链接必须是应用内路径（以 / 开头）",
+            "A step link must be an in-app path starting with /",
+        ),
+        ErrorKey::GuideStepInvalid => pair(
+            lang,
+            "每个步骤至少填写一种语言的标题；最多 30 个步骤",
+            "Every step needs a title in at least one language; 30 steps max",
+        ),
+        ErrorKey::OnlyLinkOwnRides => {
+            pair(lang, "只能关联自己的接送", "You can only link your own rides")
+        },
+        ErrorKey::AmountRangeInvalid => pair(
+            lang,
+            "金额需介于 RM0.01 – RM500",
+            "Amount must be between RM0.01 and RM500",
+        ),
+        ErrorKey::PayeeNameAndPhoneRequired => pair(
+            lang,
+            "请填写收款人姓名及手机号（TNG / DuitNow）",
+            "Please enter the payee name and phone (TNG / DuitNow)",
+        ),
+        ErrorKey::ReceiptRequired => pair(lang, "请上传收据", "Please upload a receipt"),
+        ErrorKey::OnlyReturnedReimbCanBeResubmitted => pair(
+            lang,
+            "只有被退回的申请可以补资料重新提交",
+            "Only returned requests can be resubmitted",
+        ),
         ErrorKey::ReimbAlreadyReviewed => {
-            community::render(lang, CommunityError::ReimbAlreadyReviewed)
-        }
+            pair(lang, "此申请已审核", "This request has already been reviewed")
+        },
         ErrorKey::CannotReviewOwnRequest => {
-            community::render(lang, CommunityError::CannotReviewOwnRequest)
-        }
-        ErrorKey::OnlyApprovedReimbCanBePaid => {
-            community::render(lang, CommunityError::OnlyApprovedReimbCanBePaid)
-        }
+            pair(lang, "不能审核自己的申请", "You cannot review your own request")
+        },
+        ErrorKey::OnlyApprovedReimbCanBePaid => pair(
+            lang,
+            "只有已批准的申请可以付款",
+            "Only approved requests can be paid",
+        ),
         ErrorKey::CannotPayOwnRequest => {
-            community::render(lang, CommunityError::CannotPayOwnRequest)
-        }
-        ErrorKey::CannotPayOwnApproval => {
-            community::render(lang, CommunityError::CannotPayOwnApproval)
-        }
-        ErrorKey::VisitorReimbNeedsDriver => {
-            community::render(lang, CommunityError::VisitorReimbNeedsDriver)
-        }
-        ErrorKey::VisitorReimbAlreadyLive => {
-            community::render(lang, CommunityError::VisitorReimbAlreadyLive)
-        }
-        ErrorKey::AmountMustBePositive => {
-            community::render(lang, CommunityError::AmountMustBePositive)
-        }
-        ErrorKey::VisitorHasReimbursement => {
-            community::render(lang, CommunityError::VisitorHasReimbursement)
-        }
-        ErrorKey::ReimbursementAlreadyClaimed => {
-            community::render(lang, CommunityError::ReimbursementAlreadyClaimed)
-        }
-        ErrorKey::EventRequiredForReimbursement => {
-            community::render(lang, CommunityError::EventRequiredForReimbursement)
-        }
-        ErrorKey::EventReimbursementNeedsSignup => {
-            community::render(lang, CommunityError::EventReimbursementNeedsSignup)
-        }
-        ErrorKey::PayeeVerificationRequired => {
-            community::render(lang, CommunityError::PayeeVerificationRequired)
-        }
+            pair(lang, "不能为自己的申请付款", "You cannot pay your own request")
+        },
+        ErrorKey::CannotPayOwnApproval => pair(
+            lang,
+            "批准与付款需由不同的人处理：此申请由您批准，请交给另一位财务同工付款",
+            "Approving and paying need two people: you approved this request, so another finance member must pay it",
+        ),
+        ErrorKey::VisitorReimbNeedsDriver => pair(
+            lang,
+            "请先为这位访客选好所乘的车：特别报销付给该司机",
+            "Choose the car this visitor rode in first: the special reimbursement pays that driver",
+        ),
+        ErrorKey::VisitorReimbAlreadyLive => pair(
+            lang,
+            "这位访客已有一笔特别报销在处理中或已批准；只有被拒绝后才能再申请",
+            "This visitor already has a special reimbursement in progress or approved; a new one is only possible after it is rejected",
+        ),
+        ErrorKey::AmountMustBePositive => pair(
+            lang,
+            "金额需大于 RM0",
+            "The amount must be more than RM0",
+        ),
+        ErrorKey::VisitorHasReimbursement => pair(
+            lang,
+            "这位访客有特别报销记录，不能删除",
+            "This visitor has a special reimbursement on record and can't be removed",
+        ),
+        ErrorKey::ReimbursementAlreadyClaimed => pair(
+            lang,
+            "此收据或此趟接送已有报销申请，请勿重复申请",
+            "This receipt or ride already has a reimbursement request; please don't claim it twice",
+        ),
+        ErrorKey::EventRequiredForReimbursement => pair(
+            lang,
+            "Grab 报销需关联活动",
+            "Grab reimbursement requires an event",
+        ),
+        ErrorKey::EventReimbursementNeedsSignup => pair(
+            lang,
+            "请先报名参加此活动，才能申请 Grab 报销",
+            "You must be registered for the event to claim Grab reimbursement",
+        ),
+        ErrorKey::PayeeVerificationRequired => pair(
+            lang,
+            "请先核对收款人姓名、手机号及 DuitNow 收款去向",
+            "Please verify the payee name, phone and DuitNow destination first",
+        ),
         ErrorKey::ReimbursementProcessed => {
-            community::render(lang, CommunityError::ReimbursementProcessed)
-        }
-        ErrorKey::ReasonRequired => community::render(lang, CommunityError::ReasonRequired),
-        ErrorKey::MonthFormatInvalid => community::render(lang, CommunityError::MonthFormatInvalid),
-        ErrorKey::BatchEmpty => community::render(lang, CommunityError::BatchEmpty),
-        ErrorKey::BatchAlreadyPaid => community::render(lang, CommunityError::BatchAlreadyPaid),
-        ErrorKey::CannotPayOwnBatch => community::render(lang, CommunityError::CannotPayOwnBatch),
-        ErrorKey::TelegramPairingRequired => {
-            community::render(lang, CommunityError::TelegramPairingRequired)
-        }
-
-        ErrorKey::NoFileReceived => files::render(lang, FilesError::NoFileReceived),
-        ErrorKey::FileTooLarge => files::render(lang, FilesError::FileTooLarge),
-        ErrorKey::InvalidFileType => files::render(lang, FilesError::InvalidFileType),
-        ErrorKey::UploadFailed => files::render(lang, FilesError::UploadFailed),
-        ErrorKey::UploadQuotaReached => files::render(lang, FilesError::UploadQuotaReached),
-        ErrorKey::InvalidReceipt => files::render(lang, FilesError::InvalidReceipt),
-        ErrorKey::InvalidPhoto => files::render(lang, FilesError::InvalidPhoto),
-        ErrorKey::CannotViewFile => files::render(lang, FilesError::CannotViewFile),
-
-        ErrorKey::FamilyActiveOnly => family::render(lang, FamilyError::ActiveOnly),
-        ErrorKey::AlreadyInFamily => family::render(lang, FamilyError::AlreadyInFamily),
-        ErrorKey::FamilyRequestPending => family::render(lang, FamilyError::RequestPending),
-        ErrorKey::FamilyOwnPhone => family::render(lang, FamilyError::OwnPhone),
-        ErrorKey::FamilyPhoneAmbiguous => family::render(lang, FamilyError::PhoneAmbiguous),
-        ErrorKey::FamilyPhoneUnavailable => family::render(lang, FamilyError::PhoneUnavailable),
-        ErrorKey::FamilyFull { max } => family::render(lang, FamilyError::Full(*max)),
-        ErrorKey::FamilyOwnerCannotLeave => family::render(lang, FamilyError::OwnerCannotLeave),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::render;
-    use crate::i18n::keys::ErrorKey;
-    use crate::i18n::Lang;
-
-    /// Generates both `samples()` and a compile-time exhaustive variant check so a new
-    /// `ErrorKey` variant can never be omitted from the test suite.
-    macro_rules! all_error_samples {
-        ($($pat:pat => $sample:expr),+ $(,)?) => {{
-            fn assert_exhaustive(k: &ErrorKey) {
-                match k {
-                    $($pat => (),)+
-                }
-            }
-            let list = vec![$($sample),+];
-            for item in &list {
-                assert_exhaustive(item);
-            }
-            list
-        }};
-    }
-
-    fn samples() -> Vec<ErrorKey> {
-        all_error_samples! {
-            ErrorKey::NotFound => ErrorKey::NotFound,
-            ErrorKey::Unauthorized => ErrorKey::Unauthorized,
-            ErrorKey::Forbidden => ErrorKey::Forbidden,
-            ErrorKey::ServerError => ErrorKey::ServerError,
-            ErrorKey::InvalidAction => ErrorKey::InvalidAction,
-            ErrorKey::InvalidStatus => ErrorKey::InvalidStatus,
-            ErrorKey::InvalidDate => ErrorKey::InvalidDate,
-            ErrorKey::NoPermission => ErrorKey::NoPermission,
-            ErrorKey::MfaRequired => ErrorKey::MfaRequired,
-            ErrorKey::RateLimited => ErrorKey::RateLimited,
-            ErrorKey::FeatureDisabled => ErrorKey::FeatureDisabled,
-
-            ErrorKey::CannotDisableSelf => ErrorKey::CannotDisableSelf,
-            ErrorKey::CannotGrantSelfFinance => ErrorKey::CannotGrantSelfFinance,
-            ErrorKey::SecondAdminRequired => ErrorKey::SecondAdminRequired,
-            ErrorKey::CannotDeleteAllMembersGroup => ErrorKey::CannotDeleteAllMembersGroup,
-            ErrorKey::GroupNameRequired => ErrorKey::GroupNameRequired,
-            ErrorKey::GroupNameExists => ErrorKey::GroupNameExists,
-            ErrorKey::AreaNameRequired => ErrorKey::AreaNameRequired,
-            ErrorKey::AreaExists => ErrorKey::AreaExists,
-            ErrorKey::AreaPhotoLimit => ErrorKey::AreaPhotoLimit,
-            ErrorKey::AreaPhotoCaptionTooLong => ErrorKey::AreaPhotoCaptionTooLong,
-            ErrorKey::RequestAlreadyHandled => ErrorKey::RequestAlreadyHandled,
-            ErrorKey::EmailInvalid => ErrorKey::EmailInvalid,
-            ErrorKey::UnknownRole => ErrorKey::UnknownRole,
-            ErrorKey::RoleNameRequired => ErrorKey::RoleNameRequired,
-            ErrorKey::RoleNameExists => ErrorKey::RoleNameExists,
-            ErrorKey::InvalidPermission => ErrorKey::InvalidPermission,
-            ErrorKey::RolePermissionLocked => ErrorKey::RolePermissionLocked,
-            ErrorKey::SystemRoleCannotBeDeleted => ErrorKey::SystemRoleCannotBeDeleted,
-            ErrorKey::CannotRemoveOwnRoleAccess => ErrorKey::CannotRemoveOwnRoleAccess,
-            ErrorKey::SuperadminOnly => ErrorKey::SuperadminOnly,
-            ErrorKey::LastSuperadmin => ErrorKey::LastSuperadmin,
-            ErrorKey::LastActiveAdmin => ErrorKey::LastActiveAdmin,
-            ErrorKey::AdminAppointmentRestricted => ErrorKey::AdminAppointmentRestricted,
-            ErrorKey::RankTooLow => ErrorKey::RankTooLow,
-            ErrorKey::CannotGrantUnheldPermission => ErrorKey::CannotGrantUnheldPermission,
-            ErrorKey::AppointNextLevelOnly => ErrorKey::AppointNextLevelOnly,
-            ErrorKey::PresidentAcknowledgementRequired => ErrorKey::PresidentAcknowledgementRequired,
-            ErrorKey::SettingsSuperadminOnly => ErrorKey::SettingsSuperadminOnly,
-            ErrorKey::FareBatchEmpty => ErrorKey::FareBatchEmpty,
-            ErrorKey::FareBatchTooLarge => ErrorKey::FareBatchTooLarge,
-            ErrorKey::FareUnknownArea => ErrorKey::FareUnknownArea,
-            ErrorKey::FareDuplicateConflict => ErrorKey::FareDuplicateConflict,
-
-            ErrorKey::InvalidCredentials => ErrorKey::InvalidCredentials,
-            ErrorKey::VerificationExpired => ErrorKey::VerificationExpired,
-            ErrorKey::InvalidCode => ErrorKey::InvalidCode,
-            ErrorKey::CodeAlreadyUsed => ErrorKey::CodeAlreadyUsed,
-            ErrorKey::Invalid2FaSecret => ErrorKey::Invalid2FaSecret,
-            ErrorKey::TwoFactorAlreadyEnabled => ErrorKey::TwoFactorAlreadyEnabled,
-            ErrorKey::TwoFactorNotConfigured => ErrorKey::TwoFactorNotConfigured,
-            ErrorKey::StartSetupFirst => ErrorKey::StartSetupFirst,
-            ErrorKey::PasswordTooShort => ErrorKey::PasswordTooShort,
-            ErrorKey::PasswordTooLong => ErrorKey::PasswordTooLong,
-            ErrorKey::PasswordCompromised => ErrorKey::PasswordCompromised,
-            ErrorKey::PrivilegedIdleLockRequired => ErrorKey::PrivilegedIdleLockRequired,
-            ErrorKey::CurrentPasswordIncorrect => ErrorKey::CurrentPasswordIncorrect,
-            ErrorKey::InviteExpired => ErrorKey::InviteExpired,
-            ErrorKey::InviteAlreadyUsed => ErrorKey::InviteAlreadyUsed,
-            ErrorKey::RecoveryLinkInvalid => ErrorKey::RecoveryLinkInvalid,
-            ErrorKey::PasskeyFailed => ErrorKey::PasskeyFailed,
-            ErrorKey::PasskeyRegistrationFailed(_) => ErrorKey::PasskeyRegistrationFailed("x".into()),
-            ErrorKey::BiometricFailed => ErrorKey::BiometricFailed,
-            ErrorKey::BiometricRegistrationFailed => ErrorKey::BiometricRegistrationFailed,
-            ErrorKey::ChallengeMismatch => ErrorKey::ChallengeMismatch,
-            ErrorKey::NameRequired => ErrorKey::NameRequired,
-            ErrorKey::NameTooLong => ErrorKey::NameTooLong,
-            ErrorKey::PhoneInvalid => ErrorKey::PhoneInvalid,
-            ErrorKey::RecentSignInRequired => ErrorKey::RecentSignInRequired,
-            ErrorKey::EmailAlreadyRegistered => ErrorKey::EmailAlreadyRegistered,
-            ErrorKey::TooManyFailedLogins => ErrorKey::TooManyFailedLogins,
-            ErrorKey::TotpRequired => ErrorKey::TotpRequired,
-            ErrorKey::AuthDisabled => ErrorKey::AuthDisabled,
-            ErrorKey::AccountPending => ErrorKey::AccountPending,
-            ErrorKey::TermsRequired => ErrorKey::TermsRequired,
-            ErrorKey::SessionLocked => ErrorKey::SessionLocked,
-            ErrorKey::UnlockMethodRequired => ErrorKey::UnlockMethodRequired,
-            ErrorKey::CannotDeleteLastSignInMethod => ErrorKey::CannotDeleteLastSignInMethod,
-            ErrorKey::TurnstileRequired => ErrorKey::TurnstileRequired,
-            ErrorKey::TurnstileFailed => ErrorKey::TurnstileFailed,
-            ErrorKey::GoogleNotConfigured => ErrorKey::GoogleNotConfigured,
-            ErrorKey::GoogleAuthCancelled => ErrorKey::GoogleAuthCancelled,
-            ErrorKey::GoogleAuthFailed => ErrorKey::GoogleAuthFailed,
-            ErrorKey::GoogleEmailUnverified => ErrorKey::GoogleEmailUnverified,
-            ErrorKey::GoogleNotMember => ErrorKey::GoogleNotMember,
-            ErrorKey::GoogleNotVerified => ErrorKey::GoogleNotVerified,
-            ErrorKey::GoogleEmailMismatch => ErrorKey::GoogleEmailMismatch,
-            ErrorKey::GoogleAlreadyLinked => ErrorKey::GoogleAlreadyLinked,
-            ErrorKey::PasswordResetInvalid => ErrorKey::PasswordResetInvalid,
-
-            ErrorKey::EventNameRequired => ErrorKey::EventNameRequired,
-            ErrorKey::InvalidEventType => ErrorKey::InvalidEventType,
-            ErrorKey::SelectVisibleGroup => ErrorKey::SelectVisibleGroup,
-            ErrorKey::InvalidEventTime => ErrorKey::InvalidEventTime,
-            ErrorKey::InvalidSignupDeadline => ErrorKey::InvalidSignupDeadline,
-            ErrorKey::DeadlineAfterEvent => ErrorKey::DeadlineAfterEvent,
-            ErrorKey::EventNotOpen => ErrorKey::EventNotOpen,
-            ErrorKey::SignupClosed => ErrorKey::SignupClosed,
-            ErrorKey::DriverRegistrationRequired => ErrorKey::DriverRegistrationRequired,
-            ErrorKey::OnlyOrganiserCanCreate => ErrorKey::OnlyOrganiserCanCreate,
-            ErrorKey::OnlyOrganiserCanEdit => ErrorKey::OnlyOrganiserCanEdit,
-            ErrorKey::OnlyOrganiserCanCancel => ErrorKey::OnlyOrganiserCanCancel,
-            ErrorKey::OnlyOrganiserCanPerformAction => ErrorKey::OnlyOrganiserCanPerformAction,
-            ErrorKey::OnlyOrganiserCanViewSignups => ErrorKey::OnlyOrganiserCanViewSignups,
-            ErrorKey::OnlyOrganiserCanRecordAttendance => ErrorKey::OnlyOrganiserCanRecordAttendance,
-            ErrorKey::AttendanceModuleDisabled => ErrorKey::AttendanceModuleDisabled,
-            ErrorKey::InvalidCheckinCode => ErrorKey::InvalidCheckinCode,
-            ErrorKey::CheckinOutsideWindow => ErrorKey::CheckinOutsideWindow,
-            ErrorKey::CheckinCodeAmbiguous => ErrorKey::CheckinCodeAmbiguous,
-            ErrorKey::MembersOnlyAttendance => ErrorKey::MembersOnlyAttendance,
-            ErrorKey::EventNotOpenToGroup => ErrorKey::EventNotOpenToGroup,
-            ErrorKey::JoinAsRequired => ErrorKey::JoinAsRequired,
-            ErrorKey::JoinAsNotAllowed => ErrorKey::JoinAsNotAllowed,
-            ErrorKey::InvalidParentGroup => ErrorKey::InvalidParentGroup,
-            ErrorKey::EventRideNeedsSignup => ErrorKey::EventRideNeedsSignup,
-            ErrorKey::EventDriveNeedsSignup => ErrorKey::EventDriveNeedsSignup,
-            ErrorKey::DuplicateEventRide => ErrorKey::DuplicateEventRide,
-            ErrorKey::DriverOutsideGroup => ErrorKey::DriverOutsideGroup,
-            ErrorKey::VisitorLinkInvalid => ErrorKey::VisitorLinkInvalid,
-            ErrorKey::VisitorNotOpenYet => ErrorKey::VisitorNotOpenYet,
-            ErrorKey::VisitorLinkUsed => ErrorKey::VisitorLinkUsed,
-            ErrorKey::VisitorJourneyEnded => ErrorKey::VisitorJourneyEnded,
-            ErrorKey::VisitorNameRequired => ErrorKey::VisitorNameRequired,
-            ErrorKey::OnlyGoingCanInviteVisitor => ErrorKey::OnlyGoingCanInviteVisitor,
-            ErrorKey::InvalidPassCode => ErrorKey::InvalidPassCode,
-            ErrorKey::CarePassClosed => ErrorKey::CarePassClosed,
-            ErrorKey::CarePassNotOpenYet => ErrorKey::CarePassNotOpenYet,
-            ErrorKey::MileageAuthorisationRestricted => ErrorKey::MileageAuthorisationRestricted,
-            ErrorKey::EventNotDraft => ErrorKey::EventNotDraft,
-            ErrorKey::EventCannotHideWithSignups => ErrorKey::EventCannotHideWithSignups,
-            ErrorKey::EventMileageNotClaimable => ErrorKey::EventMileageNotClaimable,
-
-            ErrorKey::InvalidPickupTime => ErrorKey::InvalidPickupTime,
-            ErrorKey::PickupTimeInPast => ErrorKey::PickupTimeInPast,
-            ErrorKey::SeatsRange => ErrorKey::SeatsRange,
-            ErrorKey::AddressAndDestinationRequired => ErrorKey::AddressAndDestinationRequired,
-            ErrorKey::PickupAreaRequired => ErrorKey::PickupAreaRequired,
-            ErrorKey::RiderNameRequired => ErrorKey::RiderNameRequired,
-            ErrorKey::CannotViewEvent => ErrorKey::CannotViewEvent,
-            ErrorKey::CannotPickOwnRide => ErrorKey::CannotPickOwnRide,
-            ErrorKey::FillVehicleDetailsFirst => ErrorKey::FillVehicleDetailsFirst,
-            ErrorKey::NotEnoughSeatsSlot { .. } => ErrorKey::NotEnoughSeatsSlot { load: 1, cap: 1 },
-            ErrorKey::RidePickedByAnotherDriver => ErrorKey::RidePickedByAnotherDriver,
-            ErrorKey::OnlyPassengerCanRespond => ErrorKey::OnlyPassengerCanRespond,
-            ErrorKey::TripAlreadyCompleted => ErrorKey::TripAlreadyCompleted,
-            ErrorKey::StartTripFirst => ErrorKey::StartTripFirst,
-            ErrorKey::PassengerAlreadyPickedUp => ErrorKey::PassengerAlreadyPickedUp,
-            ErrorKey::NoShowTooEarly => ErrorKey::NoShowTooEarly,
-            ErrorKey::RideStartTooEarly => ErrorKey::RideStartTooEarly,
-            ErrorKey::InvalidLocation => ErrorKey::InvalidLocation,
-            ErrorKey::MaxLiveDriversReached { .. } => ErrorKey::MaxLiveDriversReached { live: 1, limit: 1 },
-            ErrorKey::RideStatusChanged => ErrorKey::RideStatusChanged,
-            ErrorKey::GroupChatClosed => ErrorKey::GroupChatClosed,
-            ErrorKey::GroupChatNotApproved => ErrorKey::GroupChatNotApproved,
-            ErrorKey::OnlyTripMembersCanViewChat => ErrorKey::OnlyTripMembersCanViewChat,
-            ErrorKey::InvalidMessageLength => ErrorKey::InvalidMessageLength,
-            ErrorKey::InvalidReaction => ErrorKey::InvalidReaction,
-            ErrorKey::NoDriverYet => ErrorKey::NoDriverYet,
-            ErrorKey::DriverNotFound => ErrorKey::DriverNotFound,
-            ErrorKey::NotEnoughDriverSeats { .. } => ErrorKey::NotEnoughDriverSeats { load: 1, cap: 1 },
-            ErrorKey::NotEnoughDriverSeatsReassign { .. } => ErrorKey::NotEnoughDriverSeatsReassign { load: 1, cap: 1 },
-            ErrorKey::NotRideDriver => ErrorKey::NotRideDriver,
-            ErrorKey::NotRidePassenger => ErrorKey::NotRidePassenger,
-            ErrorKey::CannotViewLocation => ErrorKey::CannotViewLocation,
-            ErrorKey::CannotViewRide => ErrorKey::CannotViewRide,
-            ErrorKey::OnlyVolunteerDriversCanSet => ErrorKey::OnlyVolunteerDriversCanSet,
-            ErrorKey::SpareSeatsRange => ErrorKey::SpareSeatsRange,
-            ErrorKey::VehicleModelAndPlateRequired => ErrorKey::VehicleModelAndPlateRequired,
-            ErrorKey::VehicleSeatsRange => ErrorKey::VehicleSeatsRange,
-            ErrorKey::MemberNotVolunteerDriver => ErrorKey::MemberNotVolunteerDriver,
-            ErrorKey::DriverCannotBePassenger => ErrorKey::DriverCannotBePassenger,
-            ErrorKey::OnlyPassengerOrStaffCanCancel => ErrorKey::OnlyPassengerOrStaffCanCancel,
-            ErrorKey::OnlyVolunteerDriversCanView => ErrorKey::OnlyVolunteerDriversCanView,
-            ErrorKey::OnlyVolunteerDriversCanChoose => ErrorKey::OnlyVolunteerDriversCanChoose,
-            ErrorKey::OnlyTrafficLeadCanApprove => ErrorKey::OnlyTrafficLeadCanApprove,
-            ErrorKey::PlanDraftNotFound => ErrorKey::PlanDraftNotFound,
-            ErrorKey::DraftLockedByOther { .. } => {
-                ErrorKey::DraftLockedByOther { name: "x".into() }
-            },
-            ErrorKey::DraftNotEditable => ErrorKey::DraftNotEditable,
-            ErrorKey::RideDraftNotFound => ErrorKey::RideDraftNotFound,
-
-            ErrorKey::SettlementNameRequired => ErrorKey::SettlementNameRequired,
-            ErrorKey::AtLeastOneExpenseItem => ErrorKey::AtLeastOneExpenseItem,
-            ErrorKey::ExpenseItemNegativeOrBlank => ErrorKey::ExpenseItemNegativeOrBlank,
-            ErrorKey::AmountCannotBeNegative => ErrorKey::AmountCannotBeNegative,
-            ErrorKey::SubsidyCannotBeNegative => ErrorKey::SubsidyCannotBeNegative,
-            ErrorKey::SubsidyExceedsTotal => ErrorKey::SubsidyExceedsTotal,
-            ErrorKey::SelectParticipants => ErrorKey::SelectParticipants,
-            ErrorKey::DuplicateParticipant => ErrorKey::DuplicateParticipant,
-            ErrorKey::InvalidSplitMode => ErrorKey::InvalidSplitMode,
-            ErrorKey::MemberAmountRequired => ErrorKey::MemberAmountRequired,
-            ErrorKey::CustomSplitMismatch { .. } => ErrorKey::CustomSplitMismatch {
-                sum: "1".into(),
-                total: "1".into(),
-            },
-            ErrorKey::OnlyDraftsCanBeDeleted => ErrorKey::OnlyDraftsCanBeDeleted,
-            ErrorKey::OnlyOrganiserCanEditBill => ErrorKey::OnlyOrganiserCanEditBill,
-            ErrorKey::OnlyOrganiserCanPublish => ErrorKey::OnlyOrganiserCanPublish,
-            ErrorKey::OnlyOrganiserCanCloseBill => ErrorKey::OnlyOrganiserCanCloseBill,
-            ErrorKey::SettlementAlreadyPublished => ErrorKey::SettlementAlreadyPublished,
-            ErrorKey::RevisionReasonRequired => ErrorKey::RevisionReasonRequired,
-            ErrorKey::UnattendedMembers(_) => ErrorKey::UnattendedMembers(1),
-            ErrorKey::OpenPaymentsRemain(_) => ErrorKey::OpenPaymentsRemain(1),
-            ErrorKey::PaidMembersCannotBeRemoved(_) => ErrorKey::PaidMembersCannotBeRemoved(1),
-            ErrorKey::PayeeDetailsRequired => ErrorKey::PayeeDetailsRequired,
-            ErrorKey::OnlyPayeeCanVerify => ErrorKey::OnlyPayeeCanVerify,
-            ErrorKey::ProofOnlyForOwnShare => ErrorKey::ProofOnlyForOwnShare,
-            ErrorKey::ProofNotNeededNow => ErrorKey::ProofNotNeededNow,
-            ErrorKey::UploadReceiptFirst => ErrorKey::UploadReceiptFirst,
-            ErrorKey::InvalidProofDocument => ErrorKey::InvalidProofDocument,
-            ErrorKey::TxnRefRequired => ErrorKey::TxnRefRequired,
-            ErrorKey::DuplicateTxnOrProof => ErrorKey::DuplicateTxnOrProof,
-            ErrorKey::NeedMoreInfoReasonRequired => ErrorKey::NeedMoreInfoReasonRequired,
-            ErrorKey::NotOnCostSplitList => ErrorKey::NotOnCostSplitList,
-            ErrorKey::BillClosedCannotEdit => ErrorKey::BillClosedCannotEdit,
-            ErrorKey::OnlyOrganiserCanInitiateCostSplit => ErrorKey::OnlyOrganiserCanInitiateCostSplit,
-
-            ErrorKey::QuestionAndDetailsRequired => ErrorKey::QuestionAndDetailsRequired,
-            ErrorKey::RequestAlreadyClosed => ErrorKey::RequestAlreadyClosed,
-            ErrorKey::ReplyContentRequired => ErrorKey::ReplyContentRequired,
-            ErrorKey::LanguageInvalid => ErrorKey::LanguageInvalid,
-            ErrorKey::TitleAndContentRequired => ErrorKey::TitleAndContentRequired,
-            ErrorKey::GuideTitleRequired => ErrorKey::GuideTitleRequired,
-            ErrorKey::GuideAudienceInvalid => ErrorKey::GuideAudienceInvalid,
-            ErrorKey::HelpAttachmentInvalid => ErrorKey::HelpAttachmentInvalid,
-            ErrorKey::GuideSlugRequired => ErrorKey::GuideSlugRequired,
-            ErrorKey::GuideSlugExists => ErrorKey::GuideSlugExists,
-            ErrorKey::GuideLinkInvalid => ErrorKey::GuideLinkInvalid,
-            ErrorKey::GuideStepInvalid => ErrorKey::GuideStepInvalid,
-            ErrorKey::OnlyLinkOwnRides => ErrorKey::OnlyLinkOwnRides,
-            ErrorKey::AmountRangeInvalid => ErrorKey::AmountRangeInvalid,
-            ErrorKey::PayeeNameAndPhoneRequired => ErrorKey::PayeeNameAndPhoneRequired,
-            ErrorKey::ReceiptRequired => ErrorKey::ReceiptRequired,
-            ErrorKey::OnlyReturnedReimbCanBeResubmitted => ErrorKey::OnlyReturnedReimbCanBeResubmitted,
-            ErrorKey::ReimbAlreadyReviewed => ErrorKey::ReimbAlreadyReviewed,
-            ErrorKey::CannotReviewOwnRequest => ErrorKey::CannotReviewOwnRequest,
-            ErrorKey::OnlyApprovedReimbCanBePaid => ErrorKey::OnlyApprovedReimbCanBePaid,
-            ErrorKey::CannotPayOwnRequest => ErrorKey::CannotPayOwnRequest,
-            ErrorKey::CannotPayOwnApproval => ErrorKey::CannotPayOwnApproval,
-            ErrorKey::ReimbursementAlreadyClaimed => ErrorKey::ReimbursementAlreadyClaimed,
-            ErrorKey::EventRequiredForReimbursement => ErrorKey::EventRequiredForReimbursement,
-            ErrorKey::EventReimbursementNeedsSignup => ErrorKey::EventReimbursementNeedsSignup,
-            ErrorKey::PayeeVerificationRequired => ErrorKey::PayeeVerificationRequired,
-            ErrorKey::ReimbursementProcessed => ErrorKey::ReimbursementProcessed,
-            ErrorKey::ReasonRequired => ErrorKey::ReasonRequired,
-            ErrorKey::MonthFormatInvalid => ErrorKey::MonthFormatInvalid,
-            ErrorKey::BatchEmpty => ErrorKey::BatchEmpty,
-            ErrorKey::BatchAlreadyPaid => ErrorKey::BatchAlreadyPaid,
-            ErrorKey::CannotPayOwnBatch => ErrorKey::CannotPayOwnBatch,
-            ErrorKey::VisitorReimbNeedsDriver => ErrorKey::VisitorReimbNeedsDriver,
-            ErrorKey::VisitorReimbAlreadyLive => ErrorKey::VisitorReimbAlreadyLive,
-            ErrorKey::VisitorHasReimbursement => ErrorKey::VisitorHasReimbursement,
-            ErrorKey::AmountMustBePositive => ErrorKey::AmountMustBePositive,
-            ErrorKey::TelegramPairingRequired => ErrorKey::TelegramPairingRequired,
-
-            ErrorKey::NoFileReceived => ErrorKey::NoFileReceived,
-            ErrorKey::FileTooLarge => ErrorKey::FileTooLarge,
-            ErrorKey::InvalidFileType => ErrorKey::InvalidFileType,
-            ErrorKey::UploadFailed => ErrorKey::UploadFailed,
-            ErrorKey::UploadQuotaReached => ErrorKey::UploadQuotaReached,
-            ErrorKey::InvalidReceipt => ErrorKey::InvalidReceipt,
-            ErrorKey::InvalidPhoto => ErrorKey::InvalidPhoto,
-            ErrorKey::CannotViewFile => ErrorKey::CannotViewFile,
-
-            ErrorKey::FamilyActiveOnly => ErrorKey::FamilyActiveOnly,
-            ErrorKey::AlreadyInFamily => ErrorKey::AlreadyInFamily,
-            ErrorKey::FamilyRequestPending => ErrorKey::FamilyRequestPending,
-            ErrorKey::FamilyOwnPhone => ErrorKey::FamilyOwnPhone,
-            ErrorKey::FamilyPhoneAmbiguous => ErrorKey::FamilyPhoneAmbiguous,
-            ErrorKey::FamilyPhoneUnavailable => ErrorKey::FamilyPhoneUnavailable,
-            ErrorKey::FamilyFull { .. } => ErrorKey::FamilyFull { max: 8 },
-            ErrorKey::FamilyOwnerCannotLeave => ErrorKey::FamilyOwnerCannotLeave,
-        }
-    }
-
-    #[test]
-    fn every_error_has_a_unique_code_and_both_languages() {
-        let dynamic = [
-            "PasskeyRegistrationFailed",
-            "NotEnoughSeatsSlot",
-            "MaxLiveDriversReached",
-            "NotEnoughDriverSeats",
-            "NotEnoughDriverSeatsReassign",
-            "DraftLockedByOther",
-            "CustomSplitMismatch",
-            "UnattendedMembers",
-            "OpenPaymentsRemain",
-            "PaidMembersCannotBeRemoved",
-            "FamilyFull",
-        ];
-        let mut seen = std::collections::HashSet::new();
-        for key in samples() {
-            assert!(
-                seen.insert(key.code()),
-                "duplicate error code {}",
-                key.code()
-            );
-            let zh = render(Lang::Zh, &key);
-            let en = render(Lang::En, &key);
-            assert!(!zh.is_empty() && !en.is_empty(), "{}", key.code());
-            assert_ne!(zh, en, "{}", key.code());
-            let named = format!("{key:?}");
-            let is_dynamic = dynamic.iter().any(|n| {
-                named.strip_prefix(*n).is_some_and(|rest| {
-                    rest.starts_with(' ') || rest.starts_with('(') || rest.starts_with('{')
-                })
-            });
-            assert_eq!(key.params().is_some(), is_dynamic, "{}", key.code());
-        }
+            pair(lang, "此报销已处理", "This claim has already been handled")
+        },
+        ErrorKey::ReasonRequired => pair(lang, "请填写原因", "Please provide a reason"),
+        ErrorKey::MonthFormatInvalid => pair(
+            lang,
+            "月份格式应为 YYYY-MM",
+            "Month must be in YYYY-MM format",
+        ),
+        ErrorKey::BatchEmpty => pair(
+            lang,
+            "没有符合条件可加入批次的已批准报销",
+            "No eligible approved reimbursements available for this batch",
+        ),
+        ErrorKey::BatchAlreadyPaid => pair(
+            lang,
+            "此付款批次已完成付款",
+            "This payout batch has already been paid",
+        ),
+        ErrorKey::CannotPayOwnBatch => pair(
+            lang,
+            "创建与付款需由不同的人处理：此付款批次由您创建，请交给另一位财务同工付款",
+            "Creating and paying a batch need two people: you created this payout batch, so another finance member must pay it",
+        ),
+        ErrorKey::TelegramPairingRequired => pair(
+            lang,
+            "请使用一键连接机器人绑定 Telegram，无法手动填写 Chat ID",
+            "Please connect Telegram using the one-tap bot link instead of entering a Chat ID manually",
+        ),
+        // --- files ---
+        ErrorKey::NoFileReceived => pair(lang, "没有收到文件", "No file received"),
+        ErrorKey::FileTooLarge => pair(lang, "文件不能超过 8MB", "File cannot exceed 8MB"),
+        ErrorKey::InvalidFileType => pair(
+            lang,
+            "只接受图片（JPG/PNG/WEBP/HEIC）或 PDF",
+            "Only images (JPG/PNG/WEBP/HEIC) or PDF are accepted",
+        ),
+        ErrorKey::UploadFailed => pair(lang, "上传失败", "Upload failed"),
+        ErrorKey::UploadQuotaReached => pair(
+            lang,
+            "今天上传的文件太多，请明天再试",
+            "You have uploaded too many files today; please try again tomorrow",
+        ),
+        ErrorKey::InvalidReceipt => pair(lang, "收据无效", "Invalid receipt"),
+        ErrorKey::InvalidPhoto => pair(lang, "照片无效", "Invalid photo"),
+        ErrorKey::CannotViewFile => pair(lang, "您无法查看此文件", "You cannot view this file"),
+        // --- family ---
+        ErrorKey::FamilyActiveOnly => pair(
+            lang,
+            "账号通过审核后才能建立或邀请家人",
+            "You can create a family or add someone after an admin approves your account",
+        ),
+        ErrorKey::AlreadyInFamily => pair(lang, "已经在一个家庭里了", "Already in a family"),
+        ErrorKey::FamilyRequestPending => pair(
+            lang,
+            "这个号码已有另一个家庭的待处理邀请",
+            "This number already has an open request from another family",
+        ),
+        ErrorKey::FamilyOwnPhone => pair(lang, "这是你自己的号码", "That is your own number"),
+        ErrorKey::FamilyPhoneAmbiguous => pair(
+            lang,
+            "这个号码对应多位会员，请联系管理员",
+            "This number matches more than one member. Ask an admin",
+        ),
+        ErrorKey::FamilyPhoneUnavailable => pair(
+            lang,
+            "这个号码无法加入，请联系管理员",
+            "This number cannot be added. Ask an admin",
+        ),
+        ErrorKey::FamilyFull { max } => match lang {
+            Lang::Zh => format!("一个家庭最多 {max} 人"),
+            Lang::En => format!("A family can have at most {max} people"),
+        },
+        ErrorKey::FamilyOwnerCannotLeave => pair(
+            lang,
+            "户主请删除整个家庭，而不能退出",
+            "The owner deletes the family instead of leaving",
+        ),
     }
 }

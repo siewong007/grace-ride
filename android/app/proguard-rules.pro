@@ -12,9 +12,10 @@
 -keepclassmembers class org.pjstatecm.graceride.** { *** Companion; }
 -keepclasseswithmembers class org.pjstatecm.graceride.** { kotlinx.serialization.KSerializer serializer(...); }
 
-# Preserve Navigation Compose @Serializable AppRoute names so KClass.qualifiedName matches SerialDescriptor.serialName
--keep class org.pjstatecm.graceride.ui.AppRoute { *; }
--keep class org.pjstatecm.graceride.ui.AppRoute$* { *; }
+# Thin native WebView JS bridge
+-keepclassmembers class org.pjstatecm.graceride.ui.shell.GraceRideNativeBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # Keep all @Serializable models, data objects (INSTANCE), fields, and synthetic constructors
 -keepnames @kotlinx.serialization.Serializable class org.pjstatecm.graceride.**

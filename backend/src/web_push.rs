@@ -10,12 +10,12 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ring::{
     aead::{self, LessSafeKey, UnboundKey},
     agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256},
+    digest::{Context, SHA256},
     hkdf::{KeyType, Salt, HKDF_SHA256},
     rand::{SecureRandom, SystemRandom},
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
 };
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use url::Url;
 
@@ -174,11 +174,15 @@ pub fn cached_vapid_signer(pub_k: &str, priv_k: &str) -> Option<Arc<VapidSigner>
     if pub_t.is_empty() || priv_t.is_empty() {
         return None;
     }
-    let mut hasher = Sha256::new();
+    let mut hasher = Context::new(&SHA256);
     hasher.update(pub_t.as_bytes());
     hasher.update(b"|");
     hasher.update(priv_t.as_bytes());
-    let key: [u8; 32] = hasher.finalize().into();
+    let key: [u8; 32] = hasher
+        .finish()
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 output is 32 bytes");
 
     let cache = SIGNER_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Ok(guard) = cache.read() {

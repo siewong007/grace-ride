@@ -76,6 +76,8 @@ class LiveTripLocationService : Service() {
     private var latestRoute: TripRouteDto? = null
     @Volatile
     private var lastNotifBody: String? = null
+    @Volatile
+    private var cachedHideLockDetails: Boolean = false
     private val autoArrivalHitCounts = ConcurrentHashMap<Long, Int>()
     private val autoArrivedRideIds = ConcurrentHashMap.newKeySet<Long>()
     private val sessionGen = AtomicLong(0L)
@@ -172,7 +174,7 @@ class LiveTripLocationService : Service() {
     private fun buildForegroundNotification(route: TripRouteDto? = null): Pair<Notification, String> {
         val app = applicationContext as? GraceRideApp
         val lang = app?.container?.lang
-        val hideLockDetails = app?.container?.secureStore?.getString("notif_hide_lock_details") == "1"
+        val hideLockDetails = cachedHideLockDetails
         val ctx = NotificationHelper.localizedContext(this, lang)
         NotificationHelper.ensureChannels(this, lang)
         val body = when {
@@ -252,6 +254,7 @@ class LiveTripLocationService : Service() {
             return
         }
         verifyAndWatchJob = scope.launch {
+            cachedHideLockDetails = app.container.secureStore.getString("notif_hide_lock_details") == "1"
             val route = runSuspendCatching { app.container.rides.driverRoute().route }.getOrNull()
             if (sessionGen.get() != myGen || stopping.get()) return@launch
             latestRoute = route
@@ -488,7 +491,6 @@ class LiveTripLocationService : Service() {
         pushJob?.cancel()
         locationManager?.let { lm -> runCatching { lm.removeUpdates(listener) } }
         latestRoute = null
-        lastNotifBody = null
         lastNotifBody = null
         autoArrivalHitCounts.clear()
         autoArrivedRideIds.clear()

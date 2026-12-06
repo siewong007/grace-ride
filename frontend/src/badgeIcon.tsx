@@ -127,6 +127,7 @@ export function BadgeIcon({
         height={size}
         className={cls}
         aria-hidden="true"
+        loading="lazy"
         decoding="async"
       />
     );

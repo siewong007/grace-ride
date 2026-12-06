@@ -946,41 +946,44 @@ pub async fn request_erasure(
 
     let out_jar = if deactivate {
         let mut tx = st.db.begin().await?;
-        let caller_row: Option<(String, String)> =
-            sqlx::query_as("SELECT roles, status FROM users WHERE id = $1 FOR UPDATE")
-                .bind(u.id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((caller_roles_raw, _caller_status)) = caller_row else {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_roles_mutation', 0))",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let caller_roles_raw: Option<String> = sqlx::query_scalar(
+            "SELECT roles FROM users WHERE id = $1 AND status = 'active' FOR UPDATE",
+        )
+        .bind(u.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(caller_roles_raw) = caller_roles_raw else {
             return Err(not_found(u.lang));
         };
         let caller_roles = perms::parse_roles(&caller_roles_raw);
         let caller_perms = perms::for_roles(&mut *tx, &caller_roles).await?;
-        let caller_is_admin = caller_perms.has(Page::AdminMembers, Act::Update)
-            || caller_perms.has(Page::AdminRoles, Act::Update)
-            || caller_roles.iter().any(|r| r == perms::SUPERADMIN_ROLE);
+        let caller_is_superadmin = perms::is_superadmin(&caller_roles);
+        let caller_has_role_admin = caller_perms.has(Page::AdminRoles, Act::Update);
+        let caller_has_member_admin = caller_perms.has(Page::AdminMembers, Act::Update);
 
-        if caller_is_admin {
-            let other_active: Vec<(i64, String)> = sqlx::query_as(
-                "SELECT id, roles FROM users WHERE id <> $1 AND status = 'active' FOR UPDATE",
-            )
-            .bind(u.id)
-            .fetch_all(&mut *tx)
-            .await?;
-            let mut has_other_admin = false;
-            for (_, raw_roles) in other_active {
-                let parsed = perms::parse_roles(&raw_roles);
-                if parsed.iter().any(|r| r == perms::SUPERADMIN_ROLE) {
-                    has_other_admin = true;
-                    break;
-                }
-                let p = perms::for_roles(&mut *tx, &parsed).await?;
-                if p.has(Page::AdminMembers, Act::Update) || p.has(Page::AdminRoles, Act::Update) {
-                    has_other_admin = true;
-                    break;
-                }
-            }
-            if !has_other_admin {
+        if caller_is_superadmin || caller_has_role_admin || caller_has_member_admin {
+            let super_cond = perms::sql_has_role("ou", perms::SUPERADMIN_ROLE);
+            let role_adm_cond = perms::sql_holds("ou", perms::Perm(Page::AdminRoles, Act::Update));
+            let mem_adm_cond = perms::sql_holds("ou", perms::Perm(Page::AdminMembers, Act::Update));
+            let (has_other_superadmin, has_other_role_admin, has_other_any_admin): (bool, bool, bool) =
+                sqlx::query_as(crate::dyn_sql!(
+                    "SELECT
+                        EXISTS (SELECT 1 FROM users ou WHERE ou.id <> $1 AND {super_cond}),
+                        EXISTS (SELECT 1 FROM users ou WHERE ou.id <> $1 AND ({super_cond} OR {role_adm_cond})),
+                        EXISTS (SELECT 1 FROM users ou WHERE ou.id <> $1 AND ({super_cond} OR {role_adm_cond} OR {mem_adm_cond}))"
+                ))
+                .bind(u.id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if (caller_is_superadmin && !has_other_superadmin)
+                || (caller_has_role_admin && !has_other_role_admin)
+                || ((caller_has_member_admin || caller_has_role_admin) && !has_other_any_admin)
+            {
                 return Err(conflict(u.lang, ErrorKey::LastActiveAdmin));
             }
         }
@@ -993,10 +996,18 @@ pub async fn request_erasure(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "UPDATE invites SET expires_at = $2 WHERE kind = 'recovery' AND user_id = $1 AND used_at IS NULL",
+        )
+        .bind(u.id)
+        .bind(crate::util::minutes_ago(1))
+        .execute(&mut *tx)
+        .await?;
         for q in [
             "DELETE FROM sessions WHERE user_id = $1",
             "DELETE FROM auth_challenges WHERE user_id = $1",
             "DELETE FROM password_reset_tokens WHERE user_id = $1",
+            "DELETE FROM passkey_resets WHERE user_id = $1",
             "DELETE FROM oauth_states WHERE user_id = $1",
             "DELETE FROM telegram_link_tokens WHERE user_id = $1",
             "DELETE FROM push_subscriptions WHERE user_id = $1",
@@ -1026,6 +1037,7 @@ pub async fn request_erasure(
         .await?;
 
         tx.commit().await?;
+        st.session_cache.invalidate_user(u.id);
         crate::stream::revoke_user(u.id);
 
         jar.remove(Cookie::build(SESSION_COOKIE).path("/").build())

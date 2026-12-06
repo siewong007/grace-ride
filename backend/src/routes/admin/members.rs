@@ -587,6 +587,8 @@ pub(super) async fn update_user(
         was_priv
     };
     if roles_changed && now_priv && !was_priv {
+        let now_ts = now();
+        let cutoff = crate::util::in_hours(-72);
         let recently_recovered_by_caller: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM invites
              WHERE kind = 'recovery'
@@ -596,12 +598,22 @@ pub(super) async fn update_user(
                    (used_at IS NULL AND expires_at > $3)
                    OR used_at >= $4
                )
+             UNION ALL
+             SELECT user_id FROM passkey_resets
+             WHERE user_id = $1
+               AND (requested_by = $2 OR approved_by = $2)
+               AND expires_at > $3
+             UNION ALL
+             SELECT id FROM passkey_reset_history
+             WHERE user_id = $1
+               AND actor_id = $2
+               AND completed_at >= $4
              LIMIT 1",
         )
         .bind(id)
         .bind(u.id)
-        .bind(now())
-        .bind(crate::util::in_hours(-72))
+        .bind(&now_ts)
+        .bind(&cutoff)
         .fetch_optional(&mut *tx)
         .await?;
         if recently_recovered_by_caller.is_some() {
@@ -683,6 +695,14 @@ pub(super) async fn update_user(
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM mobile_push_tokens WHERE user_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM passkey_resets WHERE user_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE plan_visitors SET driver_id=NULL WHERE driver_id=$1")
             .bind(id)
             .execute(&mut *tx)
             .await?;

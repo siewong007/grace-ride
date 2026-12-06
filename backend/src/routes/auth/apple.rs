@@ -13,11 +13,13 @@ use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::google::add_google_totp_cookie;
 use super::{create_session, visitor_lang};
+use crate::auth::hash_token;
 use crate::error::{bad, forbidden, AppResult};
 use crate::i18n::ErrorKey;
 use crate::state::AppState;
-use crate::util::{audit, now};
+use crate::util::{audit, minutes_ago, now, random_token};
 
 const APPLE_ISSUER: &str = "https://appleid.apple.com";
 const APPLE_JWKS_URL: &str = "https://appleid.apple.com/auth/keys";
@@ -49,12 +51,14 @@ struct AppleClaims {
     exp: u64,
     email: Option<String>,
     email_verified: Option<Value>,
+    nonce: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct AppleNativeReq {
     pub(super) id_token: String,
     pub(super) name: Option<String>,
+    pub(super) nonce: Option<String>,
 }
 
 static JWKS_CACHE: OnceLock<RwLock<Option<(u64, Vec<AppleJwk>)>>> = OnceLock::new();
@@ -83,10 +87,15 @@ async fn load_apple_jwks() -> Result<Vec<AppleJwk>, String> {
             }
         }
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    static JWKS_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = JWKS_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .use_rustls_tls()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .expect("HTTP client build failed")
+    });
     let url = std::env::var("APPLE_JWKS_URL").unwrap_or_else(|_| APPLE_JWKS_URL.to_string());
     let doc: AppleJwksDoc = client
         .get(&url)
@@ -112,7 +121,33 @@ fn is_claim_true(v: Option<&Value>) -> bool {
     }
 }
 
-async fn verify_apple_id_token(token: &str, client_id: &str) -> Result<AppleClaims, String> {
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn nonce_matches(expected_raw: &str, claim_nonce: &str) -> bool {
+    let raw = expected_raw.trim();
+    let got = claim_nonce.trim();
+    if raw.is_empty() || got.is_empty() {
+        return false;
+    }
+    let hashed = hex::encode(crate::util::sha256(raw.as_bytes()));
+    let got_lower = got.to_ascii_lowercase();
+    ct_eq(raw.as_bytes(), got.as_bytes()) || ct_eq(hashed.as_bytes(), got_lower.as_bytes())
+}
+
+async fn verify_apple_id_token(
+    token: &str,
+    client_id: &str,
+    expected_nonce: Option<&str>,
+) -> Result<AppleClaims, String> {
     let mut parts = token.trim().split('.');
     let (Some(h_b64), Some(p_b64), Some(s_b64), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -158,6 +193,12 @@ async fn verify_apple_id_token(token: &str, client_id: &str) -> Result<AppleClai
     if claims.exp <= unix_secs() {
         return Err("token expired".into());
     }
+    if let Some(raw_nonce) = expected_nonce.map(str::trim).filter(|n| !n.is_empty()) {
+        let claim_nonce = claims.nonce.as_deref().unwrap_or("");
+        if !nonce_matches(raw_nonce, claim_nonce) {
+            return Err("nonce mismatch".into());
+        }
+    }
     Ok(claims)
 }
 
@@ -180,7 +221,7 @@ pub(super) async fn apple_native(
         return Err(bad(lang, ErrorKey::InvalidAction));
     };
     let _ = &req.name;
-    let claims = verify_apple_id_token(&req.id_token, &client_id)
+    let claims = verify_apple_id_token(&req.id_token, &client_id, req.nonce.as_deref())
         .await
         .map_err(|e| {
             tracing::warn!("apple id token verification failed: {e}");
@@ -188,14 +229,38 @@ pub(super) async fn apple_native(
         })?;
 
     // Look up already-linked Apple account first, then verified email match for existing member.
+    let sub = claims.sub.trim();
     let existing_uid: Option<i64> = sqlx::query_scalar(
         "SELECT user_id FROM oauth_accounts WHERE provider='apple' AND provider_user_id=$1",
     )
-    .bind(claims.sub.trim())
+    .bind(sub)
     .fetch_optional(&st.db)
     .await?;
 
     let uid = if let Some(uid) = existing_uid {
+        let user_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
+            .bind(uid)
+            .fetch_one(&st.db)
+            .await?;
+        if let Some(claimed_email) = claims
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty() && is_claim_true(claims.email_verified.as_ref()))
+        {
+            if !user_email.eq_ignore_ascii_case(claimed_email) {
+                audit(
+                    &st.db,
+                    None,
+                    "login.failed",
+                    "user",
+                    Some(uid),
+                    "apple email mismatch",
+                )
+                .await;
+                return Err(forbidden(lang, ErrorKey::GoogleEmailMismatch));
+            }
+        }
         uid
     } else {
         let email = claims
@@ -212,17 +277,29 @@ pub(super) async fn apple_native(
         let Some(uid) = user_id else {
             return Err(forbidden(lang, ErrorKey::GoogleNotMember));
         };
-        sqlx::query(
-            "INSERT INTO oauth_accounts (user_id, provider, provider_user_id, email, created_at)
-             VALUES ($1, 'apple', $2, $3, $4)
-             ON CONFLICT (provider, provider_user_id) DO NOTHING",
+        let existing_sub: Option<String> = sqlx::query_scalar(
+            "SELECT provider_user_id FROM oauth_accounts WHERE user_id=$1 AND provider='apple'",
         )
         .bind(uid)
-        .bind(claims.sub.trim())
-        .bind(email.to_ascii_lowercase())
-        .bind(now())
-        .execute(&st.db)
+        .fetch_optional(&st.db)
         .await?;
+        if let Some(bound_sub) = existing_sub {
+            if bound_sub != sub {
+                return Err(forbidden(lang, ErrorKey::GoogleEmailMismatch));
+            }
+        } else {
+            sqlx::query(
+                "INSERT INTO oauth_accounts (user_id, provider, provider_user_id, email, created_at)
+                 VALUES ($1, 'apple', $2, $3, $4)
+                 ON CONFLICT (provider, provider_user_id) DO NOTHING",
+            )
+            .bind(uid)
+            .bind(sub)
+            .bind(email.to_ascii_lowercase())
+            .bind(now())
+            .execute(&st.db)
+            .await?;
+        }
         uid
     };
 
@@ -235,13 +312,59 @@ pub(super) async fn apple_native(
         return Err(forbidden(lang, ErrorKey::AuthDisabled));
     }
 
+    if totp_enabled == 1 {
+        let raw_challenge = random_token(48);
+        let state_json = json!({
+            "redirect": "/",
+            "attempts": 0,
+            "provider": "apple",
+        })
+        .to_string();
+        let mut tx = st.db.begin().await?;
+        sqlx::query(
+            "DELETE FROM auth_challenges WHERE (user_id = $1 AND kind = 'google_totp') OR created_at < $2",
+        )
+        .bind(uid)
+        .bind(minutes_ago(10))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO auth_challenges (id, user_id, kind, state, created_at)
+             VALUES ($1, $2, 'google_totp', $3, $4)",
+        )
+        .bind(hash_token(&raw_challenge))
+        .bind(uid)
+        .bind(state_json)
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let jar = add_google_totp_cookie(jar, st.cfg.secure_cookies(), raw_challenge);
+        audit(
+            &st.db,
+            Some(uid),
+            "auth.apple.totp_required",
+            "user",
+            Some(uid),
+            "",
+        )
+        .await;
+        return Ok((
+            jar,
+            Json(json!({
+                "ok": false,
+                "requires_totp": true,
+            })),
+        ));
+    }
+
     let jar = create_session(&st, jar, uid, false).await?;
     audit(&st.db, Some(uid), "auth.apple", "user", Some(uid), "").await;
     Ok((
         jar,
         Json(json!({
             "ok": true,
-            "requires_totp": totp_enabled == 1,
+            "requires_totp": false,
         })),
     ))
 }

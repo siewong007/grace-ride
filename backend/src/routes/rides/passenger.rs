@@ -233,7 +233,7 @@ pub(super) async fn create_ride(
             .execute(&mut *tx)
             .await?;
         let (dup,): (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM rides WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=$3 AND rider_name=$4 AND leg=$5
+            "SELECT COUNT(*) FROM rides WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=$3 AND LOWER(BTRIM(rider_name)) = LOWER(BTRIM($4)) AND leg=$5
              AND status IN ('pending_driver','pending_passenger','pending_approval','pending_driver_confirm','confirmed','in_progress')",
         )
         .bind(eid)
@@ -248,7 +248,7 @@ pub(super) async fn create_ride(
         }
         if ret_at.is_some() {
             let (dup_ret,): (i64,) = sqlx::query_as(
-                "SELECT COUNT(*) FROM rides WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=$3 AND rider_name=$4 AND leg='return'
+                "SELECT COUNT(*) FROM rides WHERE event_id=$1 AND passenger_id=$2 AND is_proxy=$3 AND LOWER(BTRIM(rider_name)) = LOWER(BTRIM($4)) AND leg='return'
                  AND status IN ('pending_driver','pending_passenger','pending_approval','pending_driver_confirm','confirmed','in_progress')",
             )
             .bind(eid)

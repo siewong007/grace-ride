@@ -20,7 +20,7 @@ use crate::i18n::ErrorKey;
 use crate::notifications::{notify_batch, BatchNotifItem, NotifMeta};
 use crate::perms::{Act, Page};
 use crate::state::AppState;
-use crate::util::{audit, escape_csv_cell, fmt_rm, minutes_ago, notify, now, require};
+use crate::util::{audit, escape_csv_cell, fmt_rm, minutes_ago, now, require};
 
 pub(super) async fn create(
     State(st): State<AppState>,
@@ -513,6 +513,7 @@ pub(super) async fn publish(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    let mut share_notifs = Vec::new();
     for (uid, amt) in shares {
         if uid != u.id && amt > 0 {
             let due_zh = s
@@ -525,30 +526,34 @@ pub(super) async fn publish(
                 .as_deref()
                 .map(|d| format!(" · due by {d}"))
                 .unwrap_or_default();
-            notify(
-                &st.db,
-                uid,
-                ("费用分摊通知", "Cost split issued"),
-                (
-                    &format!(
-                        "{} · 应付 {} · 付给 {}{}",
-                        s.title,
-                        fmt_rm(amt),
-                        s.payee_name,
-                        due_zh
-                    ),
-                    &format!(
-                        "{} · You owe {} · Pay to {}{}",
-                        s.title,
-                        fmt_rm(amt),
-                        s.payee_name,
-                        due_en
-                    ),
+            let link = "/costs".to_string();
+            let title_en = "Cost split issued";
+            let meta = crate::notifications::infer_meta(&link, title_en);
+            share_notifs.push(crate::notifications::BatchNotifItem {
+                user_id: uid,
+                title_zh: "费用分摊通知".into(),
+                title_en: title_en.into(),
+                body_zh: format!(
+                    "{} · 应付 {} · 付给 {}{}",
+                    s.title,
+                    fmt_rm(amt),
+                    s.payee_name,
+                    due_zh
                 ),
-                "/costs",
-            )
-            .await;
+                body_en: format!(
+                    "{} · You owe {} · Pay to {}{}",
+                    s.title,
+                    fmt_rm(amt),
+                    s.payee_name,
+                    due_en
+                ),
+                link,
+                meta,
+            });
         }
+    }
+    if !share_notifs.is_empty() {
+        crate::notifications::notify_batch(&st.db, share_notifs).await;
     }
     audit(
         &st.db,

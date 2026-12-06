@@ -283,7 +283,7 @@ class LoginViewModel(
                     )
                     return@launch
                 }
-                container.publicFlow.recoveryRequest(
+                container.auth.recoveryRequest(
                     email = email,
                     reason = _state.value.recoveryReason.trim(),
                     turnstileToken = turnstileToken,

@@ -25,6 +25,14 @@ macro_rules! dyn_sql {
     };
 }
 
+/// SHA-256 digest helper backed by `ring::digest::SHA256`.
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 output is 32 bytes")
+}
+
 /// The zone every stored time is written in when nothing else is configured.
 pub const DEFAULT_TIMEZONE: Tz = chrono_tz::Asia::Kuala_Lumpur;
 
@@ -166,11 +174,12 @@ pub fn norm_dt(s: &str) -> Option<String> {
 }
 
 /// Inclusive SARGable text bounds (`[at - margin_mins, at + margin_mins]`) for `pickup_at`.
+/// Lower bound uses 16-char minute precision so 16-char `norm_dt` values on the boundary satisfy `>=`.
 pub fn pickup_window_bounds(at: &str, margin_mins: i64) -> Option<(String, String)> {
     parse_dt(at).map(|d| {
         let delta = Duration::minutes(margin_mins);
         (
-            (d - delta).format("%Y-%m-%dT%H:%M:%S").to_string(),
+            (d - delta).format("%Y-%m-%dT%H:%M").to_string(),
             (d + delta).format("%Y-%m-%dT%H:%M:%S").to_string(),
         )
     })
@@ -301,10 +310,11 @@ pub async fn notify_trip(db: &PgPool, trip_id: i64) {
 /// Sanitize a single CSV cell against spreadsheet formula injection (`=`, `+`, `-`, `@`, `|`, `%`,
 /// `\t`, `\r`, or leading C0 control/BOM characters) and apply RFC 4180 quoting.
 pub fn escape_csv_cell(s: &str) -> String {
-    let starts_ctrl = s
+    let no_spaces = s.trim_start_matches([' ', '\u{FEFF}']);
+    let starts_ctrl = no_spaces
         .chars()
         .next()
-        .is_some_and(|c| c == '\t' || c == '\r' || c.is_control() || c == '\u{FEFF}');
+        .is_some_and(|c| c == '\t' || c == '\r' || c.is_control());
     let trimmed =
         s.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || c == '\u{FEFF}');
     let sanitized = if starts_ctrl || trimmed.starts_with(['=', '+', '-', '@', '|', '%']) {
@@ -334,6 +344,7 @@ pub async fn notify_many(
 }
 
 static ALERT_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+static SHARED_HTTP_10S: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn alert_client() -> &'static reqwest::Client {
     ALERT_HTTP.get_or_init(|| {
@@ -343,6 +354,20 @@ pub fn alert_client() -> &'static reqwest::Client {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .expect("HTTP client build failed")
+    })
+}
+
+/// Shared 10s-timeout no-redirect rustls HTTP client for push/diagnostics/CRL tasks.
+pub fn shared_http_10s_client() -> &'static reqwest::Client {
+    SHARED_HTTP_10S.get_or_init(|| {
+        reqwest::Client::builder()
+            .use_rustls_tls()
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(10))
             .build()
             .expect("HTTP client build failed")
     })
@@ -428,19 +453,25 @@ pub async fn validate_webhook_target(raw: &str, dev_mode: bool) -> bool {
     validate_http_target(raw, 500, dev_mode).await
 }
 
+/// Syntactic push host allowlist check without DNS lookup; paired with `build_pinned_client_with_url`.
+pub fn is_allowed_push_endpoint_url(raw: &str, dev_mode: bool) -> bool {
+    if dev_mode {
+        return true;
+    }
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    let Some(url::Host::Domain(domain)) = parsed.host() else {
+        return false;
+    };
+    is_allowed_push_host(domain)
+}
+
 /// Validates a browser Web Push subscription endpoint against SSRF targets and,
 /// outside `DEV_MODE`, restricts destinations to known Web Push service domains.
 pub async fn validate_push_endpoint(raw: &str, dev_mode: bool) -> bool {
-    if !dev_mode {
-        let Ok(parsed) = url::Url::parse(raw.trim()) else {
-            return false;
-        };
-        let Some(url::Host::Domain(domain)) = parsed.host() else {
-            return false;
-        };
-        if !is_allowed_push_host(domain) {
-            return false;
-        }
+    if !is_allowed_push_endpoint_url(raw, dev_mode) {
+        return false;
     }
     validate_http_target(raw, 1000, dev_mode).await
 }

@@ -7,7 +7,7 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
-  - package-ecosystem: npm
+  - package-ecosystem: bun
     directory: /frontend
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
@@ -46,10 +46,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
-  - package-ecosystem: bundler
-    directory: /ios
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 3
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+  # PAUSED: iOS development is paused (see docs/IOS.md). Uncomment when resuming iOS.
+  # - package-ecosystem: bundler
+  #   directory: /ios
+  #   schedule: { interval: weekly }
+  #   open-pull-requests-limit: 3
+  #   groups:
+  #     minor-and-patch:
+  #       update-types: [minor, patch]

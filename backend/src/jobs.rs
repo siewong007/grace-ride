@@ -74,20 +74,11 @@ pub fn spawn_with_shutdown(
     let scheduler = tokio::spawn(async move {
         if !cfg.dev_mode {
             tokio::spawn(async move {
-                if let Ok(client) = reqwest::Client::builder()
-                    .use_rustls_tls()
-                    .min_tls_version(reqwest::tls::Version::TLS_1_2)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .connect_timeout(Duration::from_secs(5))
-                    .timeout(Duration::from_secs(10))
-                    .build()
+                let client = crate::util::shared_http_10s_client();
+                if let Err(e) =
+                    crate::attestation::refresh_google_attestation_revocation_list(client).await
                 {
-                    if let Err(e) =
-                        crate::attestation::refresh_google_attestation_revocation_list(&client)
-                            .await
-                    {
-                        tracing::warn!("initial Google attestation CRL refresh failed: {e}");
-                    }
+                    tracing::warn!("initial Google attestation CRL refresh failed: {e}");
                 }
             });
         }
@@ -116,20 +107,11 @@ pub fn spawn_with_shutdown(
             if last_housekeeping.is_none_or(|t| t.elapsed() >= every) {
                 last_housekeeping = Some(Instant::now());
                 if !cfg.dev_mode {
-                    if let Ok(client) = reqwest::Client::builder()
-                        .use_rustls_tls()
-                        .min_tls_version(reqwest::tls::Version::TLS_1_2)
-                        .redirect(reqwest::redirect::Policy::none())
-                        .connect_timeout(Duration::from_secs(5))
-                        .timeout(Duration::from_secs(10))
-                        .build()
+                    let client = crate::util::shared_http_10s_client();
+                    if let Err(e) =
+                        crate::attestation::refresh_google_attestation_revocation_list(client).await
                     {
-                        if let Err(e) =
-                            crate::attestation::refresh_google_attestation_revocation_list(&client)
-                                .await
-                        {
-                            tracing::warn!("Google attestation CRL refresh failed: {e}");
-                        }
+                        tracing::warn!("scheduled Google attestation CRL refresh failed: {e}");
                     }
                 }
                 if let Err(e) = housekeeping(&db, &cfg).await {
@@ -416,7 +398,7 @@ async fn event_reminders(db: &PgPool) -> anyhow::Result<()> {
          RETURNING id, title, starts_at, location",
     )
     .bind(ts_in(24 * 60))
-    .bind(ts_in(0))
+    .bind(&ts_in(0)[..16])
     .fetch_all(db)
     .await?;
     if !due.is_empty() {
@@ -619,7 +601,7 @@ async fn escalate_unmatched(db: &PgPool) -> anyhow::Result<()> {
          LEFT JOIN events e ON e.id = due.event_id",
     )
     .bind(ts_in(12 * 60))
-    .bind(ts_in(0))
+    .bind(&ts_in(0)[..16])
     .bind(now())
     .fetch_all(db)
     .await?;

@@ -16,7 +16,7 @@ use crate::error::{bad, conflict, forbidden, not_found, AppResult};
 use crate::i18n::ErrorKey;
 use crate::perms::{Act, Page};
 use crate::state::AppState;
-use crate::util::{audit, fmt_rm, notify, notify_perm, now};
+use crate::util::{audit, fmt_rm, notify_perm, now};
 
 use super::can_manage;
 
@@ -66,7 +66,7 @@ async fn check_post_event_auth(
     st: &AppState,
     u: &CurrentUser,
     event_id: i64,
-) -> AppResult<(i64, String, Option<i64>, bool)> {
+) -> AppResult<(i64, String, Option<i64>, bool, String)> {
     if !st
         .codes
         .is_feature_enabled("feature.post_event_reimb", &u.group_scope)
@@ -74,13 +74,13 @@ async fn check_post_event_auth(
     {
         return Err(forbidden(u.lang, ErrorKey::FeatureDisabled));
     }
-    let row: Option<(i64, String, Option<i64>, String, i64)> = sqlx::query_as(
-        "SELECT created_by, title, area_id, status, mileage_claimable FROM events WHERE id = $1",
+    let row: Option<(i64, String, Option<i64>, String, i64, String)> = sqlx::query_as(
+        "SELECT created_by, title, area_id, status, mileage_claimable, starts_at FROM events WHERE id = $1",
     )
     .bind(event_id)
     .fetch_optional(&st.db)
     .await?;
-    let (created_by, title, area_id, status, mileage_claimable) =
+    let (created_by, title, area_id, status, mileage_claimable, starts_at) =
         row.ok_or_else(|| not_found(u.lang))?;
 
     let allowed = can_manage(u, created_by, Act::Update)
@@ -95,7 +95,13 @@ async fn check_post_event_auth(
         return Err(bad(u.lang, ErrorKey::EventNotOpen));
     }
 
-    Ok((created_by, title, area_id, mileage_claimable == 1))
+    Ok((
+        created_by,
+        title,
+        area_id,
+        mileage_claimable == 1,
+        starts_at,
+    ))
 }
 
 pub(super) async fn get_post_event_drivers(
@@ -103,15 +109,23 @@ pub(super) async fn get_post_event_drivers(
     u: CurrentUser,
     Path(event_id): Path<i64>,
 ) -> AppResult<Json<PostEventDriversResponse>> {
-    let (created_by, event_title, event_area_id, mileage_claimable) =
+    let (created_by, event_title, event_area_id, mileage_claimable, event_starts_at) =
         check_post_event_auth(&st, &u, event_id).await?;
+    let event_date = event_starts_at.get(..10).unwrap_or("");
     let show_phone = u.can(Page::AdminMembers, Act::View)
         || (u.can(Page::AdminRides, Act::View) && (u.traffic_is_global() || created_by == u.id));
 
-    // 1. Fetch available active areas with fares relative to event area
+    // 1. Fetch available active areas with effective-dated fares relative to event area
     let areas_with_fares: Vec<(i64, String, Option<i64>)> = if let Some(ea_id) = event_area_id {
         sqlx::query_as(
-            "SELECT a.id, a.name, f.amount_cents
+            "SELECT a.id, a.name,
+                    COALESCE(
+                        (SELECT h.amount_cents FROM area_fare_history h
+                         WHERE h.area_a_id = LEAST($1, a.id) AND h.area_b_id = GREATEST($1, a.id)
+                           AND $2 ~ '^\\d{4}-\\d{2}-\\d{2}$' AND h.valid_period @> $2::date
+                         ORDER BY lower(h.valid_period) DESC LIMIT 1),
+                        f.amount_cents
+                    )
              FROM areas a
              LEFT JOIN area_fares f ON (
                  (f.area_a_id = LEAST($1, a.id) AND f.area_b_id = GREATEST($1, a.id))
@@ -120,6 +134,7 @@ pub(super) async fn get_post_event_drivers(
              ORDER BY a.name",
         )
         .bind(ea_id)
+        .bind(event_date)
         .fetch_all(&st.db)
         .await?
     } else {
@@ -206,7 +221,15 @@ pub(super) async fn get_post_event_drivers(
             .collect();
 
         let area_rows: Vec<(i64, i64, String, Option<i64>)> = sqlx::query_as(
-            "SELECT DISTINCT ON (da.user_id) da.user_id, a.id, a.name, f.amount_cents
+            "SELECT DISTINCT ON (da.user_id) da.user_id, a.id, a.name,
+                    COALESCE(
+                        (SELECT h.amount_cents FROM area_fare_history h
+                         WHERE $1::BIGINT IS NOT NULL
+                           AND h.area_a_id = LEAST($1, a.id) AND h.area_b_id = GREATEST($1, a.id)
+                           AND $3 ~ '^\\d{4}-\\d{2}-\\d{2}$' AND h.valid_period @> $3::date
+                         ORDER BY lower(h.valid_period) DESC LIMIT 1),
+                        f.amount_cents
+                    )
              FROM driver_areas da
              JOIN areas a ON a.id = da.area_id
              LEFT JOIN area_fares f ON $1::BIGINT IS NOT NULL
@@ -217,6 +240,7 @@ pub(super) async fn get_post_event_drivers(
         )
         .bind(event_area_id)
         .bind(&sorted_driver_ids)
+        .bind(event_date)
         .fetch_all(&st.db)
         .await?;
         let mut area_map: HashMap<i64, AreaFareOption> = HashMap::with_capacity(area_rows.len());
@@ -362,8 +386,9 @@ pub(super) async fn create_post_event_reimbursements(
     Path(event_id): Path<i64>,
     Json(req): Json<PostEventReimbursementsIn>,
 ) -> AppResult<Json<Value>> {
-    let (_created_by, event_title, event_area_id, mileage_claimable) =
+    let (_created_by, event_title, event_area_id, mileage_claimable, event_starts_at) =
         check_post_event_auth(&st, &u, event_id).await?;
+    let event_date = event_starts_at.get(..10).unwrap_or("");
     if !mileage_claimable {
         return Err(bad(u.lang, ErrorKey::EventMileageNotClaimable));
     }
@@ -415,6 +440,20 @@ pub(super) async fn create_post_event_reimbursements(
         .await?;
     }
 
+    let max_raw: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(
+            (SELECT value FROM system_settings WHERE key = 'max_reimbursement_cents'),
+            (SELECT default_value FROM setting_definitions WHERE key = 'max_reimbursement_cents'),
+            '50000'
+        )",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let max_cents = max_raw
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .map(|n| n.clamp(1_000, 500_000))
+        .unwrap_or(50_000);
+
     let timestamp = now();
     let mut created_ids: Vec<(i64, i64, i64, bool, bool)> = Vec::new();
     let mut total_cents: i64 = 0;
@@ -424,7 +463,7 @@ pub(super) async fn create_post_event_reimbursements(
     let mut pending_cents: i64 = 0;
 
     for claim in &req.claims {
-        if claim.amount_cents <= 0 || claim.amount_cents > 50_000 {
+        if claim.amount_cents <= 0 || claim.amount_cents > max_cents {
             return Err(bad(u.lang, ErrorKey::AmountRangeInvalid));
         }
         if !matches!(claim.trip_type.as_str(), "supper" | "direct_return") {
@@ -475,6 +514,22 @@ pub(super) async fn create_post_event_reimbursements(
         if existing_count > 0 {
             return Err(conflict(u.lang, ErrorKey::ReimbursementAlreadyClaimed));
         }
+        if claim.trip_type == "direct_return" {
+            let has_return_ride_fare: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM rides
+                     WHERE event_id = $1 AND driver_id = $2
+                       AND leg = 'return' AND reimbursement_amount_cents > 0
+                 )",
+            )
+            .bind(event_id)
+            .bind(claim.driver_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if has_return_ride_fare {
+                return Err(conflict(u.lang, ErrorKey::ReimbursementAlreadyClaimed));
+            }
+        }
 
         let (total_rides, excluded_rides): (i64, i64) = sqlx::query_as(
             "SELECT COUNT(*)::BIGINT,
@@ -509,13 +564,12 @@ pub(super) async fn create_post_event_reimbursements(
 
         let configured_fare: Option<i64> = match event_area_id {
             Some(ea_id) if ea_id != claim.destination_area_id => {
-                sqlx::query_scalar(
-                    "SELECT amount_cents FROM area_fares
-                     WHERE area_a_id = LEAST($1, $2) AND area_b_id = GREATEST($1, $2)",
+                crate::routes::admin::fares::fare_for_date_conn(
+                    &mut tx,
+                    ea_id,
+                    claim.destination_area_id,
+                    event_date,
                 )
-                .bind(ea_id)
-                .bind(claim.destination_area_id)
-                .fetch_optional(&mut *tx)
                 .await?
             }
             _ => None,
@@ -580,56 +634,64 @@ pub(super) async fn create_post_event_reimbursements(
 
     tx.commit().await?;
 
-    // Disperse notifications
-    for (rid, did, amt, needs_review, is_excluded) in &created_ids {
-        if *needs_review {
-            let (zh, en) = if *is_excluded {
-                (
-                    format!(
-                        "交通组已为您提交活动车贴 {}（因行程标记为不包报销，需等待审核）。",
-                        fmt_rm(*amt)
-                    ),
-                    format!(
-                        "Post-event mileage claim of {} was submitted for review (ride marked no reimbursement).",
-                        fmt_rm(*amt)
-                    ),
-                )
+    // Disperse notifications in a single batch
+    let batch_notifs: Vec<crate::notifications::BatchNotifItem> = created_ids
+        .iter()
+        .map(|(rid, did, amt, needs_review, is_excluded)| {
+            if *needs_review {
+                let (zh, en) = if *is_excluded {
+                    (
+                        format!(
+                            "交通组已为您提交活动车贴 {}（因行程标记为不包报销，需等待审核）。",
+                            fmt_rm(*amt)
+                        ),
+                        format!(
+                            "Post-event mileage claim of {} was submitted for review (ride marked no reimbursement).",
+                            fmt_rm(*amt)
+                        ),
+                    )
+                } else {
+                    (
+                        format!("活动车贴 {} 已提交审核。", fmt_rm(*amt)),
+                        format!(
+                            "Post-event mileage claim of {} was submitted for review.",
+                            fmt_rm(*amt)
+                        ),
+                    )
+                };
+                let link = format!("/reimbursements/{rid}");
+                let title_en = "Post-event mileage submitted for review";
+                let meta = crate::notifications::infer_meta(&link, title_en);
+                crate::notifications::BatchNotifItem {
+                    user_id: *did,
+                    title_zh: "活动车贴已提交审核".into(),
+                    title_en: title_en.into(),
+                    body_zh: zh,
+                    body_en: en,
+                    link,
+                    meta,
+                }
             } else {
-                (
-                    format!("活动车贴 {} 已提交审核。", fmt_rm(*amt)),
-                    format!(
-                        "Post-event mileage claim of {} was submitted for review.",
-                        fmt_rm(*amt)
-                    ),
-                )
-            };
-            notify(
-                &st.db,
-                *did,
-                (
-                    "活动车贴已提交审核",
-                    "Post-event mileage submitted for review",
-                ),
-                (&zh, &en),
-                &format!("/reimbursements/{rid}"),
-            )
-            .await;
-        } else {
-            notify(
-                &st.db,
-                *did,
-                ("活动车贴已登记", "Post-event mileage recorded"),
-                (
-                    &format!("交通组已为您登记活动车贴 {}，财务将安排打款。", fmt_rm(*amt)),
-                    &format!(
+                let link = format!("/reimbursements/{rid}");
+                let title_en = "Post-event mileage recorded";
+                let meta = crate::notifications::infer_meta(&link, title_en);
+                crate::notifications::BatchNotifItem {
+                    user_id: *did,
+                    title_zh: "活动车贴已登记".into(),
+                    title_en: title_en.into(),
+                    body_zh: format!("交通组已为您登记活动车贴 {}，财务将安排打款。", fmt_rm(*amt)),
+                    body_en: format!(
                         "Post-event mileage reimbursement of {} was recorded; finance will arrange payout.",
                         fmt_rm(*amt)
                     ),
-                ),
-                &format!("/reimbursements/{rid}"),
-            )
-            .await;
-        }
+                    link,
+                    meta,
+                }
+            }
+        })
+        .collect();
+    if !batch_notifs.is_empty() {
+        crate::notifications::notify_batch(&st.db, batch_notifs).await;
     }
 
     let audit_detail = format!(

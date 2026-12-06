@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18n from './i18n'
 
@@ -9,7 +10,7 @@ const globalT: FormatT = (key, values) => String(i18n.t(key, values ?? {}))
 /** Translate a format label key (e.g. 'format:rideStatus.pending_driver'). */
 export function useFormatT(): FormatT {
   const { t } = useTranslation()
-  return (key, values) => String(t(key, values ?? {}))
+  return useCallback((key, values) => String(t(key, values ?? {})), [t])
 }
 
 export type Tone =
@@ -139,15 +140,30 @@ export function fmtTime(s: string, tt?: FormatT) {
   return t('format:clock', { period, time: `${h12}:${String(d.getMinutes()).padStart(2, '0')}` });
 }
 
+let cachedDayStamp = '';
+let cachedTodayStr = '';
+let cachedTomorrowStr = '';
+
+function getDayBounds() {
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  if (stamp !== cachedDayStamp) {
+    cachedDayStamp = stamp;
+    cachedTodayStr = now.toDateString();
+    const tom = new Date(now);
+    tom.setDate(now.getDate() + 1);
+    cachedTomorrowStr = tom.toDateString();
+  }
+  return { todayStr: cachedTodayStr, tomorrowStr: cachedTomorrowStr };
+}
+
 export function fmtDay(s: string, tt?: FormatT) {
   const d = parseLocal(s);
-  const today = new Date();
-  const tomorrow = new Date();
-  tomorrow.setDate(today.getDate() + 1);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  const ds = d.toDateString();
+  const { todayStr: td, tomorrowStr: tm } = getDayBounds();
   const t = tt ?? globalT;
-  if (same(d, today)) return `${t('format:today')} ${t(WEEKDAY[d.getDay()])}`;
-  if (same(d, tomorrow)) return `${t('format:tomorrow')} ${t(WEEKDAY[d.getDay()])}`;
+  if (ds === td) return `${t('format:today')} ${t(WEEKDAY[d.getDay()])}`;
+  if (ds === tm) return `${t('format:tomorrow')} ${t(WEEKDAY[d.getDay()])}`;
   // English reads "Sun 22 Nov" (day before month, as in Malaysia); Chinese puts the month first.
   return t('format:dayDate', {
     wd: t(WEEKDAY[d.getDay()]),
@@ -215,7 +231,7 @@ export const greeting = (t: (k: string) => string) => {
 export function escapeCsvCell(val: unknown): string {
   if (val === null || val === undefined) return '""';
   const raw =
-    typeof val === 'string' && (/^[=+\-@\t\r|%]/.test(val) || /^[=+\-@|%]/.test(val.trimStart()))
+    typeof val === 'string' && (/^[=+\-@\t\r|%]/.test(val) || /^[=+\-@\t\r|%]/.test(val.replace(/^ +/, '')))
       ? `'${val}`
       : String(val);
   const str = raw.replace(/"/g, '""');

@@ -196,7 +196,7 @@ describe('DriverRouteCard', () => {
 });
 
 describe('Passenger ETA on the ride page', () => {
-  it('shows how far away the driver is and that others are picked up first', () => {
+  it('shows how far away the driver is and that others are picked up first', async () => {
     render(
       <MemoryRouter initialEntries={['/rides/1']}>
         <Routes>
@@ -208,8 +208,9 @@ describe('Passenger ETA on the ride page', () => {
     expect(screen.getByText(/10 km by road · arriving around/i)).toBeInTheDocument();
     expect(screen.getByText('Picking up others first: 1 before you')).toBeInTheDocument();
     // Driver + the passenger's pickup point; no route line (it would pass another pickup).
-    expect(screen.getByTestId('map')).toHaveAttribute('data-points', '2');
-    expect(screen.getByTestId('map')).toHaveAttribute('data-route', '0');
+    const map = await screen.findByTestId('map');
+    expect(map).toHaveAttribute('data-points', '2');
+    expect(map).toHaveAttribute('data-route', '0');
   });
 });
 

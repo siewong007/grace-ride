@@ -1,5 +1,6 @@
 const SW_BUILD_ID = '__GR_SW_BUILD_ID__';
 const SHELL_CACHE = `grace-ride-shell-${SW_BUILD_ID}`;
+const RUNTIME_CACHE = 'grace-ride-assets-v1';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -30,20 +31,12 @@ const EXACT_UNHASHED_STATIC_PATHS = new Set([
   '/badge-monochrome.png',
 ]);
 
-function isUnhashedStaticPath(pathname) {
-  return pathname.startsWith('/icons/') || EXACT_UNHASHED_STATIC_PATHS.has(pathname);
-}
-
 function trimRuntimeCache(cache) {
   if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
-  const pinned = new Set(
-    [...STATIC_ASSETS, ...BUILD_ASSETS].map((p) => new URL(p, self.location.origin).href),
-  );
   cache.keys().then((requests) => {
-    const runtime = requests.filter((req) => !pinned.has(req.url));
-    const excess = runtime.length - MAX_RUNTIME_ASSETS;
+    const excess = requests.length - MAX_RUNTIME_ASSETS;
     for (let i = 0; i < excess; i++) {
-      cache.delete(runtime[i]);
+      cache.delete(requests[i]);
     }
   });
 }
@@ -75,7 +68,11 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k))),
+        Promise.all(
+          keys
+            .filter((k) => k !== SHELL_CACHE && k !== RUNTIME_CACHE)
+            .map((k) => caches.delete(k)),
+        ),
       )
       .then(() => self.clients.claim()),
   );
@@ -120,10 +117,6 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (isHashedAssetPath(url.pathname)) {
-    // Build-time assets are exact content-addressed paths. Match their precache
-    // entries with the same canonical request used by cache.addAll(), which has
-    // no `Origin` header. Some CDNs add `Vary: Origin` even for same-origin assets,
-    // so a module request's Origin header would otherwise miss the precache.
     const isBuildAsset = !url.search && BUILD_ASSETS.includes(url.pathname);
     const cachedAsset = isBuildAsset
       ? caches.open(SHELL_CACHE).then((cache) => cache.match(url.pathname))
@@ -136,7 +129,7 @@ self.addEventListener('fetch', (event) => {
             const ct = contentTypeOf(res);
             if (res.ok && !ct.includes('text/html')) {
               const copy = res.clone();
-              caches.open(SHELL_CACHE).then((c) => {
+              caches.open(RUNTIME_CACHE).then((c) => {
                 c.put(request, copy);
                 trimRuntimeCache(c);
               });
@@ -148,32 +141,41 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (isUnhashedStaticPath(url.pathname)) {
-    const revalidate = fetch(request)
-      .then((res) => {
-        const ct = contentTypeOf(res);
-        if (res.ok && !ct.includes('text/html')) {
-          const copy = res.clone();
-          return caches.open(SHELL_CACHE).then((c) => {
-            c.put(request, copy);
-            trimRuntimeCache(c);
+  if (EXACT_UNHASHED_STATIC_PATHS.has(url.pathname)) {
+    const network = fetch(request).then((res) => {
+      const ct = contentTypeOf(res);
+      if (res.ok && !ct.includes('text/html')) {
+        const copy = res.clone();
+        return caches
+          .open(SHELL_CACHE)
+          .then((c) => c.put(request, copy))
+          .then(() => res);
+      }
+      return res;
+    });
+    if (typeof event.waitUntil === 'function') {
+      event.waitUntil(network.catch(() => {}));
+    }
+    event.respondWith(caches.match(request).then((cached) => cached || network));
+    return;
+  }
+
+  if (url.pathname.startsWith('/icons/')) {
+    event.respondWith(
+      caches.open(RUNTIME_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((res) => {
+            const ct = contentTypeOf(res);
+            if (res.ok && !ct.includes('text/html')) {
+              const copy = res.clone();
+              cache.put(request, copy);
+              trimRuntimeCache(cache);
+            }
             return res;
           });
-        }
-        return res;
-      });
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) {
-          if (typeof event.waitUntil === 'function') {
-            event.waitUntil(revalidate.catch(() => undefined));
-          } else {
-            void revalidate.catch(() => undefined);
-          }
-          return cached;
-        }
-        return revalidate;
-      }),
+        }),
+      ),
     );
   }
 });

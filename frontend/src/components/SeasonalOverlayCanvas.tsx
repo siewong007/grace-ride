@@ -948,7 +948,7 @@ export default function SeasonalOverlayCanvas({ activeSeason }: { activeSeason: 
     if (!ctx) return;
 
     let pal = readSeasonalPalette();
-    let atlas = buildSnowAtlas(pal);
+    let atlas = activeSeason === 'christmas' ? buildSnowAtlas(pal) : null;
     let snowPattern: CanvasPattern | null =
       atlas && typeof ctx.createPattern === 'function' ? ctx.createPattern(atlas.noiseTile, 'repeat') : null;
 
@@ -1334,7 +1334,7 @@ export default function SeasonalOverlayCanvas({ activeSeason }: { activeSeason: 
 
     const syncThemeVars = () => {
       pal = readSeasonalPalette();
-      const nextAtlas = buildSnowAtlas(pal);
+      const nextAtlas = activeSeason === 'christmas' ? buildSnowAtlas(pal) : null;
       if (nextAtlas) {
         atlas = nextAtlas;
         snowPattern =

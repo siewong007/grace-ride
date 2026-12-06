@@ -6,42 +6,63 @@ const MAX_PDF_STREAMS: usize = 64;
 const MAX_STREAM_INFLATE_BYTES: usize = 512 * 1024;
 const MAX_TOTAL_INFLATE_BYTES: usize = 2 * 1024 * 1024;
 
+const REF_PREFIXES: &[&str] = &[
+    "DN", "TNG", "M2U", "MAE", "CIMB", "RHB", "HLB", "PBE", "FPX", "IBG", "REF", "TXN", "TRX",
+    "MYCN", "GRAB", "DUIT", "APP",
+];
+
+const NOISE_WORDS: &[&str] = &[
+    "APPLICATION",
+    "CHROME",
+    "COMMENT",
+    "CONTENT",
+    "CREATE",
+    "DEFAULT",
+    "DEFLATE",
+    "DUITNOW",
+    "ENDOF",
+    "FILTER",
+    "HEIGHT",
+    "HEADER",
+    "IMAGE",
+    "JFIF",
+    "LENGTH",
+    "LINEARIZED",
+    "MODDATE",
+    "OBJECT",
+    "PREVIEW",
+    "PRODUCER",
+    "RECEIPT",
+    "REFERENCE",
+    "RGB",
+    "SRGB",
+    "STREAM",
+    "TRANSFER",
+    "WIDTH",
+];
+
+const LABELS: &[&str] = &[
+    "reference no",
+    "ref no",
+    "reference",
+    "txn ref",
+    "trx id",
+    "transaction id",
+    "trace no",
+    "approval code",
+    "duitnow",
+    "tng",
+    "fpx",
+    "ref",
+    "txn",
+];
+
 fn is_ref_token(tok: &str) -> bool {
     let clean = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
     if clean.len() < 6 || clean.len() > 36 {
         return false;
     }
-    let upper = clean.to_ascii_uppercase();
-    const NOISE: &[&str] = &[
-        "APPLICATION",
-        "CHROME",
-        "COMMENT",
-        "CONTENT",
-        "CREATE",
-        "DEFAULT",
-        "DEFLATE",
-        "DUITNOW",
-        "ENDOF",
-        "FILTER",
-        "HEIGHT",
-        "HEADER",
-        "IMAGE",
-        "JFIF",
-        "LENGTH",
-        "LINEARIZED",
-        "MODDATE",
-        "OBJECT",
-        "PREVIEW",
-        "PRODUCER",
-        "RECEIPT",
-        "REFERENCE",
-        "RGB",
-        "SRGB",
-        "STREAM",
-        "TRANSFER",
-        "WIDTH",
-    ];
-    if NOISE.contains(&upper.as_str()) {
+    if NOISE_WORDS.iter().any(|&n| clean.eq_ignore_ascii_case(n)) {
         return false;
     }
     let digits = clean.bytes().filter(|b| b.is_ascii_digit()).count();
@@ -49,33 +70,86 @@ fn is_ref_token(tok: &str) -> bool {
     if digits < 3 {
         return false;
     }
-    let prefixed = [
-        "DN", "TNG", "M2U", "MAE", "CIMB", "RHB", "HLB", "PBE", "FPX", "IBG", "REF", "TXN", "TRX",
-        "MYCN", "GRAB", "DUIT", "APP",
-    ]
-    .iter()
-    .any(|p| upper.starts_with(p));
+    let prefixed = REF_PREFIXES.iter().any(|&p| {
+        clean
+            .as_bytes()
+            .get(..p.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(p.as_bytes()))
+    });
     prefixed || digits >= 8 || (alpha >= 2 && digits >= 4)
 }
 
-fn extract_ascii_runs(data: &[u8]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = Vec::new();
-    for &b in data.iter().take(MAX_SCAN_BYTES) {
-        if (0x20..=0x7E).contains(&b) {
-            cur.push(b);
-        } else if cur.len() >= 6 {
-            if let Ok(s) = std::str::from_utf8(&cur) {
-                out.push(s.to_string());
+fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn scan_receipt_line(line: &str, labelled: &mut Vec<String>, unlabelled: &mut Vec<String>) {
+    let line_bytes = line.as_bytes();
+    for lbl in LABELS {
+        if labelled.len() >= 5 {
+            break;
+        }
+        if let Some(pos) = find_ascii_ci(line_bytes, lbl.as_bytes()) {
+            // `lbl` is pure ASCII, and ASCII bytes (0x00..=0x7F) never appear inside UTF-8 continuation bytes,
+            // so `pos + lbl.len()` is always a valid UTF-8 char boundary if in bounds.
+            if let Some(tail) = line.get(pos + lbl.len()..) {
+                for word in tail.split(|c: char| {
+                    c.is_whitespace() || matches!(c, ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"')
+                }) {
+                    let clean = word
+                        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+                    if is_ref_token(clean) && !labelled.iter().any(|x| x == clean) {
+                        labelled.push(clean.to_string());
+                        break;
+                    }
+                }
             }
-            cur.clear();
-        } else {
-            cur.clear();
         }
     }
-    if cur.len() >= 6 {
-        if let Ok(s) = std::str::from_utf8(&cur) {
-            out.push(s.to_string());
+    for word in line.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"' | '/' | '\\'
+            )
+    }) {
+        let clean = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+        if is_ref_token(clean)
+            && !labelled.iter().any(|x| x == clean)
+            && !unlabelled.iter().any(|x| x == clean)
+        {
+            unlabelled.push(clean.to_string());
+        }
+    }
+}
+
+fn extract_ascii_runs(data: &[u8]) -> Vec<&str> {
+    let slice = &data[..data.len().min(MAX_SCAN_BYTES)];
+    let mut out = Vec::new();
+    let mut run_start: Option<usize> = None;
+    for (idx, &b) in slice.iter().enumerate() {
+        if (0x20..=0x7E).contains(&b) {
+            if run_start.is_none() {
+                run_start = Some(idx);
+            }
+        } else if let Some(start) = run_start.take() {
+            if idx - start >= 6 {
+                if let Ok(s) = std::str::from_utf8(&slice[start..idx]) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    if let Some(start) = run_start {
+        if slice.len() - start >= 6 {
+            if let Ok(s) = std::str::from_utf8(&slice[start..]) {
+                out.push(s);
+            }
         }
     }
     out
@@ -203,17 +277,20 @@ fn extract_pdf_text_tokens(stream: &[u8], out: &mut Vec<String>) {
     }
 }
 
-/// Decompress bounded `/FlateDecode` streams inside a `%PDF-` payload for bank statement refs.
-fn extract_pdf_flate_strings(pdf: &[u8]) -> Vec<String> {
+/// Decompress bounded `/FlateDecode` streams inside a `%PDF-` payload and scan them for bank statement refs.
+fn scan_pdf_flate_strings(pdf: &[u8], labelled: &mut Vec<String>, unlabelled: &mut Vec<String>) {
     if !pdf.starts_with(b"%PDF-") {
-        return Vec::new();
+        return;
     }
-    let mut out = Vec::new();
     let mut total_inflated = 0usize;
     let mut pos = 0usize;
     let mut streams_seen = 0usize;
+    let mut tokens = Vec::new();
 
-    while streams_seen < MAX_PDF_STREAMS && total_inflated < MAX_TOTAL_INFLATE_BYTES {
+    while streams_seen < MAX_PDF_STREAMS
+        && total_inflated < MAX_TOTAL_INFLATE_BYTES
+        && labelled.len() < 5
+    {
         let Some(kw) = find_bytes(pdf, b"stream", pos) else {
             break;
         };
@@ -250,11 +327,21 @@ fn extract_pdf_flate_strings(pdf: &[u8]) -> Vec<String> {
             continue;
         };
         total_inflated = total_inflated.saturating_add(decompressed.len());
-        extract_pdf_text_tokens(&decompressed, &mut out);
-        out.extend(extract_ascii_runs(&decompressed));
+        tokens.clear();
+        extract_pdf_text_tokens(&decompressed, &mut tokens);
+        for tok in &tokens {
+            scan_receipt_line(tok, labelled, unlabelled);
+            if labelled.len() >= 5 {
+                return;
+            }
+        }
+        for run in extract_ascii_runs(&decompressed) {
+            scan_receipt_line(run, labelled, unlabelled);
+            if labelled.len() >= 5 {
+                return;
+            }
+        }
     }
-
-    out
 }
 
 /// Extract up to 5 ranked payment reference candidates from a receipt binary, filename, and optional text.
@@ -263,69 +350,25 @@ pub fn extract_receipt_ref(
     original_name: &str,
     extra_text: Option<&str>,
 ) -> Vec<String> {
-    let mut sources: Vec<String> = Vec::new();
-    if let Some(t) = extra_text.map(str::trim).filter(|s| !s.is_empty()) {
-        sources.push(t.to_string());
-    }
-    if data.starts_with(b"%PDF-") {
-        sources.extend(extract_pdf_flate_strings(data));
-    }
-    sources.extend(extract_ascii_runs(data));
-    if !original_name.trim().is_empty() {
-        sources.push(original_name.to_string());
-    }
-
     let mut labelled = Vec::new();
     let mut unlabelled = Vec::new();
-    let labels = [
-        "reference no",
-        "ref no",
-        "reference",
-        "txn ref",
-        "trx id",
-        "transaction id",
-        "trace no",
-        "approval code",
-        "duitnow",
-        "tng",
-        "fpx",
-        "ref",
-        "txn",
-    ];
 
-    for line in &sources {
-        let lower = line.to_ascii_lowercase();
-        for lbl in labels {
-            if let Some(pos) = lower.find(lbl) {
-                let tail = &line[pos + lbl.len()..];
-                for word in tail.split(|c: char| {
-                    c.is_whitespace() || matches!(c, ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"')
-                }) {
-                    let clean = word
-                        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-                    if is_ref_token(clean) && !labelled.iter().any(|x: &String| x == clean) {
-                        labelled.push(clean.to_string());
-                        break;
-                    }
-                }
+    if let Some(t) = extra_text.map(str::trim).filter(|s| !s.is_empty()) {
+        scan_receipt_line(t, &mut labelled, &mut unlabelled);
+    }
+    if labelled.len() < 5 && data.starts_with(b"%PDF-") {
+        scan_pdf_flate_strings(data, &mut labelled, &mut unlabelled);
+    }
+    if labelled.len() < 5 {
+        for run in extract_ascii_runs(data) {
+            scan_receipt_line(run, &mut labelled, &mut unlabelled);
+            if labelled.len() >= 5 {
+                break;
             }
         }
-        for word in line.split(|c: char| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"' | '/' | '\\'
-                )
-        }) {
-            let clean =
-                word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-            if is_ref_token(clean)
-                && !labelled.iter().any(|x| x == clean)
-                && !unlabelled.iter().any(|x: &String| x == clean)
-            {
-                unlabelled.push(clean.to_string());
-            }
-        }
+    }
+    if labelled.len() < 5 && !original_name.trim().is_empty() {
+        scan_receipt_line(original_name, &mut labelled, &mut unlabelled);
     }
 
     labelled.extend(unlabelled);
@@ -359,5 +402,11 @@ mod tests {
             Some("FPX Transaction ID: M2U8844221100"),
         );
         assert_eq!(refs.first().map(String::as_str), Some("M2U8844221100"));
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_tokens_without_panicking() {
+        let refs = extract_receipt_ref(b"", "r.jpg", Some("00\u{0800}0 0\u{27286}00"));
+        assert!(refs.len() <= 5);
     }
 }

@@ -18,7 +18,8 @@ use axum::{
     extract::State,
     response::sse::{Event, KeepAlive, Sse},
 };
-use tokio::sync::broadcast;
+use serde::Serialize;
+use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{
     wrappers::{BroadcastStream, IntervalStream, WatchStream},
     Stream, StreamExt,
@@ -48,13 +49,35 @@ pub struct StreamEvent {
 const USER_CHANNEL_CAPACITY: usize = 64;
 const THEME_CHANNEL_CAPACITY: usize = 16;
 const MAX_STREAMS_PER_USER: usize = 5;
+const MAX_TOTAL_STREAMS: usize = 1000;
+const RELAY_QUEUE_CAPACITY: usize = 2048;
+const RELAY_BATCH_MAX_ITEMS: usize = 32;
+const RELAY_BATCH_MAX_BYTES: usize = 6_500;
+
+#[derive(Clone, Debug, Serialize)]
+struct StreamRelayItem {
+    event: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
+#[derive(Serialize)]
+struct StreamRelayBatch<'a> {
+    origin: &'a str,
+    schema: &'a str,
+    batch: &'a [StreamRelayItem],
+}
 
 #[derive(Clone)]
 pub struct EventHub {
     channels: Arc<StdRwLock<HashMap<i64, broadcast::Sender<StreamEvent>>>>,
     theme_tx: broadcast::Sender<String>,
     codes_tx: broadcast::Sender<String>,
-    relay_db: Arc<OnceLock<sqlx::PgPool>>,
+    relay_tx: Arc<OnceLock<mpsc::Sender<StreamRelayItem>>>,
 }
 
 impl Default for EventHub {
@@ -63,7 +86,7 @@ impl Default for EventHub {
             channels: Arc::new(StdRwLock::new(HashMap::new())),
             theme_tx: broadcast::channel(THEME_CHANNEL_CAPACITY).0,
             codes_tx: broadcast::channel(THEME_CHANNEL_CAPACITY).0,
-            relay_db: Arc::new(OnceLock::new()),
+            relay_tx: Arc::new(OnceLock::new()),
         }
     }
 }
@@ -74,7 +97,53 @@ impl EventHub {
     }
 
     pub fn attach_relay_db(&self, db: sqlx::PgPool) {
-        let _ = self.relay_db.set(db);
+        let (tx, mut rx) = mpsc::channel::<StreamRelayItem>(RELAY_QUEUE_CAPACITY);
+        if self.relay_tx.set(tx).is_err() {
+            return;
+        }
+        tokio::spawn(async move {
+            let schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+                .fetch_one(&db)
+                .await
+                .unwrap_or_else(|_| "public".to_string());
+            let origin = origin_id();
+            let mut batch: Vec<StreamRelayItem> = Vec::with_capacity(RELAY_BATCH_MAX_ITEMS);
+            let mut deferred: Option<StreamRelayItem> = None;
+            loop {
+                let first = match deferred.take() {
+                    Some(item) => item,
+                    None => match rx.recv().await {
+                        Some(item) => item,
+                        None => break,
+                    },
+                };
+                batch.clear();
+                let mut est_bytes = 64 + first.text.as_ref().map_or(0, String::len);
+                batch.push(first);
+                while batch.len() < RELAY_BATCH_MAX_ITEMS {
+                    let Ok(next) = rx.try_recv() else {
+                        break;
+                    };
+                    let item_bytes = 64 + next.text.as_ref().map_or(0, String::len);
+                    if est_bytes + item_bytes > RELAY_BATCH_MAX_BYTES {
+                        deferred = Some(next);
+                        break;
+                    }
+                    est_bytes += item_bytes;
+                    batch.push(next);
+                }
+                if let Ok(payload) = serde_json::to_string(&StreamRelayBatch {
+                    origin,
+                    schema: &schema,
+                    batch: &batch,
+                }) {
+                    let _ = sqlx::query("SELECT pg_notify('gr_stream_events', $1)")
+                        .bind(payload)
+                        .execute(&db)
+                        .await;
+                }
+            }
+        });
     }
 
     fn emit_relay(
@@ -84,29 +153,17 @@ impl EventHub {
         unread: Option<i64>,
         text: Option<String>,
     ) {
-        let Some(db) = self.relay_db.get().cloned() else {
+        let Some(tx) = self.relay_tx.get() else {
             return;
         };
-        let origin = origin_id().to_string();
-        tokio::spawn(async move {
-            let _ = sqlx::query(
-                "SELECT pg_notify('gr_stream_events', json_build_object(
-                    'origin', $1::text,
-                    'schema', current_schema()::text,
-                    'event', $2::text,
-                    'user_id', $3::bigint,
-                    'unread', $4::bigint,
-                    'text', $5::text
-                )::text)",
-            )
-            .bind(origin)
-            .bind(event_type)
-            .bind(user_id)
-            .bind(unread)
-            .bind(text)
-            .execute(&db)
-            .await;
-        });
+        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(StreamRelayItem {
+            event: event_type,
+            user_id,
+            unread,
+            text,
+        }) {
+            tracing::warn!("SSE pg_notify relay queue full; skipping relay batch item");
+        }
     }
 
     pub fn subscribe_theme(&self) -> broadcast::Receiver<String> {
@@ -364,6 +421,10 @@ pub async fn handler(
     let (revoke_tx, revoke_rx) = tokio::sync::watch::channel(false);
     {
         let mut map = stream_map().lock().unwrap_or_else(|e| e.into_inner());
+        let total: usize = map.values().map(Vec::len).sum();
+        if total >= MAX_TOTAL_STREAMS {
+            return Err(bad(u.lang, ErrorKey::RateLimited));
+        }
         let entries = map.entry(u.id).or_default();
         if entries.len() >= MAX_STREAMS_PER_USER {
             return Err(bad(u.lang, ErrorKey::RateLimited));
@@ -402,8 +463,11 @@ pub async fn handler(
     // stream within a minute instead of leaving it open until the tab closes.
     let state = st.clone();
     let session_id = u.session_id.clone();
-    let mut checks =
-        tokio::time::interval_at(tokio::time::Instant::now() + SESSION_CHECK, SESSION_CHECK);
+    let jitter = Duration::from_secs(stream_id % 15);
+    let mut checks = tokio::time::interval_at(
+        tokio::time::Instant::now() + SESSION_CHECK + jitter,
+        SESSION_CHECK,
+    );
     checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let err_ticks = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let checks = IntervalStream::new(checks).then(move |_| {

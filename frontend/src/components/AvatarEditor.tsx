@@ -478,6 +478,7 @@ export default function AvatarEditor({
                           src={avatarGifUrl(anim.key, thumbFg ?? thumbColor)}
                           alt=""
                           className={`avatar-animated-icon ${anim.className} avatar-icon avatar-gif`}
+                          loading="lazy"
                           decoding="async"
                         />
                       )}
@@ -511,6 +512,7 @@ export default function AvatarEditor({
                     height={28}
                     className={`avatar-animated-icon ${avatarIconClass(key)} avatar-icon-gif`}
                     aria-hidden="true"
+                    loading="lazy"
                     decoding="async"
                   />
                 </button>

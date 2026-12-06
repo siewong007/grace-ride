@@ -282,7 +282,7 @@ export function Avatar({ name, fileId, color, icon, size, src }: AvatarProps) {
         </svg>
       )}
       {img ? (
-        <img src={img} alt="" />
+        <img src={img} alt="" loading="lazy" decoding="async" />
       ) : grokBotSpec ? (
         <Suspense fallback={<span className="avatar-icon avatar-grokbot-svg" aria-hidden="true" />}>
           <GrokBotStudioSvg
@@ -299,7 +299,7 @@ export function Avatar({ name, fileId, color, icon, size, src }: AvatarProps) {
       ) : baseIcon === 'muse' && avatarShape && avatarShape !== 'cloud' ? (
         <MuseBotSvg shape={avatarShape} className="avatar-icon" />
       ) : hasPresetIcon && baseIcon ? (
-        <img src={avatarGifUrl(baseIcon, fgColor ?? bgColor)} alt="" className={iconCls} decoding="async" />
+        <img src={avatarGifUrl(baseIcon, fgColor ?? bgColor)} alt="" className={iconCls} loading="lazy" decoding="async" />
       ) : (
         <span className="avatar-initial">{Array.from(name.trim())[0] ?? '?'}</span>
       )}

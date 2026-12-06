@@ -162,12 +162,11 @@ export function driverLoad(plan: Plan, draft: Draft, d: PlanDriver, leg?: 'outbo
       leg === 'return' ? (d.other_return_seats ?? 0) : (d.other_outbound_seats ?? d.other_seats ?? 0);
     const baseRides =
       leg === 'return' ? (d.other_return_rides ?? 0) : (d.other_outbound_rides ?? d.other_rides ?? 0);
-    // Visitors recorded in this car take seats but are not bookings.
-    const visitorSeats = (plan.visitors ?? [])
-      .filter((v) => v.driver_id === d.id && v.leg === leg)
-      .reduce((n, v) => n + v.seats, 0);
+    // Visitors recorded in this car take seats and consume a booking slot.
+    const legVisitors = (plan.visitors ?? []).filter((v) => v.driver_id === d.id && v.leg === leg);
+    const visitorSeats = legVisitors.reduce((n, v) => n + v.seats, 0);
     const seats = baseSeats + visitorSeats + mine.reduce((n, r) => n + r.seats, 0);
-    const rides = baseRides + mine.length;
+    const rides = baseRides + legVisitors.length + mine.length;
     return { seats, rides, over: seats > d.cap || (!d.carpool && rides > 1) };
   }
   const out = driverLoad(plan, draft, d, 'outbound');

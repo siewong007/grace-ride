@@ -8,7 +8,7 @@
  */
 export function escapeCsvCell(v: unknown): string {
   const raw =
-    typeof v === 'string' && (/^[=+\-@\t\r|%]/.test(v) || /^[=+\-@|%]/.test(v.trimStart()))
+    typeof v === 'string' && (/^[=+\-@\t\r|%]/.test(v) || /^[=+\-@\t\r|%]/.test(v.replace(/^ +/, '')))
       ? `'${v}`
       : String(v ?? '');
   if (/[",\n\r]/.test(raw)) return `"${raw.replace(/"/g, '""')}"`;

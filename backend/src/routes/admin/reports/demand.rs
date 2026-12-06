@@ -290,25 +290,17 @@ pub(in crate::routes::admin) async fn demand_report(
         Ok(Some((pw.period_label.clone(), row)))
     };
 
-    let (
-        totals,
-        area_rows,
-        slot_rows,
-        group_rows,
-        (plan_visitors_count, plan_visitors_seats),
-        visitor_passes_count,
-        drivers_by_area,
-        prev_stats,
-    ) = tokio::try_join!(
+    let (totals, area_rows, slot_rows) = tokio::try_join!(
         async { Ok::<_, crate::error::AppError>(totals_q.fetch_one(&st.db).await?) },
         async { Ok::<_, crate::error::AppError>(area_q.fetch_all(&st.db).await?) },
         async { Ok::<_, crate::error::AppError>(slot_q.fetch_all(&st.db).await?) },
+    )?;
+    let (group_rows, (plan_visitors_count, plan_visitors_seats), visitor_passes_count) = tokio::try_join!(
         async { Ok::<_, crate::error::AppError>(group_q.fetch_all(&st.db).await?) },
         pv_fut,
         async { Ok::<_, crate::error::AppError>(vp_q.fetch_one(&st.db).await?) },
-        drivers_fut,
-        prev_fut,
     )?;
+    let (drivers_by_area, prev_stats) = tokio::try_join!(drivers_fut, prev_fut)?;
 
     let area_list: Vec<Value> = area_rows
         .into_iter()

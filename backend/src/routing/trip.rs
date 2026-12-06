@@ -9,7 +9,6 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::geocode::{geocode, send};
-use super::order::choose_order;
 use super::{
     estimate, round5, split_points, straight_matrix, Cached, LatLng, LIVE_TTL, PICKUP_DWELL_S,
     PLAN_TTL,
@@ -17,6 +16,7 @@ use super::{
 use crate::error::AppResult;
 use crate::state::AppState;
 use crate::util::now;
+use graceride_core::order::choose_order;
 
 // ---------------- Road routing (OSRM) ----------------
 

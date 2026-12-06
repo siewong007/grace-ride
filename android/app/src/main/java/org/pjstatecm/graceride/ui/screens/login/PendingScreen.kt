@@ -50,7 +50,6 @@ import org.pjstatecm.graceride.R
 import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.ui.UiHaptics
 import org.pjstatecm.graceride.ui.components.InlineButtonSpinner
-import org.pjstatecm.graceride.ui.components.PendingChecklistCard
 import org.pjstatecm.graceride.ui.theme.Spacing
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +62,6 @@ fun PendingScreen(container: AppContainer) {
     var refreshing by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
     val authState by container.auth.state.collectAsStateWithLifecycle()
-    val pendingMe = (authState as? org.pjstatecm.graceride.data.repo.AuthState.Pending)?.me
 
     // Poll gently while foregrounded and online to pick up staff approval.
     LaunchedEffect(lifecycleOwner, isOnline) {
@@ -158,12 +156,6 @@ fun PendingScreen(container: AppContainer) {
                                 }
                             }
                         }
-                    }
-                    if (pendingMe != null) {
-                        PendingChecklistCard(
-                            me = pendingMe,
-                            modifier = Modifier.padding(top = Spacing.sm),
-                        )
                     }
                     TextButton(
                         onClick = {

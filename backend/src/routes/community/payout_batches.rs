@@ -513,25 +513,33 @@ pub(super) async fn pay_payout_batch(
             return Err(forbidden(u.lang, ErrorKey::CannotPayOwnApproval));
         }
     }
-    let has_cancelled_claim: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-             SELECT 1 FROM reimbursements r
-             LEFT JOIN rides rd ON rd.id = r.ride_id
-             JOIN events ev ON ev.id = COALESCE(r.event_id, rd.event_id)
-             WHERE r.batch_id = $1
-               AND r.kind IN ('mileage', 'visitor_special')
-               AND ev.status = 'cancelled'
-         )",
+    let linked_event_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT COALESCE(r.event_id, rd.event_id)
+         FROM reimbursements r
+         LEFT JOIN rides rd ON rd.id = r.ride_id
+         WHERE r.batch_id = $1
+           AND r.kind IN ('mileage', 'visitor_special')
+           AND COALESCE(r.event_id, rd.event_id) IS NOT NULL
+         ORDER BY 1",
     )
     .bind(id)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    if has_cancelled_claim {
-        return Err(bad(u.lang, ErrorKey::EventNotOpen));
+    if !linked_event_ids.is_empty() {
+        let ev_statuses: Vec<String> = sqlx::query_scalar(
+            "SELECT status FROM events WHERE id = ANY($1) ORDER BY id FOR SHARE",
+        )
+        .bind(&linked_event_ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        if ev_statuses.iter().any(|s| s == "cancelled") {
+            return Err(bad(u.lang, ErrorKey::EventNotOpen));
+        }
     }
 
     let ts_now = now();
     let claim_ids: Vec<i64> = claims.iter().map(|(cid, ..)| *cid).collect();
+    crate::workflow::set_tx_actor_context(&mut tx, Some(u.id), Some(paid_ref)).await?;
     sqlx::query(
         "UPDATE reimbursements
          SET status='paid', payee_verified=1, paid_ref=$1, paid_by=$2, paid_at=$3, updated_at=$3,

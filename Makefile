@@ -4,7 +4,7 @@ BACKEND_CARGO = $(patsubst ./%,../%,$(CARGO))
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev-api dev-web db-up db-down fmt lint lint-android test test-api test-web test-android test-ios test-e2e audit build build-wasm build-mobile-ffi image up deploy-aic backup restore restore-drill osrm-setup capacity seed-full seed-scenarios seed-scale seed-verify seed-reset
+.PHONY: help dev-api dev-web db-up db-down fmt lint lint-android test test-api test-web test-android test-ios test-e2e audit build build-wasm image up deploy-aic backup restore restore-drill osrm-setup capacity seed-full seed-scenarios seed-scale seed-verify seed-reset
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -13,7 +13,7 @@ dev-api: ## Run the API in dev mode with demo fixtures (:8080)
 	cd backend && $(BACKEND_CARGO) run
 
 dev-web: ## Run the Vite frontend dev server (:5173)
-	cd frontend && npm run dev
+	cd frontend && bun run dev
 
 db-up: ## Boot local PostgreSQL 18 dev & test databases via Docker Compose
 	docker compose -f docker-compose.dev.yml up -d --wait
@@ -26,7 +26,7 @@ fmt: ## Format Rust workspace source code
 
 lint: ## Run Rust fmt/clippy (--locked) and frontend ESLint
 	$(CARGO) fmt --all --check && $(CARGO) clippy --workspace --all-targets --locked -- -D warnings
-	cd frontend && npm run lint
+	cd frontend && bun run lint
 
 lint-android: ## Run Android Lint check
 	cd android && ./gradlew :app:lintDebug --no-daemon
@@ -34,14 +34,14 @@ lint-android: ## Run Android Lint check
 test: build-wasm ## Run Rust workspace tests + frontend typecheck & Vitest suites
 	$(CARGO) test -p graceride-core --all-features --locked
 	cd backend && $(BACKEND_CARGO) test --locked
-	cd frontend && npm run typecheck && npm test
+	cd frontend && bun run typecheck && bun run test
 
 test-api: ## Run backend unit + integration tests (--locked)
 	$(CARGO) test -p graceride-core --all-features --locked
 	cd backend && $(BACKEND_CARGO) test --locked
 
 test-web: build-wasm ## Run frontend TypeScript typecheck + Vitest suites
-	cd frontend && npm run typecheck && npm test
+	cd frontend && bun run typecheck && bun run test
 
 test-android: ## Run Android unit tests and compile instrumentation tests
 	cd android && ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon
@@ -51,20 +51,17 @@ test-ios: ## Run GraceRideKit Swift package unit tests and build unsigned iOS Si
 	DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer" xcodebuild -project ios/GraceRide.xcodeproj -scheme GraceRide -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
 test-e2e: ## Run Playwright browser end-to-end suites
-	cd frontend && npm run test:e2e
+	cd frontend && bun run test:e2e
 
 audit: ## Scan workspace Rust and production frontend dependencies for advisories
 	$(CARGO) audit
-	cd frontend && npm audit --omit=dev --audit-level=high
+	cd frontend && bun audit --prod --audit-level=high
 
 build-wasm: ## Build split WebAssembly modules into frontend/src/wasm/pkg
 	./scripts/build_wasm.sh
 
-build-mobile-ffi: ## Build UniFFI native library + Kotlin/Swift bindings for Android & iOS
-	./scripts/build_mobile_ffi.sh
-
 build: build-wasm ## Build production frontend bundle + release Rust binary
-	cd frontend && npm run build
+	cd frontend && bun run build
 	CARGO_PROFILE_RELEASE_STRIP=true $(CARGO) build --release --locked -p grace-ride
 
 image: ## Build production container image (grace-ride:latest)

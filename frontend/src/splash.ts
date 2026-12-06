@@ -3,10 +3,10 @@
 // The app calls hideSplash() once it knows what to show; lazy pages hold it (holdSplash) until
 // their code has loaded, so the splash hands straight over to real content instead of a spinner.
 
-/** The whole lockup (mark, wordmark, captions) is fully in by ~1.4s; hold a beat so it can be read. */
-const SPLASH_MIN_MS = 1700;
+/** Short minimum splash beat to avoid a flash while handing straight off to painted content. */
+const SPLASH_MIN_MS = 200;
 /** Keep in sync with the #splash transition in index.html. */
-const FADE_MS = 500;
+const FADE_MS = 200;
 
 let holds = 0;
 let wanted = false;

@@ -54,6 +54,16 @@ fn clear_ephemeral_cookie(
         .remove(Cookie::build(secure_name).path("/").secure(true).build())
 }
 
+pub(super) fn add_google_totp_cookie(jar: CookieJar, secure: bool, raw_token: String) -> CookieJar {
+    jar.add(build_ephemeral_cookie(
+        secure,
+        GOOGLE_TOTP_COOKIE,
+        GOOGLE_TOTP_COOKIE_SECURE,
+        raw_token,
+        600,
+    ))
+}
+
 pub(super) fn clear_pending_auth_cookies(jar: CookieJar) -> CookieJar {
     let jar = clear_ephemeral_cookie(jar, PW_RESET_COOKIE, PW_RESET_COOKIE_SECURE);
     clear_ephemeral_cookie(jar, GOOGLE_TOTP_COOKIE, GOOGLE_TOTP_COOKIE_SECURE)
@@ -1203,6 +1213,8 @@ struct GoogleTotpState {
     redirect: String,
     #[serde(default)]
     attempts: u32,
+    #[serde(default)]
+    provider: Option<String>,
 }
 
 pub(super) async fn google_totp_status(
@@ -1223,7 +1235,10 @@ pub(super) async fn google_totp_status(
         "SELECT u.email
          FROM auth_challenges c
          JOIN users u ON u.id = c.user_id
-         JOIN oauth_accounts oa ON oa.user_id = u.id AND oa.provider = 'google' AND lower(oa.email) = lower(u.email)
+         JOIN oauth_accounts oa
+           ON oa.user_id = u.id
+          AND oa.provider = COALESCE(NULLIF(c.state::jsonb->>'provider', ''), 'google')
+          AND (oa.provider = 'apple' OR lower(oa.email) = lower(u.email))
          WHERE c.id = $1 AND c.kind = 'google_totp' AND c.created_at >= $2
            AND COALESCE((c.state::jsonb->>'attempts')::int, 0) < 5
            AND u.status IN ('active', 'pending') AND u.totp_enabled = 1",
@@ -1302,13 +1317,26 @@ pub(super) async fn google_totp_complete(
         return Err(bad(lang, ErrorKey::VerificationExpired));
     };
 
+    let parsed_state: GoogleTotpState =
+        serde_json::from_str(&state_json).unwrap_or(GoogleTotpState {
+            redirect: "/".into(),
+            attempts: 1,
+            provider: None,
+        });
+    let expected_provider = parsed_state
+        .provider
+        .as_deref()
+        .filter(|p| !p.is_empty())
+        .unwrap_or("google");
+
     let user_row: Option<(String, String, i64, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT u.email, u.status, u.totp_enabled, u.totp_secret, oa.email
          FROM users u
-         LEFT JOIN oauth_accounts oa ON oa.user_id = u.id AND oa.provider = 'google'
+         LEFT JOIN oauth_accounts oa ON oa.user_id = u.id AND oa.provider = $2
          WHERE u.id = $1",
     )
     .bind(uid)
+    .bind(expected_provider)
     .fetch_optional(&st.db)
     .await?;
 
@@ -1327,9 +1355,11 @@ pub(super) async fn google_totp_complete(
         return Err(forbidden(lang, ErrorKey::AuthDisabled));
     }
     if totp_enabled != 1
-        || oa_email
-            .as_deref()
-            .is_none_or(|e| !e.eq_ignore_ascii_case(&user_email))
+        || oa_email.is_none()
+        || (expected_provider == "google"
+            && oa_email
+                .as_deref()
+                .is_some_and(|e| !e.eq_ignore_ascii_case(&user_email)))
     {
         let _ = sqlx::query("DELETE FROM auth_challenges WHERE id = $1")
             .bind(&challenge_id)
@@ -1338,11 +1368,6 @@ pub(super) async fn google_totp_complete(
         return Err(bad(lang, ErrorKey::VerificationExpired));
     }
 
-    let parsed_state: GoogleTotpState =
-        serde_json::from_str(&state_json).unwrap_or(GoogleTotpState {
-            redirect: "/".into(),
-            attempts: 1,
-        });
     let redirect_target = safe_redirect(Some(&parsed_state.redirect), "/");
     match verify_totp_or_backup(&st, uid, totp_secret.as_deref(), &user_email, clean, lang).await {
         Ok(SecondFactorOutcome::Verified) => {}

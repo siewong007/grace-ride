@@ -11,12 +11,12 @@ use base64::{
     Engine as _,
 };
 use ring::{
+    digest::{Context, SHA256},
     rand::SystemRandom,
     signature::{EcdsaKeyPair, RsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING, RSA_PKCS1_SHA256},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 
 use crate::web_push::PushOutcome;
@@ -144,7 +144,7 @@ impl FcmConfig {
         let key_pair = RsaKeyPair::from_pkcs8(&der)
             .map_err(|_| anyhow::anyhow!("invalid RSA PKCS#8 private key in service account"))?;
 
-        let mut hasher = Sha256::new();
+        let mut hasher = Context::new(&SHA256);
         hasher.update(project_id.as_bytes());
         hasher.update(b"|");
         hasher.update(client_email.as_bytes());
@@ -154,7 +154,11 @@ impl FcmConfig {
         hasher.update(endpoint_base.as_bytes());
         hasher.update(b"|");
         hasher.update(&der);
-        let cache_key: [u8; 32] = hasher.finalize().into();
+        let cache_key: [u8; 32] = hasher
+            .finish()
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 output is 32 bytes");
 
         Ok(Self {
             project_id,
@@ -177,12 +181,16 @@ impl FcmConfig {
     pub fn with_endpoints(mut self, token_uri: String, endpoint_base: String) -> Self {
         self.token_uri = token_uri;
         self.endpoint_base = endpoint_base.trim_end_matches('/').to_string();
-        let mut hasher = Sha256::new();
-        hasher.update(self.cache_key);
+        let mut hasher = Context::new(&SHA256);
+        hasher.update(&self.cache_key);
         hasher.update(self.token_uri.as_bytes());
         hasher.update(b"|");
         hasher.update(self.endpoint_base.as_bytes());
-        self.cache_key = hasher.finalize().into();
+        self.cache_key = hasher
+            .finish()
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 output is 32 bytes");
         self
     }
 
@@ -318,7 +326,7 @@ impl ApnsConfig {
             DEFAULT_APNS_PROD_BASE.to_string()
         };
 
-        let mut hasher = Sha256::new();
+        let mut hasher = Context::new(&SHA256);
         hasher.update(key_id_t.as_bytes());
         hasher.update(b"|");
         hasher.update(team_id_t.as_bytes());
@@ -326,7 +334,11 @@ impl ApnsConfig {
         hasher.update(bundle_id_t.as_bytes());
         hasher.update(b"|");
         hasher.update(&der);
-        let cache_key: [u8; 32] = hasher.finalize().into();
+        let cache_key: [u8; 32] = hasher
+            .finish()
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 output is 32 bytes");
 
         Ok(Self {
             key_id: key_id_t,

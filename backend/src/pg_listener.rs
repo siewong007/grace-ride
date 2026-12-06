@@ -22,13 +22,69 @@ struct ConfigNotifyPayload {
 }
 
 #[derive(Deserialize)]
-struct StreamNotifyPayload {
-    origin: String,
-    schema: String,
+struct StreamNotifyBatchItem {
     event: String,
     user_id: Option<i64>,
     unread: Option<i64>,
     text: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StreamNotifyPayload {
+    origin: String,
+    schema: String,
+    #[serde(default)]
+    event: Option<String>,
+    #[serde(default)]
+    user_id: Option<i64>,
+    #[serde(default)]
+    unread: Option<i64>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    batch: Option<Vec<StreamNotifyBatchItem>>,
+}
+
+async fn apply_stream_event(
+    codes: &CodeRegistry,
+    events: &EventHub,
+    event: &str,
+    user_id: Option<i64>,
+    unread: Option<i64>,
+    text: Option<String>,
+) {
+    match event {
+        "theme" => {
+            if let Some(t) = text {
+                codes.set_seasonal_theme(t.clone()).await;
+                events.publish_theme_local(t);
+            }
+        }
+        "codes" => {
+            if let Some(etag) = text {
+                events.publish_codes_local(etag);
+            }
+        }
+        "unread" => {
+            if let (Some(uid), Some(unread)) = (user_id, unread) {
+                events.publish_unread_local(uid, unread);
+            }
+        }
+        "push" => {
+            if let (Some(uid), Some(kind)) = (user_id, text) {
+                let static_kind: &'static str = match kind.as_str() {
+                    "chat" => "chat",
+                    "unread" => "unread",
+                    _ => "notify",
+                };
+                let _ = events.send_local(Push {
+                    user_id: uid,
+                    kind: static_kind,
+                });
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn spawn_config_listener(
@@ -108,34 +164,28 @@ pub fn spawn_config_listener_with_cache(
                                 if parsed.origin == origin_id() || parsed.schema != my_schema {
                                     continue;
                                 }
-                                match parsed.event.as_str() {
-                                    "theme" => {
-                                        if let Some(t) = parsed.text {
-                                            codes.set_seasonal_theme(t.clone()).await;
-                                            events.publish_theme_local(t);
-                                        }
+                                if let Some(items) = parsed.batch {
+                                    for item in items {
+                                        apply_stream_event(
+                                            &codes,
+                                            &events,
+                                            &item.event,
+                                            item.user_id,
+                                            item.unread,
+                                            item.text,
+                                        )
+                                        .await;
                                     }
-                                    "codes" => {
-                                        if let Some(etag) = parsed.text {
-                                            events.publish_codes_local(etag);
-                                        }
-                                    }
-                                    "unread" => {
-                                        if let (Some(uid), Some(unread)) = (parsed.user_id, parsed.unread) {
-                                            events.publish_unread_local(uid, unread);
-                                        }
-                                    }
-                                    "push" => {
-                                        if let (Some(uid), Some(kind)) = (parsed.user_id, parsed.text) {
-                                            let static_kind: &'static str = match kind.as_str() {
-                                                "chat" => "chat",
-                                                "unread" => "unread",
-                                                _ => "notify",
-                                            };
-                                            let _ = events.send_local(Push { user_id: uid, kind: static_kind });
-                                        }
-                                    }
-                                    _ => {}
+                                } else if let Some(event) = parsed.event.as_deref() {
+                                    apply_stream_event(
+                                        &codes,
+                                        &events,
+                                        event,
+                                        parsed.user_id,
+                                        parsed.unread,
+                                        parsed.text,
+                                    )
+                                    .await;
                                 }
                             }
                             Ok(msg) => {
@@ -145,18 +195,37 @@ pub fn spawn_config_listener_with_cache(
                                 if parsed.schema != my_schema {
                                     continue;
                                 }
-                                match codes.reload(&db).await {
-                                    Ok((_, etag)) => {
-                                        events.publish_codes_local(etag);
-                                    }
-                                    Err(e) => {
-                                        tracing::warn!(error = %e, "failed reloading CodeRegistry after pg_notify");
+                                if matches!(
+                                    parsed.table.as_str(),
+                                    "code_groups"
+                                        | "code_items"
+                                        | "feature_flags"
+                                        | "system_settings"
+                                        | "workflow_transitions"
+                                ) {
+                                    match codes.reload(&db).await {
+                                        Ok((_, etag)) => {
+                                            events.publish_codes_local(etag);
+                                        }
+                                        Err(e) => {
+                                            tracing::warn!(error = %e, "failed reloading CodeRegistry after pg_notify");
+                                        }
                                     }
                                 }
-                                if parsed.table == "system_settings" {
+                                if matches!(
+                                    parsed.table.as_str(),
+                                    "system_settings"
+                                        | "roles"
+                                        | "role_permissions"
+                                        | "groups"
+                                        | "passkeys"
+                                        | "biometric_credentials"
+                                ) {
                                     if let Some(ref sc) = session_cache {
                                         sc.clear();
                                     }
+                                }
+                                if parsed.table == "system_settings" {
                                     let theme = codes.seasonal_theme().await;
                                     events.publish_theme_local(theme);
                                 }

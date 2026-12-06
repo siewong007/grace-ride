@@ -14,7 +14,7 @@ use crate::error::{bad, conflict, forbidden, AppResult};
 use crate::perms::{self, Act, Page};
 use crate::routes::rides::seat_capacity;
 use crate::state::AppState;
-use crate::util::{audit, notify, now, require, system_message, ErrorKey};
+use crate::util::{audit, now, require, system_message, ErrorKey};
 
 use super::{
     drafts::DraftVisitorEntry, load_event, other_load_on, plan_drivers_on, plan_rides_on,
@@ -111,7 +111,18 @@ async fn apply_plan_impl(
         }
         Some(r)
     } else {
-        sqlx::query_as(
+        let candidate: Option<(
+            i64,
+            String,
+            String,
+            String,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        )> = sqlx::query_as(
             "SELECT d.id, d.status, d.assignments::text, d.visitors::text, d.submitted_by, d.created_by, d.updated_by,
                     d.locked_by, lbu.name, d.lock_expires_at
              FROM event_plan_drafts d
@@ -123,7 +134,36 @@ async fn apply_plan_impl(
         )
         .bind(id)
         .fetch_optional(&mut *tx)
-        .await?
+        .await?;
+        if is_approve_route {
+            candidate
+        } else {
+            // Only bind a pending draft on non-/approve `POST /plan` when caller supplies exact
+            // matching changes; ad-hoc edits never hijack a pending draft or run its staged visitors.
+            candidate.filter(|(_, _, assignments_raw, _, _, _, _, _, _, _)| {
+                let draft_assignments: Vec<DraftEntry> =
+                    serde_json::from_str(assignments_raw).unwrap_or_default();
+                if draft_assignments.is_empty() || req.changes.is_empty() {
+                    return false;
+                }
+                let draft_map: HashMap<i64, Option<i64>> = draft_assignments
+                    .iter()
+                    .map(|e| (e.ride_id, e.driver_id))
+                    .collect();
+                let req_map: HashMap<i64, Option<i64>> = req
+                    .changes
+                    .iter()
+                    .map(|c| (c.ride_id, c.driver_id))
+                    .collect();
+                req.changes
+                    .iter()
+                    .all(|c| draft_map.get(&c.ride_id).copied() == Some(c.driver_id))
+                    && draft_assignments.iter().all(|da| {
+                        req_map.get(&da.ride_id).copied() == Some(da.driver_id)
+                            || da.driver_id.is_none()
+                    })
+            })
+        }
     };
     if let Some(ref td) = target_draft {
         super::drafts::assert_not_locked_by_other(
@@ -666,6 +706,7 @@ async fn apply_plan_impl(
     let when = ev.starts_at.replace('T', " ");
     let mut gained: BTreeMap<i64, usize> = BTreeMap::new();
     let mut lost: BTreeMap<i64, Vec<&str>> = BTreeMap::new();
+    let mut passenger_notifs = Vec::new();
     for c in changes.values() {
         let r = by_id[&c.ride_id];
         if let Some(d) = c.driver_id {
@@ -686,23 +727,21 @@ async fn apply_plan_impl(
         }
         // A passenger who already had a confirmed driver hears that it's changing.
         if r.status == "confirmed" {
-            notify(
-                &st.db,
-                r.passenger_id,
-                (
-                    "交通组正在调整您的司机",
-                    "Transport staff are changing your driver",
+            let link = format!("/rides/{}", r.id);
+            let title_en = "Transport staff are changing your driver";
+            let meta = crate::notifications::infer_meta(&link, title_en);
+            passenger_notifs.push(crate::notifications::BatchNotifItem {
+                user_id: r.passenger_id,
+                title_zh: "交通组正在调整您的司机".into(),
+                title_en: title_en.into(),
+                body_zh: format!("{} · {}，确认后会再通知您。", ev.title, when),
+                body_en: format!(
+                    "{} · {}. We'll let you know once it's confirmed.",
+                    ev.title, when
                 ),
-                (
-                    &format!("{} · {}，确认后会再通知您。", ev.title, when),
-                    &format!(
-                        "{} · {}. We'll let you know once it's confirmed.",
-                        ev.title, when
-                    ),
-                ),
-                &format!("/rides/{}", r.id),
-            )
-            .await;
+                link,
+                meta,
+            });
         }
         audit(
             &st.db,
@@ -728,7 +767,15 @@ async fn apply_plan_impl(
             }
         }
     }
+    if !passenger_notifs.is_empty() {
+        crate::notifications::notify_batch(&st.db, passenger_notifs).await;
+    }
     // A driver from outside the event's groups learns only that it is a church event.
+    let mut affected_drivers: Vec<i64> = gained.keys().chain(lost.keys()).copied().collect();
+    affected_drivers.sort_unstable();
+    affected_drivers.dedup();
+    let visible_drivers =
+        crate::audience::members_seeing_event(&st.db, &affected_drivers, id).await?;
     let title_for = |sees: bool| -> (String, String) {
         if sees {
             (ev.title.clone(), ev.title.clone())
@@ -738,7 +785,7 @@ async fn apply_plan_impl(
     };
     let mut plan_notifs = Vec::with_capacity(gained.len() + lost.len());
     for (d, n) in &gained {
-        let (zh, en) = title_for(crate::audience::member_sees_event(&st.db, *d, id).await?);
+        let (zh, en) = title_for(visible_drivers.contains(d));
         plan_notifs.push(crate::notifications::BatchNotifItem {
             user_id: *d,
             title_zh: format!("交通组为您安排了 {n} 位乘客"),
@@ -760,7 +807,7 @@ async fn apply_plan_impl(
         });
     }
     for (d, names) in &lost {
-        let (zh, en) = title_for(crate::audience::member_sees_event(&st.db, *d, id).await?);
+        let (zh, en) = title_for(visible_drivers.contains(d));
         plan_notifs.push(crate::notifications::BatchNotifItem {
             user_id: *d,
             title_zh: "接送已改派".into(),

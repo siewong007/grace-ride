@@ -63,12 +63,6 @@
   color: var(--primary);
 }
 
-.driver-trip-time-block {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
 .driver-trip-time {
   font-size: var(--fs-lg);
   font-weight: 700;
@@ -122,8 +116,6 @@
 .driver-trip-actions > .quiet-disclosure {
   flex: 1 1 100%;
 }
-.btn.driver-trip-withdraw { margin-left: auto; color: var(--muted); }
-.btn.driver-trip-withdraw:hover { color: var(--danger); }
 @media (max-width: 767px) {
   .drive-schedule-body { display: flex; flex-direction: column; }
   .drive-trips-slot { order: -1; }
@@ -444,18 +436,6 @@
 .input-affix-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-.sample-preview-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  font-size: var(--fs-xs);
-  flex-wrap: wrap;
 }
 .integration-card {
   display: flex;

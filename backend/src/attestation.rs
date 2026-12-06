@@ -6,7 +6,6 @@
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use ring::signature;
-use sha2::{Digest, Sha256};
 
 pub const EXPECTED_ANDROID_PACKAGE: &str = "com.graceride";
 
@@ -685,7 +684,7 @@ pub fn verify_android_key_attestation_with_revoked(
         anyhow::bail!("attestation root certificate is not self-issued");
     }
     verify_cert_sig(root, root)?;
-    let root_spki_hash = hex::encode(Sha256::digest(root.spki_der));
+    let root_spki_hash = hex::encode(crate::util::sha256(root.spki_der));
     if !allowed_root_spki_sha256
         .iter()
         .any(|h| h.eq_ignore_ascii_case(&root_spki_hash))
@@ -935,7 +934,7 @@ mod tests {
         let sig_alg = der_seq(&[&der_tlv(0x06, OID_ECDSA_WITH_SHA256)]);
         let root_spki = der_seq(&[&ec_alg, &der_bitstring(root_kp.public_key().as_ref())]);
         let leaf_spki = der_seq(&[&ec_alg, &der_bitstring(leaf_kp.public_key().as_ref())]);
-        let root_spki_hash = hex::encode(Sha256::digest(&root_spki));
+        let root_spki_hash = hex::encode(crate::util::sha256(&root_spki));
 
         let validity = der_seq(&[
             &der_tlv(0x17, b"250101000000Z"),

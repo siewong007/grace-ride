@@ -2,17 +2,42 @@ use graceride_core::{
     arrange::{arrange_event_plan, arrange_event_plan_scenarios, EventArrangeInput},
     fare_sheet::{
         parse_csv, parse_fare_amount_rm, parse_fare_file, parse_fare_grid, ExistingAreaFareInput,
-        FareAreaInput,
+        FareAreaInput, FareWorkbookParseResult,
     },
-    order::{optimize_stop_order, StopOrderInput},
+    order::{optimize_stop_order, optimize_stop_orders_batch, StopOrderInput},
     pdf::{build_jpeg_pdf, build_vector_pdf, measure_wrap, JpegPage, VectorPage},
     plan_diagram::{route_er_connectors, ErLayoutGeometry},
     xlsx::{
         assert_safe_xlsx_xml, build_xlsx_workbook, read_xlsx_workbook, BuildXlsxInput, XlsxError,
-        XlsxSheetCell,
+        XlsxErrorCode, XlsxSheetCell, XlsxWorkbook,
     },
 };
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
+
+#[derive(Serialize)]
+struct JsonErr<'a> {
+    ok: bool,
+    code: &'a XlsxErrorCode,
+    message: &'a str,
+}
+
+#[derive(Serialize)]
+struct PlainOk {
+    ok: bool,
+}
+
+#[derive(Serialize)]
+struct WorkbookOk<'a> {
+    ok: bool,
+    workbook: &'a XlsxWorkbook,
+}
+
+#[derive(Serialize)]
+struct FareFileOk<'a> {
+    ok: bool,
+    result: &'a FareWorkbookParseResult,
+}
 
 /// Runs two-leg transport auto-arrangement synchronously in WASM from JSON board state.
 #[wasm_bindgen]
@@ -53,34 +78,45 @@ pub fn optimize_stop_order_json(input_json: &str) -> Result<String, JsValue> {
         .map_err(|e| JsValue::from_str(&format!("failed to serialize stop order output: {e}")))
 }
 
+/// Optimizes a batch of pickup stop-ordering requests in a single WASM call.
+#[wasm_bindgen]
+pub fn optimize_stop_orders_batch_json(input_json: &str) -> Result<String, JsValue> {
+    let inputs: Vec<StopOrderInput> = serde_json::from_str(input_json)
+        .map_err(|e| JsValue::from_str(&format!("invalid stop order batch input: {e}")))?;
+    let outputs = optimize_stop_orders_batch(&inputs).map_err(|e| JsValue::from_str(&e))?;
+    serde_json::to_string(&outputs)
+        .map_err(|e| JsValue::from_str(&format!("failed to serialize stop order batch: {e}")))
+}
+
 /// Parses an OOXML `.xlsx` archive into JSON (`{ ok: true, workbook }` or `{ ok: false, code, message }`).
 #[wasm_bindgen]
 pub fn read_xlsx_workbook_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let env = match read_xlsx_workbook(bytes) {
-        Ok(workbook) => serde_json::json!({ "ok": true, "workbook": workbook }),
-        Err(XlsxError { code, message }) => serde_json::json!({
-            "ok": false,
-            "code": code,
-            "message": message,
+    match read_xlsx_workbook(bytes) {
+        Ok(workbook) => serde_json::to_string(&WorkbookOk {
+            ok: true,
+            workbook: &workbook,
         }),
-    };
-    serde_json::to_string(&env)
-        .map_err(|e| JsValue::from_str(&format!("failed to serialize xlsx output: {e}")))
+        Err(XlsxError { code, message }) => serde_json::to_string(&JsonErr {
+            ok: false,
+            code: &code,
+            message: &message,
+        }),
+    }
+    .map_err(|e| JsValue::from_str(&format!("failed to serialize xlsx output: {e}")))
 }
 
 /// Validates XML text for forbidden DOCTYPE/ENTITY declarations.
 #[wasm_bindgen]
 pub fn assert_safe_xlsx_xml_json(xml: &str) -> Result<String, JsValue> {
-    let env = match assert_safe_xlsx_xml(xml) {
-        Ok(()) => serde_json::json!({ "ok": true }),
-        Err(XlsxError { code, message }) => serde_json::json!({
-            "ok": false,
-            "code": code,
-            "message": message,
+    match assert_safe_xlsx_xml(xml) {
+        Ok(()) => serde_json::to_string(&PlainOk { ok: true }),
+        Err(XlsxError { code, message }) => serde_json::to_string(&JsonErr {
+            ok: false,
+            code: &code,
+            message: &message,
         }),
-    };
-    serde_json::to_string(&env)
-        .map_err(|e| JsValue::from_str(&format!("failed to serialize xml check: {e}")))
+    }
+    .map_err(|e| JsValue::from_str(&format!("failed to serialize xml check: {e}")))
 }
 
 /// Builds a DEFLATE-compressed `.xlsx` workbook archive from a JSON sheet specification.
@@ -197,14 +233,16 @@ pub fn parse_fare_file_json(
         .map_err(|e| JsValue::from_str(&format!("invalid areas json: {e}")))?;
     let existing: Vec<ExistingAreaFareInput> = serde_json::from_str(existing_fares_json)
         .map_err(|e| JsValue::from_str(&format!("invalid existing fares json: {e}")))?;
-    let env = match parse_fare_file(bytes, file_name, &areas, &existing) {
-        Ok(result) => serde_json::json!({ "ok": true, "result": result }),
-        Err(XlsxError { code, message }) => serde_json::json!({
-            "ok": false,
-            "code": code,
-            "message": message,
+    match parse_fare_file(bytes, file_name, &areas, &existing) {
+        Ok(result) => serde_json::to_string(&FareFileOk {
+            ok: true,
+            result: &result,
         }),
-    };
-    serde_json::to_string(&env)
-        .map_err(|e| JsValue::from_str(&format!("failed to serialize fare file result: {e}")))
+        Err(XlsxError { code, message }) => serde_json::to_string(&JsonErr {
+            ok: false,
+            code: &code,
+            message: &message,
+        }),
+    }
+    .map_err(|e| JsValue::from_str(&format!("failed to serialize fare file result: {e}")))
 }

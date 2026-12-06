@@ -69,8 +69,6 @@ class RealtimeStreamClient(
     private val store: SecureStore? = null,
     private val biometric: org.pjstatecm.graceride.platform.BiometricAuthManager? = null,
     private val networkMonitor: org.pjstatecm.graceride.platform.NetworkMonitor? = null,
-    private val onThemeChanged: ((String) -> Unit)? = null,
-    private val onCodesChanged: (() -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
@@ -211,13 +209,8 @@ class RealtimeStreamClient(
                             }
                             return
                         }
-                        if (type == "theme") {
-                            if (trimmed.isNotEmpty()) onThemeChanged?.invoke(trimmed)
-                            return
-                        }
-                        if (type == "codes") {
-                            onCodesChanged?.invoke()
-                            _refreshEvents.tryEmit("codes")
+                        if (type == "theme" || type == "codes") {
+                            _refreshEvents.tryEmit(type)
                             return
                         }
                         if (trimmed.isNotEmpty()) {

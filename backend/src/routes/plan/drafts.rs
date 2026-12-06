@@ -1248,12 +1248,22 @@ pub(super) async fn return_draft(
     let notes = req.notes.unwrap_or_default().trim().to_string();
 
     let mut tx = st.db.begin().await?;
-    let target: Option<(i64, String, Option<i64>, Option<i64>)> = if let Some(did) = req.draft_id {
+    let target: Option<(
+        i64,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+    )> = if let Some(did) = req.draft_id {
         sqlx::query_as(
-            "SELECT id, status, submitted_by, created_by
-             FROM event_plan_drafts
-             WHERE id = $1 AND event_id = $2
-             FOR UPDATE",
+            "SELECT d.id, d.status, d.submitted_by, d.created_by,
+                    d.locked_by, lbu.name, d.lock_expires_at
+             FROM event_plan_drafts d
+             LEFT JOIN users lbu ON lbu.id = d.locked_by
+             WHERE d.id = $1 AND d.event_id = $2
+             FOR UPDATE OF d",
         )
         .bind(did)
         .bind(id)
@@ -1261,27 +1271,35 @@ pub(super) async fn return_draft(
         .await?
     } else {
         sqlx::query_as(
-            "SELECT id, status, submitted_by, created_by
-             FROM event_plan_drafts
-             WHERE event_id = $1 AND status = 'pending_approval'
-             ORDER BY version DESC, id DESC
+            "SELECT d.id, d.status, d.submitted_by, d.created_by,
+                    d.locked_by, lbu.name, d.lock_expires_at
+             FROM event_plan_drafts d
+             LEFT JOIN users lbu ON lbu.id = d.locked_by
+             WHERE d.event_id = $1 AND d.status = 'pending_approval'
+             ORDER BY d.version DESC, d.id DESC
              LIMIT 1
-             FOR UPDATE",
+             FOR UPDATE OF d",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
     };
 
-    let Some((did, cur_status, submitted_by, created_by)) = target else {
+    let Some((did, cur_status, submitted_by, created_by, locked_by, lbu_name, lock_expires_at)) =
+        target
+    else {
         return Err(bad(u.lang, ErrorKey::PlanDraftNotFound));
     };
-    if !matches!(
-        cur_status.as_str(),
-        "pending_approval" | "draft" | "returned"
-    ) {
+    if cur_status != "pending_approval" {
         return Err(conflict(u.lang, ErrorKey::DraftNotEditable));
     }
+    assert_not_locked_by_other(
+        &u,
+        locked_by,
+        lbu_name.as_deref(),
+        lock_expires_at.as_deref(),
+        &stamp,
+    )?;
 
     sqlx::query(
         "UPDATE event_plan_drafts

@@ -12,16 +12,13 @@ import org.pjstatecm.graceride.data.api.ApiException
 import org.pjstatecm.graceride.data.api.ApiProvider
 import org.pjstatecm.graceride.data.api.ApiService
 import org.pjstatecm.graceride.data.api.AuthEventBus
-import org.pjstatecm.graceride.data.api.BackupCodesRespDto
 import org.pjstatecm.graceride.data.api.BiometricEnrollment
 import org.pjstatecm.graceride.data.api.BiometricFinishReq
-import org.pjstatecm.graceride.data.api.BiometricInfo
 import org.pjstatecm.graceride.data.api.BiometricLoginStartReq
 import org.pjstatecm.graceride.data.api.BiometricReauthStartReq
 import org.pjstatecm.graceride.data.api.BiometricRegisterFinishReq
 import org.pjstatecm.graceride.data.api.DevUser
 import org.pjstatecm.graceride.data.api.GoogleConfigDto
-import org.pjstatecm.graceride.data.api.GoogleLinkStartReq
 import org.pjstatecm.graceride.data.api.GoogleNativeExchangeReq
 import org.pjstatecm.graceride.data.api.GoogleNativeExchangeResp
 import org.pjstatecm.graceride.data.api.GoogleStartReq
@@ -36,15 +33,11 @@ import org.pjstatecm.graceride.data.api.PasswordResetStatusDto
 import org.pjstatecm.graceride.data.api.PasskeyFinishReq
 import org.pjstatecm.graceride.data.api.PasskeyStart
 import org.pjstatecm.graceride.data.api.PasskeyStartReq
-import org.pjstatecm.graceride.data.api.SetPasswordReq
-import org.pjstatecm.graceride.data.api.TotpCodeReq
-import org.pjstatecm.graceride.data.api.TotpEnableRespDto
-import org.pjstatecm.graceride.data.api.TotpSetupDto
+import org.pjstatecm.graceride.data.api.RecoveryRequestIn
 import org.pjstatecm.graceride.data.api.TurnstileConfigDto
 import org.pjstatecm.graceride.data.api.UnlockReq
 import org.pjstatecm.graceride.data.api.apiCall
 import org.pjstatecm.graceride.data.api.apiJson
-import org.pjstatecm.graceride.data.session.OfflineSnapshotStore
 import org.pjstatecm.graceride.data.session.PersistentCookieJar
 import org.pjstatecm.graceride.data.session.SecureStore
 import org.pjstatecm.graceride.notifications.PushTokenRegistrar
@@ -140,7 +133,6 @@ class AuthRepository(
         store?.remove(HIDE_LOCK_DETAILS_KEY)
         store?.remove(NOTIF_PREFS_KEY)
         store?.let {
-            OfflineSnapshotStore.clear(it)
             org.pjstatecm.graceride.widget.WidgetSnapshotStore.clearStore(it)
         }
         biometric?.resetAppUnlocked()
@@ -157,7 +149,6 @@ class AuthRepository(
                     store?.remove(HIDE_LOCK_DETAILS_KEY)
                     store?.remove(NOTIF_PREFS_KEY)
                     store?.let {
-            OfflineSnapshotStore.clear(it)
             org.pjstatecm.graceride.widget.WidgetSnapshotStore.clearStore(it)
         }
                     biometric?.clearStaleEnrollmentIfOtherUser(m.id)
@@ -210,7 +201,6 @@ class AuthRepository(
         }
         lockedMe?.let(::cacheMe)
         store?.let {
-            OfflineSnapshotStore.clear(it)
             org.pjstatecm.graceride.widget.WidgetSnapshotStore.clearStore(it)
         }
         onLockedCallback?.invoke()
@@ -268,6 +258,9 @@ class AuthRepository(
     suspend fun turnstileConfig(): TurnstileConfigDto =
         apiCall(bus) { api.turnstileConfig() }
 
+    suspend fun recoveryRequest(email: String, reason: String, turnstileToken: String? = null): OkResponse =
+        apiCall(bus) { api.recoveryRequest(RecoveryRequestIn(email.trim(), reason.trim(), turnstileToken)) }
+
     suspend fun googleConfig(): GoogleConfigDto =
         apiCall(bus) { api.googleConfig() }
 
@@ -290,19 +283,6 @@ class AuthRepository(
                     client = "native",
                 )
             )
-        }
-        val verifier = resp.nativeVerifier?.trim().orEmpty()
-        if (verifier.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                store?.putString(GOOGLE_NATIVE_VERIFIER_KEY, verifier)
-            }
-        }
-        return resp
-    }
-
-    suspend fun startNativeGoogleLink(): GoogleStartResp {
-        val resp = apiCall(bus) {
-            api.googleLinkStart(GoogleLinkStartReq(client = "native"))
         }
         val verifier = resp.nativeVerifier?.trim().orEmpty()
         if (verifier.isNotEmpty()) {
@@ -371,11 +351,6 @@ class AuthRepository(
         }
     }
 
-    suspend fun unlinkGoogle() {
-        apiCall(bus) { api.googleUnlink() }
-        refresh(throwOnError = false)
-    }
-
     fun clearPendingGoogleVerifier() {
         store?.remove(GOOGLE_NATIVE_VERIFIER_KEY)
     }
@@ -435,25 +410,6 @@ class AuthRepository(
             )
         }
         biometric?.markAppUnlocked()
-        refresh(throwOnError = true)
-    }
-
-    suspend fun passkeyRegisterStart(): PasskeyStart = apiCall(bus) { api.passkeyRegisterStart() }
-
-    suspend fun passkeyRegisterFinish(
-        challengeId: String,
-        credentialJson: String,
-        label: String = defaultBiometricDeviceLabel(),
-    ) {
-        apiCall(bus) {
-            api.passkeyRegisterFinish(
-                PasskeyFinishReq(
-                    challenge_id = challengeId,
-                    credential = apiJson.parseToJsonElement(credentialJson),
-                    label = label.takeIf { it.isNotBlank() },
-                )
-            )
-        }
         refresh(throwOnError = true)
     }
 
@@ -640,19 +596,6 @@ class AuthRepository(
         }
     }
 
-    suspend fun biometrics(): List<BiometricInfo> = apiCall(bus) { api.biometrics() }
-
-    suspend fun deleteBiometric(id: Long) {
-        apiCall(bus) { api.deleteBiometric(id) }
-        val enrolled = biometric?.enrollment?.value
-        if (enrolled != null && enrolled.id == id) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                biometric.clearEnrollmentLocal()
-            }
-        }
-        refresh(throwOnError = false)
-    }
-
     suspend fun unlock(code: String, isBackupCode: Boolean) {
         apiCall(bus) {
             api.unlock(
@@ -700,62 +643,11 @@ class AuthRepository(
         }
     }
 
-    suspend fun lockSession() {
-        val res = apiCall(bus) { api.lock() }
-        if (res.loggedOut) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                clearLocalSessionIfNeeded(preserveVisitCookies = true)
-            }
-        } else {
-            onLocked()
-        }
-    }
-
-    suspend fun totpSetup(): TotpSetupDto = apiCall(bus) { api.totpSetup() }
-
-    suspend fun totpEnable(code: String): TotpEnableRespDto {
-        val res = apiCall(bus) { api.totpEnable(TotpCodeReq(code.trim())) }
-        refresh(throwOnError = false)
-        return res
-    }
-
-    suspend fun totpVerify(code: String): OkResponse {
-        val res = apiCall(bus) { api.totpVerify(TotpCodeReq(code.trim())) }
-        refresh(throwOnError = false)
-        return res
-    }
-
-    suspend fun totpReauth(code: String): OkResponse {
-        val res = apiCall(bus) { api.totpReauth(TotpCodeReq(code.trim())) }
-        biometric?.markAppUnlocked()
-        refresh(throwOnError = false)
-        return res
-    }
-
-    suspend fun setPassword(current: String?, newPassword: String): OkResponse {
-        val res = apiCall(bus) {
-            api.setPassword(
-                SetPasswordReq(
-                    current = current?.takeIf { it.isNotEmpty() },
-                    new_password = newPassword,
-                ),
-            )
-        }
-        refresh(throwOnError = false)
-        return res
-    }
-
     suspend fun passwordResetStatus(): PasswordResetStatusDto =
         apiCall(bus) { api.passwordResetStatus() }
 
     suspend fun passwordResetComplete(newPassword: String): OkResponse =
         apiCall(bus) { api.passwordResetComplete(PasswordResetCompleteReq(new_password = newPassword)) }
-
-    suspend fun regenerateBackupCodes(): BackupCodesRespDto {
-        val res = apiCall(bus) { api.regenerateBackupCodes() }
-        refresh(throwOnError = false)
-        return res
-    }
 
     suspend fun acceptTerms() {
         apiCall(bus) { api.acceptTerms(org.pjstatecm.graceride.data.api.TermsReq(accepted = true)) }

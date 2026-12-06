@@ -8,13 +8,25 @@ services:
     command:
       - postgres
       - -c
+      - shared_buffers=96MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - max_connections=30
+      - -c
       - random_page_cost=1.1
       - -c
       - effective_io_concurrency=200
       - -c
-      - work_mem=16MB
+      - work_mem=4MB
       - -c
-      - maintenance_work_mem=64MB
+      - maintenance_work_mem=32MB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - wal_buffers=4MB
+      - -c
+      - idle_in_transaction_session_timeout=30000
       - -c
       - jit=off
       - -c
@@ -25,7 +37,7 @@ services:
       POSTGRES_DB: grace_ride
     volumes:
       - pg-data:/var/lib/postgresql
-    shm_size: 128m
+    shm_size: 192m
     mem_limit: 512m
     pids_limit: 256
     stop_grace_period: 60s
@@ -53,6 +65,7 @@ services:
     environment:
       DATABASE_URL: postgres://grace:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}@db/grace_ride
       TRUST_PROXY: "true"
+      ARGON2_MAX_CONCURRENCY: "4"
       RUST_LOG: ${RUST_LOG:-grace_ride=info,tower_http=warn}
     env_file: .env.production
     volumes:

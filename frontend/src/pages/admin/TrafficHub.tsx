@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import '../../styles/planTransport.css';
@@ -619,7 +619,9 @@ export default function TrafficHub() {
             </div>
 
             {ridesView === 'all' ? (
-              <AdminRidesContent showExportTop={false} />
+              <Suspense fallback={<CardSkeleton />}>
+                <AdminRidesContent showExportTop={false} />
+              </Suspense>
             ) : (
               <div className="stack-sm">
                 <ErrorBox error={rideDrafts.error} onRetry={rideDrafts.reload} />

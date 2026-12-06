@@ -10,9 +10,9 @@ use axum::{
     Json,
 };
 use chrono::NaiveDate;
-use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio_stream::StreamExt;
 
 use crate::auth::CurrentUser;
 use crate::error::{bad, AppError, AppResult};

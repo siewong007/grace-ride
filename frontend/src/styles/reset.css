@@ -21,7 +21,7 @@ body {
 }
 a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.btn:hover, .card.link:hover, .bottom-tab:hover, .sidebar-link:hover, .row-link:hover, .topbar-brand:hover, .admin-sheet-link:hover, .admin-sheet-link:focus, .admin-sheet-link:active { text-decoration: none; }
+.btn:hover, .card.link:hover, .bottom-tab:hover, .sidebar-link:hover, .topbar-brand:hover, .admin-sheet-link:hover, .admin-sheet-link:focus, .admin-sheet-link:active { text-decoration: none; }
 h1, h2, h3, h4 { margin: 0; line-height: 1.3; }
 h1 { font-size: var(--fs-3xl); letter-spacing: -0.02em; font-weight: 700; }
 h2 { font-size: var(--fs-2xl); letter-spacing: -0.015em; }

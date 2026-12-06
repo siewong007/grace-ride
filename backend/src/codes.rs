@@ -12,7 +12,6 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::sync::RwLock;
 
@@ -350,7 +349,7 @@ async fn fetch_cache(db: &PgPool, version: u64) -> anyhow::Result<CodesCache> {
     };
 
     let payload = serde_json::to_vec(&(&groups, &items, &setting_defs, &flags)).unwrap_or_default();
-    let etag = format!("\"{}\"", &hex::encode(Sha256::digest(&payload))[..16]);
+    let etag = format!("\"{}\"", &hex::encode(crate::util::sha256(&payload))[..16]);
 
     let snapshot = Arc::new(CodesSnapshot {
         version,

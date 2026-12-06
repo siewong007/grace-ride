@@ -470,8 +470,8 @@ pub(in crate::routes::admin) async fn overview_report(
             ))
         };
 
-        let ((reimb_payouts, reimb_paid_by_month), (bills, bills_collected_by_month)) =
-            tokio::try_join!(reimb_pay_fut, bills_fut)?;
+        let (reimb_payouts, reimb_paid_by_month) = reimb_pay_fut.await?;
+        let (bills, bills_collected_by_month) = bills_fut.await?;
         Ok((
             json!({
                 "reimb_payouts": reimb_payouts,
@@ -512,13 +512,10 @@ pub(in crate::routes::admin) async fn overview_report(
         }))
     };
 
-    let (
-        (transport, rides_by_month),
-        (events, events_by_month),
-        reimb_review,
-        (finance, reimb_paid_by_month, bills_collected_by_month),
-        membership,
-    ) = tokio::try_join!(tr_fut, ev_fut, rev_fut, fin_fut, mem_fut)?;
+    let (transport, rides_by_month) = tr_fut.await?;
+    let (events, events_by_month) = ev_fut.await?;
+    let (reimb_review, membership) = tokio::try_join!(rev_fut, mem_fut)?;
+    let (finance, reimb_paid_by_month, bills_collected_by_month) = fin_fut.await?;
 
     let monthly_series: Vec<Value> = month_buckets(&w)
         .into_iter()
