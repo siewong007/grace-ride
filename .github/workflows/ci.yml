@@ -130,6 +130,7 @@ jobs:
           POSTGRES_DB: grace_ride_test
         ports: ["5432:5432"]
         options: >-
+          --shm-size=512m
           --health-cmd "pg_isready -U grace -d grace_ride_test"
           --health-interval 5s
           --health-timeout 5s
