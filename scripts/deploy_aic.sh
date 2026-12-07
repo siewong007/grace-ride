@@ -255,21 +255,21 @@ if [[ "$USE_EXISTING" == "0" ]]; then
   rm -rf "$REMOTE_STAGE"
 fi
 
+gr_compose() {
+  local -a extra=()
+  [[ -f /opt/vps-infra/overrides/graceride.resource.yml ]] && extra+=(-f /opt/vps-infra/overrides/graceride.resource.yml)
+  docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml "${extra[@]}" "$@"
+}
+
 net_internal=$(docker network inspect -f '{{.Internal}}' grace-ride_database 2>/dev/null || echo missing)
 if [[ "$net_internal" == "false" ]] && grep -qE '^[[:space:]]+internal:[[:space:]]+true' /opt/grace-ride/docker-compose.aic.yml; then
   echo "Migrating grace-ride_database network to internal: true (preserving volumes)..."
-  IMAGE_TAG="${TAG}" docker compose \
-    --env-file /opt/grace-ride/secrets.env \
-    -f /opt/grace-ride/docker-compose.aic.yml \
-    down
+  IMAGE_TAG="${TAG}" gr_compose down
 fi
 
 if [[ "$(docker inspect -f '{{.State.Running}}' grace-ride-db 2>/dev/null || echo false)" != "true" ]]; then
   echo "grace-ride-db is not running; booting database container first..."
-  IMAGE_TAG="${TAG}" docker compose \
-    --env-file /opt/grace-ride/secrets.env \
-    -f /opt/grace-ride/docker-compose.aic.yml \
-    up -d db
+  IMAGE_TAG="${TAG}" gr_compose up -d db
 fi
 db_healthy=0
 for _ in $(seq 1 30); do
@@ -325,16 +325,16 @@ rollback() {
     mv -f /opt/grace-ride/docker-compose.osrm.yml.prev /opt/grace-ride/docker-compose.osrm.yml
   fi
   set_image_tag "$old_tag"
-  if ! docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d --no-deps --force-recreate app; then
-    IMAGE_TAG="$old_tag" docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml down
-    IMAGE_TAG="$old_tag" docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d
+  if ! gr_compose up -d --no-deps --force-recreate app; then
+    IMAGE_TAG="$old_tag" gr_compose down
+    IMAGE_TAG="$old_tag" gr_compose up -d
   fi
 }
 trap rollback ERR
 
 set_image_tag "$TAG"
 grep -q "^IMAGE_TAG=${TAG}$" /opt/grace-ride/secrets.env
-docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d --no-deps --force-recreate app
+gr_compose up -d --no-deps --force-recreate app
 
 ok=0
 for i in $(seq 1 30); do
