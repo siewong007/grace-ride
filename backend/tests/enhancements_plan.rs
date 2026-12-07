@@ -430,6 +430,9 @@ async fn mobile_push_fcm_and_apns_signing_and_mock_delivery() {
         Arc,
     };
 
+    // Isolated nextest processes do not run common::setup(), so enable dev_mode for loopback mock delivery.
+    grace_ride::util::set_dev_mode(true);
+
     // Runtime-generated disposable RSA-2048 PKCS#8 PEM for FCM test (never hardcoded).
     let rsa_out = std::process::Command::new("openssl")
         .args([
