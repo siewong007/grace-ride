@@ -372,10 +372,11 @@ jobs:
     name: CI status gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, backend, frontend, android, ios, image]
+    needs: [changes, wasm, backend, frontend, android, ios, image]
     if: always() && github.event_name != 'schedule'
     env:
       RESULT_CHANGES: ${{ needs.changes.result }}
+      RESULT_WASM: ${{ needs.wasm.result }}
       RESULT_BACKEND: ${{ needs.backend.result }}
       RESULT_FRONTEND: ${{ needs.frontend.result }}
       RESULT_ANDROID: ${{ needs.android.result }}
@@ -389,7 +390,7 @@ jobs:
             echo "changes job result was $RESULT_CHANGES" >&2
             exit 1
           fi
-          for name in BACKEND FRONTEND ANDROID IOS IMAGE; do
+          for name in WASM BACKEND FRONTEND ANDROID IOS IMAGE; do
             var="RESULT_${name}"
             res="${!var}"
             case "$res" in

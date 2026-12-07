@@ -499,8 +499,8 @@ pub(super) async fn update_user(
                 .cloned()
                 .collect();
             if !added_unranked.is_empty() {
-                let perm_rows: Vec<(String, i64)> = sqlx::query_as(
-                    "SELECT rp.permission, r.is_system
+                let perm_rows: Vec<(String, String, i64)> = sqlx::query_as(
+                    "SELECT rp.role_key, rp.permission, r.is_system
                      FROM role_permissions rp
                      JOIN roles r ON r.key = rp.role_key
                      WHERE rp.role_key = ANY($1)",
@@ -509,10 +509,15 @@ pub(super) async fn update_user(
                 .fetch_all(&mut *tx)
                 .await?;
                 let caller_held = perms::for_roles(&mut *tx, &caller_roles).await?;
-                for (perm_key, is_system) in perm_rows {
+                for (role_key, perm_key, is_system) in perm_rows {
                     if let Some(perm) = perms::Perm::parse(&perm_key) {
+                        let exempt_admin_appointment = is_system == 1
+                            && role_key == perms::ADMIN_ROLE
+                            && perms::can_manage_admins(&caller_roles);
                         if perm.0.area() == perms::Area::Finance
-                            || (is_system == 0 && perm.0.sensitive() && !caller_held.contains(perm))
+                            || (!exempt_admin_appointment
+                                && perm.0.sensitive()
+                                && !caller_held.contains(perm))
                         {
                             return Err(forbidden(u.lang, ErrorKey::CannotGrantUnheldPermission));
                         }

@@ -28,13 +28,16 @@ internal fun isSafeExternalWebUrl(
     }
     val parsed = try {
         java.net.URI(trimmed)
+    } catch (_: java.net.URISyntaxException) {
+        return false
     } catch (_: IllegalArgumentException) {
         return false
     }
     val scheme = parsed.scheme?.lowercase() ?: return false
     val host = parsed.host?.trim().orEmpty()
     if (scheme == "tg") {
-        return host == "resolve" || parsed.schemeSpecificPart?.startsWith("//resolve") == true
+        return host.equals("resolve", ignoreCase = true) ||
+            parsed.schemeSpecificPart?.startsWith("//resolve") == true
     }
     val schemeAllowed = scheme == "https" || (scheme == "http" && allowDebugHttp)
     if (!schemeAllowed || host.isEmpty() || !parsed.userInfo.isNullOrEmpty()) {

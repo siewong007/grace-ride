@@ -470,6 +470,14 @@ pub(super) async fn create_post_event_reimbursements(
             return Err(bad(u.lang, ErrorKey::InvalidAction));
         }
 
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_event_mileage:' || $1::text, $2))",
+        )
+        .bind(event_id)
+        .bind(claim.driver_id)
+        .execute(&mut *tx)
+        .await?;
+
         let driver: Option<(String, String)> =
             sqlx::query_as("SELECT name, phone FROM users WHERE id = $1 AND status = 'active'")
                 .bind(claim.driver_id)
@@ -517,9 +525,15 @@ pub(super) async fn create_post_event_reimbursements(
         if claim.trip_type == "direct_return" {
             let has_return_ride_fare: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
-                     SELECT 1 FROM rides
-                     WHERE event_id = $1 AND driver_id = $2
-                       AND leg = 'return' AND reimbursement_amount_cents > 0
+                     SELECT 1 FROM rides r
+                     WHERE r.event_id = $1 AND r.driver_id = $2 AND r.leg = 'return'
+                       AND (
+                           r.reimbursement_amount_cents > 0
+                           OR EXISTS (
+                               SELECT 1 FROM reimbursements rm
+                               WHERE rm.ride_id = r.id AND rm.kind = 'mileage' AND rm.status <> 'rejected'
+                           )
+                       )
                  )",
             )
             .bind(event_id)

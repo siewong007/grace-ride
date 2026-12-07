@@ -68,10 +68,10 @@ fn parse_tlv(input: &[u8]) -> anyhow::Result<(DerTag, &[u8], &[u8], &[u8])> {
             if n == 0 && b == 0x80 {
                 anyhow::bail!("non-canonical DER high tag");
             }
-            n = n
-                .checked_shl(7)
-                .ok_or_else(|| anyhow::anyhow!("DER tag overflow"))?
-                | u32::from(b & 0x7f);
+            if n > (u32::MAX >> 7) {
+                anyhow::bail!("DER tag overflow");
+            }
+            n = (n << 7) | u32::from(b & 0x7f);
             if (b & 0x80) == 0 {
                 break n;
             }
@@ -608,6 +608,24 @@ pub fn require_attestation_enabled_for(dev_mode: bool, android_certs: &[String])
     }
 }
 
+const LEGACY_GOOGLE_ATTESTATION_ROOT_SERIAL: &str = "f92009e853b6b045";
+const LEGACY_GOOGLE_ATTESTATION_ROOT_SPKI_SHA256: &str =
+    "feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae";
+const MAX_ATTESTATION_CRL_AGE_SECS: u64 = 72 * 3600;
+
+pub fn check_attestation_crl_freshness(enforce: bool) -> anyhow::Result<()> {
+    if !enforce {
+        return Ok(());
+    }
+    match crl_age_secs() {
+        None => anyhow::bail!("Google Key Attestation CRL has not been loaded yet"),
+        Some(age) if age > MAX_ATTESTATION_CRL_AGE_SECS => {
+            anyhow::bail!("Google Key Attestation CRL is stale ({age}s old)")
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 pub fn verify_android_key_attestation(
     chain_der: &[Vec<u8>],
     expected_pubkey_65: &[u8],
@@ -616,6 +634,7 @@ pub fn verify_android_key_attestation(
     allowed_root_spki_sha256: &[String],
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
+    check_attestation_crl_freshness(!cfg!(test) && !crate::util::is_dev_mode())?;
     let snapshot = revoked_cache()
         .read()
         .map(|g| g.clone())
@@ -645,14 +664,19 @@ pub fn verify_android_key_attestation_with_revoked(
     }
     let mut certs = Vec::with_capacity(chain_der.len());
     for der in chain_der {
-        let c = parse_cert(der)?;
-        if now < c.not_before || now > c.not_after {
+        certs.push(parse_cert(der)?);
+    }
+    let root = certs.last().expect("chain non-empty");
+    let root_spki_hash = hex::encode(crate::util::sha256(root.spki_der));
+    let is_legacy_google_root = root.serial_hex == LEGACY_GOOGLE_ATTESTATION_ROOT_SERIAL
+        && root_spki_hash.eq_ignore_ascii_case(LEGACY_GOOGLE_ATTESTATION_ROOT_SPKI_SHA256);
+    for c in &certs {
+        if now < c.not_before || (!is_legacy_google_root && now > c.not_after) {
             anyhow::bail!("attestation certificate expired or not yet valid");
         }
         if revoked_serials.contains(&c.serial_hex) {
             anyhow::bail!("attestation certificate serial is revoked");
         }
-        certs.push(c);
     }
 
     // 1. Leaf key matches submitted 65-byte EC P-256 public key.
@@ -684,7 +708,6 @@ pub fn verify_android_key_attestation_with_revoked(
         anyhow::bail!("attestation root certificate is not self-issued");
     }
     verify_cert_sig(root, root)?;
-    let root_spki_hash = hex::encode(crate::util::sha256(root.spki_der));
     if !allowed_root_spki_sha256
         .iter()
         .any(|h| h.eq_ignore_ascii_case(&root_spki_hash))
@@ -1180,5 +1203,15 @@ mod tests {
         let der_yes = make_cert(&ku_with_sign);
         let parsed_yes = parse_cert(&der_yes).unwrap();
         assert_eq!(parsed_yes.key_usage_cert_sign, Some(true));
+    }
+
+    #[test]
+    fn parse_tlv_rejects_tag_overflow_and_stale_crl_check_fails_closed() {
+        let overflow_tag = [0x1f, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x00];
+        assert!(parse_tlv(&overflow_tag).is_err());
+        if crl_age_secs().is_none() {
+            assert!(check_attestation_crl_freshness(true).is_err());
+        }
+        assert!(check_attestation_crl_freshness(false).is_ok());
     }
 }

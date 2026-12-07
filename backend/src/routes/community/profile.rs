@@ -669,16 +669,33 @@ pub(super) async fn export_my_data(
             String,
             i64,
             String,
-            i64,
-            String,
             String,
             i64,
             String,
+            String,
+            i64,
+            String,
+            Option<i64>,
+            bool,
+            Vec<i64>,
         ),
     >(
-        "SELECT id, event_id, pickup_at, pickup_area_id, destination, seats, status, leg,
-                reimbursement_amount_cents, created_at
-         FROM rides WHERE driver_id = $1 ORDER BY id DESC",
+        "SELECT r.id, r.event_id, r.pickup_at, r.pickup_area_id, a.name, r.destination, r.seats,
+                r.status, r.leg, r.reimbursement_amount_cents, r.created_at,
+                e.created_by, COALESCE(eg_agg.event_is_all, false),
+                COALESCE(eg_agg.event_group_ids, '{}'::BIGINT[])
+         FROM rides r
+         JOIN areas a ON a.id = r.pickup_area_id
+         LEFT JOIN events e ON e.id = r.event_id
+         LEFT JOIN LATERAL (
+             SELECT bool_or(g.is_all = 1) AS event_is_all,
+                    array_agg(eg.group_id) AS event_group_ids
+             FROM event_groups eg
+             JOIN groups g ON g.id = eg.group_id
+             WHERE eg.event_id = r.event_id
+         ) eg_agg ON r.event_id IS NOT NULL
+         WHERE r.driver_id = $1
+         ORDER BY r.id DESC",
     )
     .bind(u.id)
     .fetch_all(&st.db)
@@ -690,19 +707,37 @@ pub(super) async fn export_my_data(
             event_id,
             pickup_at,
             pickup_area_id,
+            area_name,
             destination,
             seats,
             status,
             leg,
             reimb_cents,
             created_at,
+            ev_created_by,
+            ev_is_all,
+            ev_group_ids,
         )| {
+            let show_address = matches!(status.as_str(), "confirmed" | "in_progress");
+            let visible_destination = if !show_address && leg == "return" {
+                area_name
+            } else {
+                destination
+            };
+            let visible_event_id = event_id.filter(|_| {
+                crate::audience::sees_event(
+                    &u,
+                    ev_created_by.unwrap_or(0),
+                    ev_is_all,
+                    &ev_group_ids,
+                )
+            });
             json!({
                 "id": id,
-                "event_id": event_id,
+                "event_id": visible_event_id,
                 "pickup_at": pickup_at,
                 "pickup_area_id": pickup_area_id,
-                "destination": destination,
+                "destination": visible_destination,
                 "seats": seats,
                 "status": status,
                 "leg": leg,
@@ -1022,23 +1057,50 @@ pub async fn request_erasure(
             Some("会员提交账号删除请求并停用 / Member requested deactivation"),
         )
         .await?;
-        sqlx::query(
+        let released_rides: Vec<(i64, i64, String)> = sqlx::query_as(
             "UPDATE rides
              SET status = 'pending_driver', driver_id = NULL, trip_id = NULL,
                  needs_attention = CASE WHEN status IN ('confirmed','pending_driver_confirm') THEN 1 ELSE 0 END,
                  attention_reason = '原司机已提交账号停用请求，需重新安排',
                  updated_at = $2
              WHERE driver_id = $1
-               AND status IN ('pending_passenger','pending_approval','pending_driver_confirm','confirmed')",
+               AND status IN ('pending_passenger','pending_approval','pending_driver_confirm','confirmed')
+             RETURNING id, passenger_id, status",
         )
         .bind(u.id)
         .bind(now())
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE plan_visitors
+             SET driver_id = NULL
+             WHERE driver_id = $1
+               AND event_id IN (SELECT id FROM events WHERE status = 'published')",
+        )
+        .bind(u.id)
         .execute(&mut *tx)
         .await?;
 
         tx.commit().await?;
         st.session_cache.invalidate_user(u.id);
         crate::stream::revoke_user(u.id);
+
+        for (ride_id, passenger_id, _) in released_rides {
+            crate::util::notify(
+                &st.db,
+                passenger_id,
+                ("司机已停用账号", "Driver deactivated account"),
+                (
+                    &format!("{} 已停用账号，工作人员正在为您重新安排司机", u.name),
+                    &format!(
+                        "{} deactivated their account; coordinators are arranging another driver",
+                        u.name
+                    ),
+                ),
+                &format!("/rides/{ride_id}"),
+            )
+            .await;
+        }
 
         jar.remove(Cookie::build(SESSION_COOKIE).path("/").build())
             .remove(

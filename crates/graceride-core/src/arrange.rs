@@ -29,6 +29,7 @@ const OTHER_AREA_KM: f64 = 6.0;
 const EMPTY_CAR_KM: f64 = 2.0;
 const LAST_DRIVER_KM: f64 = 2.0;
 const PAIRED_LEG_CONTINUITY_KM: f64 = 3.0;
+const LOW_STEP_BONUS_KM: f64 = 2.5;
 const RECURRING_AVAILABILITY_BONUS_KM: f64 = 1.5;
 const SUPPER_MISMATCH_KM: f64 = 6.0;
 const TIME_SPREAD_PENALTY_KM: f64 = 2.5;
@@ -129,11 +130,51 @@ pub struct Placement {
     pub together: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BottleneckKind {
+    WheelchairShortage,
+    ChildSeatShortage,
+    GroupScopeMismatch,
+    NonCarpoolLocked,
+    SeatFragmentation,
+    TotalCapacityShortage,
+    DriverIsPassenger,
+    NoDriversAvailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RescueOption {
+    pub kind: String,
+    #[serde(default)]
+    pub driver_id: Option<i64>,
+    pub free_seats: i64,
+    #[serde(default)]
+    pub km: Option<f64>,
+    pub seats_needed: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnplacedDiagnosis {
+    pub ride_id: i64,
+    pub primary_bottleneck: BottleneckKind,
+    pub seats_needed: i64,
+    pub total_free_seats_compatible: i64,
+    #[serde(default)]
+    pub rescue_options: Vec<RescueOption>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Arrangement {
     pub placed: Vec<Placement>,
     /// Passengers no car had room for.
     pub unplaced: Vec<i64>,
+    /// Number of riders saved from unplaced via augmenting-path car rebalancing.
+    #[serde(default)]
+    pub rescued_count: usize,
+    /// Counterfactual bottleneck explanations and rescue hints for each remaining unplaced ride.
+    #[serde(default)]
+    pub diagnoses: Vec<UnplacedDiagnosis>,
 }
 
 /// `fixed`: ride id → driver id for passengers the board already assigned; they stay put.
@@ -164,12 +205,22 @@ fn arrange_with_weights(
     let mut rider_car: Vec<Option<usize>> = vec![None; n_r];
     let mut is_fixed: Vec<bool> = vec![false; n_r];
     let mut open = Vec::new();
+    let seat_of = |idx: usize| -> i64 { riders[idx].seats.max(1) };
+    let clean_point = |pt: Option<LatLng>| -> Option<LatLng> {
+        pt.filter(|p| {
+            p.lat.is_finite()
+                && (-90.0..=90.0).contains(&p.lat)
+                && p.lng.is_finite()
+                && (-180.0..=180.0).contains(&p.lng)
+        })
+    };
+
     for (i, r) in riders.iter().enumerate() {
         if let Some(&d) = fixed.get(&r.ride_id) {
             is_fixed[i] = true;
             if let Some(&c) = car_idx.get(&d) {
                 groups[c].push(i);
-                car_seats[c] += r.seats;
+                car_seats[c] += seat_of(i);
                 rider_car[i] = Some(c);
             }
         } else {
@@ -178,9 +229,30 @@ fn arrange_with_weights(
     }
 
     if n_c == 0 || open.is_empty() {
+        let mut unplaced: Vec<i64> = open.iter().map(|&i| riders[i].ride_id).collect();
+        unplaced.sort();
+        let mut diagnoses: Vec<UnplacedDiagnosis> = open
+            .into_iter()
+            .map(|i| UnplacedDiagnosis {
+                ride_id: riders[i].ride_id,
+                primary_bottleneck: BottleneckKind::NoDriversAvailable,
+                seats_needed: seat_of(i),
+                total_free_seats_compatible: 0,
+                rescue_options: vec![RescueOption {
+                    kind: "add_capacity".into(),
+                    driver_id: None,
+                    free_seats: 0,
+                    km: None,
+                    seats_needed: seat_of(i),
+                }],
+            })
+            .collect();
+        diagnoses.sort_by_key(|d| d.ride_id);
         return Arrangement {
             placed: Vec::new(),
-            unplaced: open.into_iter().map(|i| riders[i].ride_id).collect(),
+            unplaced,
+            rescued_count: 0,
+            diagnoses,
         };
     }
 
@@ -188,6 +260,7 @@ fn arrange_with_weights(
     struct RiderMeta {
         is_wheelchair: bool,
         is_stroller: bool,
+        prefers_low_step: bool,
         supper: u8,
         pickup_mins: Option<i64>,
     }
@@ -195,8 +268,8 @@ fn arrange_with_weights(
         .iter()
         .map(|r| {
             let trimmed = r.assistance.trim();
-            let (is_wheelchair, is_stroller) = if trimmed.is_empty() {
-                (false, false)
+            let (is_wheelchair, is_stroller, prefers_low_step) = if trimmed.is_empty() {
+                (false, false, false)
             } else {
                 let assist = trimmed.to_ascii_lowercase();
                 (
@@ -212,6 +285,18 @@ fn arrange_with_weights(
                         || r.assistance.contains("儿童座椅")
                         || r.assistance.contains("兒童座椅")
                         || r.assistance.contains("安全座椅"),
+                    assist.contains("low step")
+                        || assist.contains("low-step")
+                        || assist.contains("walker")
+                        || assist.contains("cane")
+                        || assist.contains("crutch")
+                        || assist.contains("elder")
+                        || r.assistance.contains("低底盘")
+                        || r.assistance.contains("低台阶")
+                        || r.assistance.contains("拐杖")
+                        || r.assistance.contains("助行器")
+                        || r.assistance.contains("行动不便")
+                        || r.assistance.contains("上车困难"),
                 )
             };
             let supper = match r.supper_choice.as_str() {
@@ -227,6 +312,7 @@ fn arrange_with_weights(
             RiderMeta {
                 is_wheelchair,
                 is_stroller,
+                prefers_low_step,
                 supper,
                 pickup_mins,
             }
@@ -237,7 +323,12 @@ fn arrange_with_weights(
     let mut dist_scaled_km = vec![0.0_f64; n_r * n_r];
     for i in 0..n_r {
         for j in (i + 1)..n_r {
-            let d = distance_km(&riders[i], &riders[j]) * weights.distance_scale;
+            let d = distance_km_clean(
+                riders[i].area_id,
+                clean_point(riders[i].point),
+                riders[j].area_id,
+                clean_point(riders[j].point),
+            ) * weights.distance_scale;
             dist_scaled_km[i * n_r + j] = d;
             dist_scaled_km[j * n_r + i] = d;
         }
@@ -270,6 +361,9 @@ fn arrange_with_weights(
             if r.paired_driver_id == Some(car.driver_id) {
                 km -= PAIRED_LEG_CONTINUITY_KM;
             }
+            if m.prefers_low_step && car.low_step {
+                km -= LOW_STEP_BONUS_KM;
+            }
             if car.recurring_areas.contains(&r.area_id) {
                 km -= RECURRING_AVAILABILITY_BONUS_KM;
             }
@@ -280,7 +374,7 @@ fn arrange_with_weights(
     let fits_into = |c: usize, used_seats: i64, count: usize, i: usize| -> bool {
         let car = &cars[c];
         can_pair[c * n_r + i]
-            && used_seats + riders[i].seats <= car.seats_left
+            && used_seats + seat_of(i) <= car.seats_left
             && (car.carpool || (car.other_rides == 0 && count == 0))
     };
 
@@ -349,11 +443,11 @@ fn arrange_with_weights(
         (
             !riders[i].needs_assistance,
             opts,
-            -riders[i].seats,
+            -seat_of(i),
             riders[i].ride_id,
         )
     });
-    let mut unplaced = Vec::new();
+    let mut unplaced_indices: Vec<usize> = Vec::new();
     let mut placed_by_us: Vec<usize> = Vec::with_capacity(open.len());
     for &i in &open {
         let mut best: Option<(usize, f64)> = None;
@@ -371,13 +465,328 @@ fn arrange_with_weights(
         match best {
             Some((c, _)) => {
                 groups[c].push(i);
-                car_seats[c] += riders[i].seats;
+                car_seats[c] += seat_of(i);
                 rider_car[i] = Some(c);
                 is_placed_by_us[i] = true;
                 placed_by_us.push(i);
             }
-            None => unplaced.push(riders[i].ride_id),
+            None => unplaced_indices.push(i),
         }
+    }
+
+    // Smart Rescue Pass: bounded 1-hop, pair-eviction, and 2-hop Kempe-chain rebalancing
+    // to recover unplaced riders blocked by greedy car hogging or seat fragmentation.
+    let mut rescued_count: usize = 0;
+    if !unplaced_indices.is_empty() {
+        unplaced_indices.sort_by_key(|&i| {
+            let compat = (0..n_c).filter(|&c| can_pair[c * n_r + i]).count();
+            (
+                !(meta[i].is_wheelchair || meta[i].is_stroller || riders[i].needs_assistance),
+                -seat_of(i),
+                compat,
+                riders[i].ride_id,
+            )
+        });
+
+        let mut remaining_unplaced: Vec<usize> = Vec::with_capacity(unplaced_indices.len());
+        enum RescueMove {
+            OneHop {
+                target_car: usize,
+                evict: usize,
+                dest: usize,
+            },
+            TwoEvict {
+                target_car: usize,
+                evict1: usize,
+                dest1: usize,
+                evict2: usize,
+                dest2: usize,
+            },
+            KempeTwoHop {
+                target_car: usize,
+                evict1: usize,
+                mid_car: usize,
+                evict2: usize,
+                dest2: usize,
+            },
+        }
+
+        for u in unplaced_indices {
+            let su = seat_of(u);
+            let mut chosen: Option<(f64, RescueMove)> = None;
+
+            for c in 0..n_c {
+                if !can_pair[c * n_r + u] || cars[c].seats_left < su {
+                    continue;
+                }
+                if !cars[c].carpool
+                    && (cars[c].other_rides > 0
+                        || groups[c].iter().any(|&idx| !is_placed_by_us[idx]))
+                {
+                    continue;
+                }
+                let movable: Vec<usize> = groups[c]
+                    .iter()
+                    .copied()
+                    .filter(|&idx| is_placed_by_us[idx])
+                    .collect();
+                if movable.is_empty() {
+                    continue;
+                }
+
+                // 1. Single-rider eviction (r1: c -> c2, u -> c).
+                for &r1 in &movable {
+                    let s1 = seat_of(r1);
+                    let rem_seats = car_seats[c] - s1;
+                    let rem_cnt = groups[c].len() - 1;
+                    if rem_seats + su > cars[c].seats_left {
+                        continue;
+                    }
+                    if !cars[c].carpool && rem_cnt > 0 {
+                        continue;
+                    }
+                    for c2 in 0..n_c {
+                        if c2 == c || !fits_into(c2, car_seats[c2], groups[c2].len(), r1) {
+                            continue;
+                        }
+                        let score = base_cost[c * n_r + u] + base_cost[c2 * n_r + r1]
+                            - base_cost[c * n_r + r1];
+                        if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+                            chosen = Some((
+                                score,
+                                RescueMove::OneHop {
+                                    target_car: c,
+                                    evict: r1,
+                                    dest: c2,
+                                },
+                            ));
+                        }
+                    }
+                }
+
+                // 2. Pair eviction (evict two 1-2 seat riders to fit a multi-seat party u in carpool).
+                if chosen.is_none() && cars[c].carpool && movable.len() >= 2 {
+                    for (idx_a, &r1) in movable.iter().enumerate() {
+                        let s1 = seat_of(r1);
+                        for &r2 in &movable[idx_a + 1..] {
+                            let s2 = seat_of(r2);
+                            if car_seats[c] - s1 - s2 + su > cars[c].seats_left {
+                                continue;
+                            }
+                            for c2 in 0..n_c {
+                                if c2 == c || !fits_into(c2, car_seats[c2], groups[c2].len(), r1) {
+                                    continue;
+                                }
+                                let c2_seats_after = car_seats[c2] + s1;
+                                let c2_cnt_after = groups[c2].len() + 1;
+                                for c3 in 0..n_c {
+                                    if c3 == c {
+                                        continue;
+                                    }
+                                    let (u3_seats, u3_cnt) = if c3 == c2 {
+                                        (c2_seats_after, c2_cnt_after)
+                                    } else {
+                                        (car_seats[c3], groups[c3].len())
+                                    };
+                                    if !fits_into(c3, u3_seats, u3_cnt, r2) {
+                                        continue;
+                                    }
+                                    let score = base_cost[c * n_r + u]
+                                        + base_cost[c2 * n_r + r1]
+                                        + base_cost[c3 * n_r + r2]
+                                        - base_cost[c * n_r + r1]
+                                        - base_cost[c * n_r + r2];
+                                    if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+                                        chosen = Some((
+                                            score,
+                                            RescueMove::TwoEvict {
+                                                target_car: c,
+                                                evict1: r1,
+                                                dest1: c2,
+                                                evict2: r2,
+                                                dest2: c3,
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. 2-hop Kempe chain (r2: c2 -> c3, r1: c -> c2, u -> c).
+                if chosen.is_none() {
+                    for &r1 in &movable {
+                        let s1 = seat_of(r1);
+                        if car_seats[c] - s1 + su > cars[c].seats_left {
+                            continue;
+                        }
+                        if !cars[c].carpool && groups[c].len() > 1 {
+                            continue;
+                        }
+                        for c2 in 0..n_c {
+                            if c2 == c || !can_pair[c2 * n_r + r1] || cars[c2].seats_left < s1 {
+                                continue;
+                            }
+                            if !cars[c2].carpool
+                                && (cars[c2].other_rides > 0
+                                    || groups[c2].iter().any(|&idx| !is_placed_by_us[idx]))
+                            {
+                                continue;
+                            }
+                            for &r2 in &groups[c2] {
+                                if !is_placed_by_us[r2] {
+                                    continue;
+                                }
+                                let s2 = seat_of(r2);
+                                if car_seats[c2] - s2 + s1 > cars[c2].seats_left {
+                                    continue;
+                                }
+                                if !cars[c2].carpool && groups[c2].len() > 1 {
+                                    continue;
+                                }
+                                for c3 in 0..n_c {
+                                    if c3 == c
+                                        || c3 == c2
+                                        || !fits_into(c3, car_seats[c3], groups[c3].len(), r2)
+                                    {
+                                        continue;
+                                    }
+                                    let score = base_cost[c * n_r + u]
+                                        + base_cost[c2 * n_r + r1]
+                                        + base_cost[c3 * n_r + r2]
+                                        - base_cost[c * n_r + r1]
+                                        - base_cost[c2 * n_r + r2]
+                                        + 1.0;
+                                    if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+                                        chosen = Some((
+                                            score,
+                                            RescueMove::KempeTwoHop {
+                                                target_car: c,
+                                                evict1: r1,
+                                                mid_car: c2,
+                                                evict2: r2,
+                                                dest2: c3,
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let move_rider = |groups: &mut [Vec<usize>],
+                              car_seats: &mut [i64],
+                              rider_car: &mut [Option<usize>],
+                              r_idx: usize,
+                              from_c: usize,
+                              to_c: usize| {
+                if let Some(pos) = groups[from_c].iter().position(|&x| x == r_idx) {
+                    groups[from_c].remove(pos);
+                }
+                let s = seat_of(r_idx);
+                car_seats[from_c] -= s;
+                car_seats[to_c] += s;
+                groups[to_c].push(r_idx);
+                rider_car[r_idx] = Some(to_c);
+            };
+
+            match chosen {
+                Some((
+                    _,
+                    RescueMove::OneHop {
+                        target_car,
+                        evict,
+                        dest,
+                    },
+                )) => {
+                    move_rider(
+                        &mut groups,
+                        &mut car_seats,
+                        &mut rider_car,
+                        evict,
+                        target_car,
+                        dest,
+                    );
+                    groups[target_car].push(u);
+                    car_seats[target_car] += su;
+                    rider_car[u] = Some(target_car);
+                    is_placed_by_us[u] = true;
+                    placed_by_us.push(u);
+                    rescued_count += 1;
+                }
+                Some((
+                    _,
+                    RescueMove::TwoEvict {
+                        target_car,
+                        evict1,
+                        dest1,
+                        evict2,
+                        dest2,
+                    },
+                )) => {
+                    move_rider(
+                        &mut groups,
+                        &mut car_seats,
+                        &mut rider_car,
+                        evict1,
+                        target_car,
+                        dest1,
+                    );
+                    move_rider(
+                        &mut groups,
+                        &mut car_seats,
+                        &mut rider_car,
+                        evict2,
+                        target_car,
+                        dest2,
+                    );
+                    groups[target_car].push(u);
+                    car_seats[target_car] += su;
+                    rider_car[u] = Some(target_car);
+                    is_placed_by_us[u] = true;
+                    placed_by_us.push(u);
+                    rescued_count += 1;
+                }
+                Some((
+                    _,
+                    RescueMove::KempeTwoHop {
+                        target_car,
+                        evict1,
+                        mid_car,
+                        evict2,
+                        dest2,
+                    },
+                )) => {
+                    move_rider(
+                        &mut groups,
+                        &mut car_seats,
+                        &mut rider_car,
+                        evict2,
+                        mid_car,
+                        dest2,
+                    );
+                    move_rider(
+                        &mut groups,
+                        &mut car_seats,
+                        &mut rider_car,
+                        evict1,
+                        target_car,
+                        mid_car,
+                    );
+                    groups[target_car].push(u);
+                    car_seats[target_car] += su;
+                    rider_car[u] = Some(target_car);
+                    is_placed_by_us[u] = true;
+                    placed_by_us.push(u);
+                    rescued_count += 1;
+                }
+                None => remaining_unplaced.push(u),
+            }
+        }
+        unplaced_indices = remaining_unplaced;
     }
 
     let mut car_costs: Vec<f64> = (0..n_c)
@@ -398,7 +807,7 @@ fn arrange_with_weights(
             let Some(pos_in_from) = groups[from].iter().position(|&x| x == i) else {
                 continue;
             };
-            let r_seats = riders[i].seats;
+            let r_seats = seat_of(i);
             groups[from].remove(pos_in_from);
             let old_from = car_costs[from];
             let new_from = car_cost(from, &groups[from], &is_placed_by_us);
@@ -444,8 +853,8 @@ fn arrange_with_weights(
                 if a == b || !can_pair[b * n_r + i] || !can_pair[a * n_r + j] {
                     continue;
                 }
-                let si = riders[i].seats;
-                let sj = riders[j].seats;
+                let si = seat_of(i);
+                let sj = seat_of(j);
                 let new_a_seats = car_seats[a] - si + sj;
                 let new_b_seats = car_seats[b] - sj + si;
                 if new_a_seats > cars[a].seats_left || new_b_seats > cars[b].seats_left {
@@ -527,7 +936,7 @@ fn arrange_with_weights(
         }
     }
 
-    // Explain each placement.
+    // Explain each placement and diagnose every remaining unplaced ride.
     let mut placed = Vec::with_capacity(placed_by_us.len());
     for (c, g) in groups.iter().enumerate() {
         for &i in g.iter().filter(|&&idx| is_placed_by_us[idx]) {
@@ -536,7 +945,12 @@ fn arrange_with_weights(
                 .iter()
                 .copied()
                 .filter(|&j| j != i)
-                .map(|j| (j, metres(r, &riders[j])))
+                .map(|j| {
+                    (
+                        j,
+                        metres_clean(clean_point(r.point), clean_point(riders[j].point)),
+                    )
+                })
                 .min_by(|a, b| {
                     let key = |m: Option<f64>, j: usize| {
                         (m.unwrap_or(f64::INFINITY), riders[j].area_id != r.area_id)
@@ -560,8 +974,195 @@ fn arrange_with_weights(
         }
     }
     placed.sort_by_key(|p| p.ride_id);
+
+    let mut diagnoses: Vec<UnplacedDiagnosis> = Vec::with_capacity(unplaced_indices.len());
+    for &u in &unplaced_indices {
+        let r = &riders[u];
+        let m = &meta[u];
+        let su = seat_of(u);
+        let mut total_free_compat: i64 = 0;
+        let mut max_free_compat: i64 = 0;
+        let mut outside_group_opts: Vec<RescueOption> = Vec::new();
+        let mut non_carpool_opts: Vec<RescueOption> = Vec::new();
+        let mut has_wheelchair_car_with_seats = false;
+        let mut has_child_seat_car_with_seats = false;
+        let mut has_self_driver = false;
+
+        for (c, car) in cars.iter().enumerate() {
+            let free = (car.seats_left - car_seats[c]).max(0);
+            let in_grp = r.group.is_none_or(|grp| car.drive_groups.contains(&grp));
+            let not_self = car.driver_id != r.passenger_id;
+            if !not_self {
+                has_self_driver = true;
+            }
+            let access_ok =
+                (!m.is_wheelchair || car.wheelchair_ok) && (!m.is_stroller || car.child_seat);
+            let slot_ok = car.carpool || (car.other_rides == 0 && groups[c].is_empty());
+
+            let est_km = {
+                let mut best_d: Option<f64> = None;
+                for &j in &groups[c] {
+                    if let Some(d_m) =
+                        metres_clean(clean_point(r.point), clean_point(riders[j].point))
+                    {
+                        let d_km = (d_m / 100.0).round() / 10.0;
+                        best_d = Some(best_d.map_or(d_km, |cur| cur.min(d_km)));
+                    }
+                }
+                best_d
+            };
+
+            if in_grp && not_self {
+                if car.wheelchair_ok && free >= su {
+                    has_wheelchair_car_with_seats = true;
+                }
+                if car.child_seat && free >= su {
+                    has_child_seat_car_with_seats = true;
+                }
+                if access_ok && slot_ok {
+                    total_free_compat += free;
+                    if free > max_free_compat {
+                        max_free_compat = free;
+                    }
+                }
+                if access_ok
+                    && !car.carpool
+                    && free >= su
+                    && (car.other_rides > 0 || !groups[c].is_empty())
+                {
+                    non_carpool_opts.push(RescueOption {
+                        kind: "enable_carpool".into(),
+                        driver_id: Some(car.driver_id),
+                        free_seats: free,
+                        km: est_km,
+                        seats_needed: su,
+                    });
+                }
+            } else if !in_grp && not_self && access_ok && slot_ok && free >= su {
+                outside_group_opts.push(RescueOption {
+                    kind: "assign_outside_group".into(),
+                    driver_id: Some(car.driver_id),
+                    free_seats: free,
+                    km: est_km,
+                    seats_needed: su,
+                });
+            }
+        }
+
+        outside_group_opts.sort_by(|a, b| {
+            let ka = (
+                !cars[car_idx[&a.driver_id.unwrap()]]
+                    .area_ids
+                    .contains(&r.area_id),
+                a.km.unwrap_or(f64::INFINITY),
+                -a.free_seats,
+                a.driver_id,
+            );
+            let kb = (
+                !cars[car_idx[&b.driver_id.unwrap()]]
+                    .area_ids
+                    .contains(&r.area_id),
+                b.km.unwrap_or(f64::INFINITY),
+                -b.free_seats,
+                b.driver_id,
+            );
+            ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        outside_group_opts.truncate(3);
+
+        non_carpool_opts.sort_by(|a, b| {
+            let ka = (
+                !cars[car_idx[&a.driver_id.unwrap()]]
+                    .area_ids
+                    .contains(&r.area_id),
+                -a.free_seats,
+                a.driver_id,
+            );
+            let kb = (
+                !cars[car_idx[&b.driver_id.unwrap()]]
+                    .area_ids
+                    .contains(&r.area_id),
+                -b.free_seats,
+                b.driver_id,
+            );
+            ka.cmp(&kb)
+        });
+        non_carpool_opts.truncate(3);
+
+        let (primary_bottleneck, rescue_options) =
+            if m.is_wheelchair && !has_wheelchair_car_with_seats {
+                (
+                    BottleneckKind::WheelchairShortage,
+                    vec![RescueOption {
+                        kind: "add_accessible_car".into(),
+                        driver_id: None,
+                        free_seats: 0,
+                        km: None,
+                        seats_needed: su,
+                    }],
+                )
+            } else if m.is_stroller && !has_child_seat_car_with_seats {
+                (
+                    BottleneckKind::ChildSeatShortage,
+                    vec![RescueOption {
+                        kind: "add_accessible_car".into(),
+                        driver_id: None,
+                        free_seats: 0,
+                        km: None,
+                        seats_needed: su,
+                    }],
+                )
+            } else if !outside_group_opts.is_empty() {
+                (BottleneckKind::GroupScopeMismatch, outside_group_opts)
+            } else if !non_carpool_opts.is_empty() {
+                (BottleneckKind::NonCarpoolLocked, non_carpool_opts)
+            } else if su > 1 && total_free_compat >= su {
+                (
+                    BottleneckKind::SeatFragmentation,
+                    vec![RescueOption {
+                        kind: "split_party".into(),
+                        driver_id: None,
+                        free_seats: total_free_compat,
+                        km: None,
+                        seats_needed: su,
+                    }],
+                )
+            } else if has_self_driver && total_free_compat == 0 {
+                (BottleneckKind::DriverIsPassenger, Vec::new())
+            } else {
+                (
+                    BottleneckKind::TotalCapacityShortage,
+                    vec![RescueOption {
+                        kind: "add_capacity".into(),
+                        driver_id: None,
+                        free_seats: max_free_compat,
+                        km: None,
+                        seats_needed: (su - max_free_compat).max(1),
+                    }],
+                )
+            };
+
+        diagnoses.push(UnplacedDiagnosis {
+            ride_id: r.ride_id,
+            primary_bottleneck,
+            seats_needed: su,
+            total_free_seats_compatible: total_free_compat,
+            rescue_options,
+        });
+    }
+    diagnoses.sort_by_key(|d| d.ride_id);
+
+    let mut unplaced: Vec<i64> = unplaced_indices
+        .into_iter()
+        .map(|i| riders[i].ride_id)
+        .collect();
     unplaced.sort();
-    Arrangement { placed, unplaced }
+    Arrangement {
+        placed,
+        unplaced,
+        rescued_count,
+        diagnoses,
+    }
 }
 
 /// Converts civil YYYY-MM-DD to days since 1970-01-01 (Howard Hinnant's algorithm).
@@ -602,7 +1203,12 @@ pub fn parse_pickup_minutes(s: &str) -> Option<i64> {
     let y: i64 = dparts.next()?.parse().ok()?;
     let m: i64 = dparts.next()?.parse().ok()?;
     let d: i64 = dparts.next()?.parse().ok()?;
-    if dparts.next().is_some() || !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
+    if !(1970..=9999).contains(&y)
+        || dparts.next().is_some()
+        || !(1..=12).contains(&m)
+        || d < 1
+        || d > days_in_month(y, m)
+    {
         return None;
     }
 
@@ -622,14 +1228,14 @@ pub fn parse_pickup_minutes(s: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d) * 1440 + hh * 60 + mm)
 }
 
-fn metres(a: &Rider, b: &Rider) -> Option<f64> {
-    Some(haversine_m(a.point?, b.point?))
+fn metres_clean(a: Option<LatLng>, b: Option<LatLng>) -> Option<f64> {
+    Some(haversine_m(a?, b?))
 }
 
-fn distance_km(a: &Rider, b: &Rider) -> f64 {
-    match metres(a, b) {
+fn distance_km_clean(area_a: i64, pt_a: Option<LatLng>, area_b: i64, pt_b: Option<LatLng>) -> f64 {
+    match metres_clean(pt_a, pt_b) {
         Some(m) => m / 1000.0,
-        None if a.area_id == b.area_id => SAME_AREA_KM,
+        None if area_a == area_b => SAME_AREA_KM,
         None => OTHER_AREA_KM,
     }
 }
@@ -748,6 +1354,10 @@ pub struct EventArrangeOutput {
     pub placed: Vec<EventArrangePlaced>,
     pub unplaced: Vec<i64>,
     pub approximate: usize,
+    #[serde(default)]
+    pub rescued_count: usize,
+    #[serde(default)]
+    pub diagnoses: Vec<UnplacedDiagnosis>,
 }
 
 /// Runs outbound then return-leg auto-arrangement identically to the backend handler,
@@ -848,9 +1458,23 @@ fn arrange_event_plan_with_strategy(
         .filter(|r| r.leg != "return")
         .filter_map(|r| r.driver_id.map(|d| (r.ride_id, d)))
         .collect();
+    let outbound_ids: HashSet<i64> = input
+        .rides
+        .iter()
+        .filter(|r| r.leg != "return")
+        .map(|r| r.ride_id)
+        .collect();
     for e in &input.draft {
-        if let Some(d) = e.driver_id {
-            outbound_drivers.insert(e.ride_id, d);
+        if !outbound_ids.contains(&e.ride_id) {
+            continue;
+        }
+        match e.driver_id {
+            Some(d) => {
+                outbound_drivers.insert(e.ride_id, d);
+            }
+            None => {
+                outbound_drivers.remove(&e.ride_id);
+            }
         }
     }
     for p in &out_res.placed {
@@ -885,17 +1509,34 @@ fn arrange_event_plan_with_strategy(
         .into_iter()
         .chain(ret_res.unplaced)
         .collect();
+    let rescued_count = out_res.rescued_count + ret_res.rescued_count;
+    let mut diagnoses: Vec<UnplacedDiagnosis> = out_res
+        .diagnoses
+        .into_iter()
+        .chain(ret_res.diagnoses)
+        .collect();
+    diagnoses.sort_by_key(|d| d.ride_id);
 
     EventArrangeOutput {
         placed,
         unplaced,
         approximate,
+        rescued_count,
+        diagnoses,
     }
 }
 
 /// Evaluates all three planning strategies (`balanced`, `min_cars`, `min_detour`) in one pass
 /// so admins can compare car count vs detour trade-offs before accepting.
 pub fn arrange_event_plan_scenarios(input: &EventArrangeInput) -> Vec<ArrangeScenarioSummary> {
+    let draft_map: HashMap<i64, Option<i64>> = input
+        .draft
+        .iter()
+        .map(|d| (d.ride_id, d.driver_id))
+        .collect();
+    let ride_map: HashMap<i64, &EventArrangeRideInput> =
+        input.rides.iter().map(|r| (r.ride_id, r)).collect();
+
     [
         ArrangeStrategy::Balanced,
         ArrangeStrategy::MinCars,
@@ -904,22 +1545,65 @@ pub fn arrange_event_plan_scenarios(input: &EventArrangeInput) -> Vec<ArrangeSce
     .into_iter()
     .map(|strategy| {
         let output = arrange_event_plan_with_strategy(input, strategy);
-        let mut active_drivers: HashSet<i64> =
-            input.draft.iter().filter_map(|d| d.driver_id).collect();
+        let mut active_drivers: HashSet<i64> = HashSet::new();
+        let mut by_driver_leg: HashMap<(i64, bool), Vec<LatLng>> = HashMap::new();
+        for r in &input.rides {
+            let assigned = draft_map.get(&r.ride_id).copied().unwrap_or(r.driver_id);
+            if let Some(d) = assigned {
+                active_drivers.insert(d);
+                if let Some(pt) = r.point.filter(|p| {
+                    p.lat.is_finite()
+                        && (-90.0..=90.0).contains(&p.lat)
+                        && p.lng.is_finite()
+                        && (-180.0..=180.0).contains(&p.lng)
+                }) {
+                    by_driver_leg
+                        .entry((d, r.leg == "return"))
+                        .or_default()
+                        .push(pt);
+                }
+            }
+        }
         for p in &output.placed {
             active_drivers.insert(p.driver_id);
+            if let Some(r) = ride_map.get(&p.ride_id) {
+                if let Some(pt) = r.point.filter(|pt| {
+                    pt.lat.is_finite()
+                        && (-90.0..=90.0).contains(&pt.lat)
+                        && pt.lng.is_finite()
+                        && (-180.0..=180.0).contains(&pt.lng)
+                }) {
+                    by_driver_leg
+                        .entry((p.driver_id, r.leg == "return"))
+                        .or_default()
+                        .push(pt);
+                }
+            }
         }
-        let detour_sum: f64 = output
-            .placed
-            .iter()
-            .filter_map(|p| p.near.as_ref().and_then(|n| n.km))
-            .sum();
+        let mut route_spread_km = 0.0_f64;
+        for pts in by_driver_leg.values() {
+            if pts.len() < 2 {
+                continue;
+            }
+            let n = pts.len();
+            let mut m = vec![vec![0.0_f64; n]; n];
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let km = haversine_m(pts[i], pts[j]) / 1000.0;
+                    m[i][j] = km;
+                    m[j][i] = km;
+                }
+            }
+            let stops: Vec<usize> = (0..n).collect();
+            let ord = crate::order::best_order(&m, None, &stops, None);
+            route_spread_km += crate::order::path_cost(&m, None, &ord, None);
+        }
         ArrangeScenarioSummary {
             strategy,
             placed_count: output.placed.len(),
             unplaced_count: output.unplaced.len(),
             cars_used: active_drivers.len(),
-            estimated_detour_km: (detour_sum * 10.0).round() / 10.0,
+            estimated_detour_km: (route_spread_km * 10.0).round() / 10.0,
             output,
         }
     })
@@ -1346,5 +2030,206 @@ mod tests {
         let res_ok = arrange(&[r_wc, r_st], &[equipped], &HashMap::new());
         assert_eq!(res_ok.placed.len(), 2);
         assert!(res_ok.unplaced.is_empty());
+    }
+
+    #[test]
+    fn rescue_pass_solves_wheelchair_hogging_and_2hop_kempe_chains() {
+        // Rider 1 (plain, last with car 10) sits in wheelchair car 10 via greedy preference;
+        // Rider 2 (wheelchair) only fits in car 10! Rescue must evict Rider 1 -> car 20
+        // and place Rider 2 -> car 10.
+        let mut r1 = rider(1, 1, None);
+        r1.last = Some((10, 5));
+        let mut r2 = rider(2, 1, None);
+        r2.needs_assistance = true;
+        r2.assistance = "wheelchair".into();
+        let mut wc_car = car(10, 1, &[1]);
+        wc_car.wheelchair_ok = true;
+        let plain_car = car(20, 1, &[1]);
+        let res = arrange(&[r1, r2], &[wc_car, plain_car], &HashMap::new());
+        assert!(res.unplaced.is_empty(), "{res:?}");
+        assert_eq!(driver_of(&res, 2), Some(10));
+        assert_eq!(driver_of(&res, 1), Some(20));
+
+        // 2-hop Kempe chain:
+        // Car 10 (cap 3, group [1]): holds k1 (needs_assistance, 2 seats, group [1], last=10)
+        // Car 20 (cap 2, group [1,2]): holds k2 (needs_assistance, 2 seats, group [2], last=20)
+        // Car 30 (cap 2, group [2]): empty initially (area mismatch so k2 preferred Car 20)
+        // k3 (3 seats, group [1], needs_assistance=false) sorts after k1/k2 in greedy, so it is left unplaced.
+        // k1 cannot go to Car 30 (group 1 != [2]), so Kempe chain moves k2: 20->30, k1: 10->20, k3: ->10!
+        let mut k1 = rider(101, 1, None);
+        k1.group = Some(1);
+        k1.needs_assistance = true;
+        k1.assistance = "low step".into();
+        k1.seats = 2;
+        k1.last = Some((10, 5));
+        let mut k2 = rider(102, 1, None);
+        k2.group = Some(2);
+        k2.needs_assistance = true;
+        k2.assistance = "low step".into();
+        k2.seats = 2;
+        k2.last = Some((20, 5));
+        let mut k3 = rider(103, 1, None);
+        k3.group = Some(1);
+        k3.seats = 3;
+        let mut kc1 = car(10, 3, &[1]);
+        kc1.drive_groups = vec![1];
+        let mut kc2 = car(20, 2, &[1]);
+        kc2.drive_groups = vec![1, 2];
+        let mut kc3 = car(30, 2, &[9]); // area mismatch so greedy put k2 in 20
+        kc3.drive_groups = vec![2];
+        let kres = arrange(&[k1, k2, k3], &[kc1, kc2, kc3], &HashMap::new());
+        assert!(kres.unplaced.is_empty(), "{kres:?}");
+        assert_eq!(kres.rescued_count, 1);
+        assert_eq!(driver_of(&kres, 103), Some(10));
+        assert_eq!(driver_of(&kres, 101), Some(20));
+        assert_eq!(driver_of(&kres, 102), Some(30));
+    }
+
+    #[test]
+    fn rescue_pass_evicts_pair_for_multi_seat_party_and_diagnoses_bottlenecks() {
+        // Car 10 (cap 3) holds two 1-seat riders, Car 20 (cap 2) is empty; Rider 3 needs 3 seats.
+        let mut r3 = rider(3, 1, None);
+        r3.seats = 3;
+        let res = arrange(
+            &[rider(1, 1, None), rider(2, 1, None), r3],
+            &[car(10, 3, &[1]), car(20, 2, &[1])],
+            &HashMap::new(),
+        );
+        assert!(res.unplaced.is_empty(), "{res:?}");
+        assert_eq!(driver_of(&res, 3), Some(10));
+
+        // Counterfactual diagnosis checks: GroupScopeMismatch, NonCarpoolLocked, SeatFragmentation
+        let mut grp_r = rider(10, 1, None);
+        grp_r.group = Some(5);
+        let out_car = car(50, 4, &[1]);
+        let d_grp = arrange(&[grp_r], &[out_car], &HashMap::new());
+        assert_eq!(d_grp.diagnoses.len(), 1);
+        assert_eq!(
+            d_grp.diagnoses[0].primary_bottleneck,
+            BottleneckKind::GroupScopeMismatch
+        );
+        assert_eq!(
+            d_grp.diagnoses[0].rescue_options[0].kind,
+            "assign_outside_group"
+        );
+        assert_eq!(d_grp.diagnoses[0].rescue_options[0].driver_id, Some(50));
+
+        let mut solo_car = car(60, 4, &[1]);
+        solo_car.carpool = false;
+        let d_nc = arrange(
+            &[rider(11, 1, None), rider(12, 1, None)],
+            &[solo_car],
+            &HashMap::new(),
+        );
+        assert_eq!(d_nc.diagnoses.len(), 1);
+        assert_eq!(
+            d_nc.diagnoses[0].primary_bottleneck,
+            BottleneckKind::NonCarpoolLocked
+        );
+        assert_eq!(d_nc.diagnoses[0].rescue_options[0].kind, "enable_carpool");
+
+        let mut big_r = rider(13, 1, None);
+        big_r.seats = 4;
+        let d_frag = arrange(
+            &[big_r],
+            &[car(70, 2, &[1]), car(71, 2, &[1])],
+            &HashMap::new(),
+        );
+        assert_eq!(d_frag.diagnoses.len(), 1);
+        assert_eq!(
+            d_frag.diagnoses[0].primary_bottleneck,
+            BottleneckKind::SeatFragmentation
+        );
+        assert_eq!(d_frag.diagnoses[0].rescue_options[0].kind, "split_party");
+    }
+
+    #[test]
+    fn low_step_bonus_and_draft_unassign_continuity_and_year_bounds() {
+        assert_eq!(parse_pickup_minutes("999999999999-01-01T09:00"), None);
+        let mut elder = rider(1, 1, None);
+        elder.assistance = "low step".into();
+        let plain = car(10, 4, &[1]);
+        let mut low = car(20, 4, &[1]);
+        low.low_step = true;
+        let res = arrange(&[elder], &[plain, low], &HashMap::new());
+        assert_eq!(driver_of(&res, 1), Some(20));
+
+        // Explicit draft unassign (driver_id: None) on outbound must clear stale outbound_drivers continuity.
+        let out = arrange_event_plan(&EventArrangeInput {
+            rides: vec![
+                EventArrangeRideInput {
+                    ride_id: 1,
+                    passenger_id: 101,
+                    passenger_name: "A".into(),
+                    seats: 1,
+                    area_id: 1,
+                    point: None,
+                    assistance: String::new(),
+                    last: None,
+                    match_group_id: Some(1),
+                    leg: "outbound".into(),
+                    paired_ride_id: None,
+                    supper_choice: "unspecified".into(),
+                    pickup_at: String::new(),
+                    driver_id: Some(10),
+                },
+                EventArrangeRideInput {
+                    ride_id: 2,
+                    passenger_id: 101,
+                    passenger_name: "A".into(),
+                    seats: 1,
+                    area_id: 1,
+                    point: None,
+                    assistance: String::new(),
+                    last: None,
+                    match_group_id: Some(1),
+                    leg: "return".into(),
+                    paired_ride_id: Some(1),
+                    supper_choice: "unspecified".into(),
+                    pickup_at: String::new(),
+                    driver_id: None,
+                },
+            ],
+            drivers: vec![
+                EventArrangeDriverInput {
+                    driver_id: 10,
+                    cap: 2,
+                    carpool: true,
+                    other_outbound_seats: 0,
+                    other_outbound_rides: 0,
+                    other_return_seats: 0,
+                    other_return_rides: 0,
+                    area_ids: vec![1],
+                    drive_group_ids: vec![], // no longer in group 1
+                    wheelchair_ok: false,
+                    low_step: false,
+                    child_seat: false,
+                    recurring_area_ids: vec![],
+                },
+                EventArrangeDriverInput {
+                    driver_id: 20,
+                    cap: 2,
+                    carpool: true,
+                    other_outbound_seats: 0,
+                    other_outbound_rides: 0,
+                    other_return_seats: 0,
+                    other_return_rides: 0,
+                    area_ids: vec![1],
+                    drive_group_ids: vec![1],
+                    wheelchair_ok: false,
+                    low_step: false,
+                    child_seat: false,
+                    recurring_area_ids: vec![],
+                },
+            ],
+            visitors: vec![],
+            draft: vec![EventArrangeDraftEntry {
+                ride_id: 1,
+                driver_id: None,
+            }],
+            strategy: ArrangeStrategy::Balanced,
+        });
+        assert_eq!(out.placed.len(), 2);
+        assert!(out.placed.iter().all(|p| p.driver_id == 20));
     }
 }

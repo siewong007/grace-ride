@@ -111,6 +111,10 @@ fn scan_receipt_line(line: &str, labelled: &mut Vec<String>, unlabelled: &mut Ve
             }
         }
     }
+    const MAX_UNLABELLED: usize = 16;
+    if unlabelled.len() >= MAX_UNLABELLED && labelled.len() >= 5 {
+        return;
+    }
     for word in line.split(|c: char| {
         c.is_whitespace()
             || matches!(
@@ -118,6 +122,9 @@ fn scan_receipt_line(line: &str, labelled: &mut Vec<String>, unlabelled: &mut Ve
                 ':' | '#' | '=' | '(' | ')' | ',' | ';' | '"' | '/' | '\\'
             )
     }) {
+        if unlabelled.len() >= MAX_UNLABELLED {
+            break;
+        }
         let clean = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
         if is_ref_token(clean)
             && !labelled.iter().any(|x| x == clean)
@@ -168,7 +175,8 @@ fn find_bytes(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
 /// Extract readable literal `(...)` and ASCII/UTF-16BE hex `<...>` strings from decompressed PDF text operators.
 fn extract_pdf_text_tokens(stream: &[u8], out: &mut Vec<String>) {
     let mut i = 0usize;
-    while i < stream.len() {
+    const MAX_TOKENS: usize = 4096;
+    while i < stream.len() && out.len() < MAX_TOKENS {
         match stream[i] {
             b'(' => {
                 i += 1;
@@ -226,8 +234,10 @@ fn extract_pdf_text_tokens(stream: &[u8], out: &mut Vec<String>) {
                 }
             }
             b'<' if i + 1 < stream.len() && stream[i + 1] != b'<' => {
+                const MAX_HEX_SCAN: usize = 512;
                 let start = i + 1;
-                if let Some(end_rel) = stream[start..].iter().position(|&b| b == b'>') {
+                let window_end = stream.len().min(start + MAX_HEX_SCAN);
+                if let Some(end_rel) = stream[start..window_end].iter().position(|&b| b == b'>') {
                     let hex_slice = &stream[start..start + end_rel];
                     let nibbles: Vec<u8> = hex_slice
                         .iter()
@@ -408,5 +418,21 @@ mod tests {
     fn handles_multibyte_utf8_tokens_without_panicking() {
         let refs = extract_receipt_ref(b"", "r.jpg", Some("00\u{0800}0 0\u{27286}00"));
         assert!(refs.len() <= 5);
+    }
+
+    #[test]
+    fn unclosed_hex_brackets_and_many_tokens_stay_linear_time() {
+        let mut stream = Vec::with_capacity(200_000);
+        for _ in 0..100_000 {
+            stream.extend_from_slice(b"<a");
+        }
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&stream, 6);
+        let mut pdf = Vec::from(
+            b"%PDF-1.4\n1 0 obj\n<< /Length 99 /Filter /FlateDecode >>\nstream\n".as_slice(),
+        );
+        pdf.extend_from_slice(&compressed);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF");
+        let refs = extract_receipt_ref(&pdf, "fast.pdf", None);
+        assert!(refs.is_empty());
     }
 }

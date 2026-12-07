@@ -88,6 +88,7 @@ fn is_non_global_ip(ip: IpAddr) -> bool {
                 );
                 return is_non_global_v4(mapped);
             }
+            let non_global_unicast = (segs[0] & 0xe000) != 0x2000;
             let unicast_link_local = (segs[0] & 0xffc0) == 0xfe80;
             let site_local = (segs[0] & 0xffc0) == 0xfec0;
             let unique_local = (segs[0] & 0xfe00) == 0xfc00;
@@ -108,6 +109,7 @@ fn is_non_global_ip(ip: IpAddr) -> bool {
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
+                || non_global_unicast
                 || unicast_link_local
                 || site_local
                 || unique_local
@@ -307,4 +309,31 @@ pub async fn build_pinned_client(raw_url: &str, dev_mode: bool) -> Option<reqwes
     build_pinned_client_with_url(raw_url, dev_mode)
         .await
         .map(|(_, c)| c)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv6Addr};
+
+    use super::is_non_global_ip;
+
+    #[test]
+    fn ipv6_non_global_unicast_ranges_blocked() {
+        for blocked in [
+            "fe00::1",
+            "0100::1",
+            "fc00::1",
+            "fd00::1",
+            "4000::1",
+            "2001:db8::1",
+            "2001::1",
+            "2002::1",
+            "::1",
+        ] {
+            let ip: IpAddr = IpAddr::V6(blocked.parse::<Ipv6Addr>().unwrap());
+            assert!(is_non_global_ip(ip), "must block {blocked}");
+        }
+        let global: IpAddr = IpAddr::V6("2606:4700:4700::1111".parse::<Ipv6Addr>().unwrap());
+        assert!(!is_non_global_ip(global));
+    }
 }

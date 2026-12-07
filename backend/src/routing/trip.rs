@@ -503,10 +503,12 @@ async fn compute(
 
         let started_at = crate::util::local_now();
         let eta = |secs: f64| {
-            origin.as_ref().map(|_| {
-                (started_at + chrono::Duration::seconds(secs.round() as i64))
-                    .format("%Y-%m-%dT%H:%M:%S")
-                    .to_string()
+            origin.as_ref().and_then(|_| {
+                if !secs.is_finite() || secs < 0.0 || secs > 86_400.0 * 365.0 {
+                    return None;
+                }
+                chrono::TimeDelta::try_seconds(secs.round() as i64)
+                    .map(|d| (started_at + d).format("%Y-%m-%dT%H:%M:%S").to_string())
             })
         };
         let (mut cum_d, mut cum_t) = (0.0_f64, 0.0_f64);
@@ -716,10 +718,12 @@ async fn compute(
     // Walk the legs: cumulative distance/time and ETAs (only when the driver's position is known).
     let started_at = crate::util::local_now();
     let eta = |secs: f64| {
-        origin.as_ref().map(|_| {
-            (started_at + chrono::Duration::seconds(secs.round() as i64))
-                .format("%Y-%m-%dT%H:%M:%S")
-                .to_string()
+        origin.as_ref().and_then(|_| {
+            if !secs.is_finite() || secs < 0.0 || secs > 86_400.0 * 365.0 {
+                return None;
+            }
+            chrono::TimeDelta::try_seconds(secs.round() as i64)
+                .map(|d| (started_at + d).format("%Y-%m-%dT%H:%M:%S").to_string())
         })
     };
     let (mut cum_d, mut cum_t) = (0.0_f64, 0.0_f64);

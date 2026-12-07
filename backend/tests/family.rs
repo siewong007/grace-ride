@@ -310,7 +310,7 @@ async fn matching_member_gets_a_request_and_a_second_family_is_blocked() {
     .await;
     assert_eq!(added.status, StatusCode::OK, "{}", added.json);
     assert_eq!(added.json["kind"], "request");
-    assert_eq!(added.json["name"], "阿米娜");
+    assert!(added.json.get("name").is_none());
     let (users_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(&st.db)
         .await

@@ -1,20 +1,26 @@
 ---- MODULE OfflineQueueReplay ----
-EXTENDS Naturals, Sequences
+EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Users, Rides
 
 VARIABLES
   activeUser,   \* Users
   queue,        \* Sequence of [user: Users, ride: Rides, dropped4xx: BOOLEAN]
-  epoch,        \* Nat (bumped on logout / clearOfflineQueue)
-  replayedUser  \* [Rides -> {"none"} \cup Users]
+  epoch,        \* Nat (bumped on logout / SwitchUser)
+  inflight,     \* {"none"} \cup [user: Users, ride: Rides, epoch: Nat]
+  droppedPairs, \* SUBSET (Users \X Rides)
+  replayedPairs \* SUBSET (Users \X Rides)
 
-vars == <<activeUser, queue, epoch, replayedUser>>
+vars == <<activeUser, queue, epoch, inflight, droppedPairs, replayedPairs>>
+
+PairSet == Users \X Rides
 
 TypeOK ==
   /\ activeUser \in Users
   /\ epoch \in Nat
-  /\ replayedUser \in [Rides -> ({"none"} \cup Users)]
+  /\ (inflight = "none" \/ (inflight.user \in Users /\ inflight.ride \in Rides /\ inflight.epoch \in Nat))
+  /\ droppedPairs \subseteq PairSet
+  /\ replayedPairs \subseteq PairSet
 
 EpochBound == epoch <= 4
 
@@ -22,57 +28,82 @@ Init ==
   /\ \E u \in Users : activeUser = u
   /\ queue = << >>
   /\ epoch = 0
-  /\ replayedUser = [r \in Rides |-> "none"]
+  /\ inflight = "none"
+  /\ droppedPairs = {}
+  /\ replayedPairs = {}
 
 Enqueue(u, r) ==
   /\ u = activeUser
+  /\ <<u, r>> \notin droppedPairs
   /\ Len(queue) < 3
   /\ queue' = Append(queue, [user |-> u, ride |-> r, dropped4xx |-> FALSE])
-  /\ UNCHANGED <<activeUser, epoch, replayedUser>>
+  /\ UNCHANGED <<activeUser, epoch, inflight, droppedPairs, replayedPairs>>
 
 LogoutClear ==
   /\ queue' = << >>
   /\ epoch' = epoch + 1
-  /\ UNCHANGED <<activeUser, replayedUser>>
+  /\ UNCHANGED <<activeUser, inflight, droppedPairs, replayedPairs>>
 
 SwitchUser(u) ==
   /\ u \in Users /\ u # activeUser
   /\ activeUser' = u
-  \* Prune foreign entries synchronously on switch / flush start:
+  \* Synchronous isolation + epoch invalidation of any in-flight replay task:
   /\ queue' = SelectSeq(queue, LAMBDA x : x.user = u)
   /\ epoch' = epoch + 1
-  /\ UNCHANGED <<replayedUser>>
+  /\ UNCHANGED <<inflight, droppedPairs, replayedPairs>>
 
-FlushHeadOk(snapEpoch) ==
-  /\ snapEpoch = epoch
+StartFlushHead ==
+  /\ inflight = "none"
   /\ Len(queue) > 0
   /\ LET hd == Head(queue)
      IN /\ hd.user = activeUser
         /\ ~hd.dropped4xx
-        /\ replayedUser' = [replayedUser EXCEPT ![hd.ride] = hd.user]
+        /\ <<hd.user, hd.ride>> \notin droppedPairs
+        /\ inflight' = [user |-> hd.user, ride |-> hd.ride, epoch |-> epoch]
         /\ queue' = Tail(queue)
-  /\ UNCHANGED <<activeUser, epoch>>
+  /\ UNCHANGED <<activeUser, epoch, droppedPairs, replayedPairs>>
 
-FlushHeadDrop4xx(snapEpoch) ==
-  /\ snapEpoch = epoch
+CompleteFlushOk ==
+  /\ inflight # "none"
+  \* Epoched commit guard: reject stale async worker finishing after logout or SwitchUser
+  /\ inflight.epoch = epoch
+  /\ inflight.user = activeUser
+  /\ <<inflight.user, inflight.ride>> \notin droppedPairs
+  /\ replayedPairs' = replayedPairs \cup {<<inflight.user, inflight.ride>>}
+  /\ inflight' = "none"
+  /\ UNCHANGED <<activeUser, queue, epoch, droppedPairs>>
+
+StaleFlushAborted ==
+  /\ inflight # "none"
+  /\ inflight.epoch # epoch
+  /\ inflight' = "none"
+  /\ UNCHANGED <<activeUser, queue, epoch, droppedPairs, replayedPairs>>
+
+FlushHeadDrop4xx ==
+  /\ inflight = "none"
   /\ Len(queue) > 0
   /\ LET hd == Head(queue)
      IN /\ hd.user = activeUser
-        /\ queue' = Tail(queue)
-  /\ UNCHANGED <<activeUser, epoch, replayedUser>>
+        /\ droppedPairs' = droppedPairs \cup {<<hd.user, hd.ride>>}
+        /\ replayedPairs' = replayedPairs \ {<<hd.user, hd.ride>>}
+        /\ queue' = SelectSeq(Tail(queue), LAMBDA x : ~(x.user = hd.user /\ x.ride = hd.ride))
+  /\ UNCHANGED <<activeUser, epoch, inflight>>
 
 Next ==
   \/ \E u \in Users, r \in Rides : Enqueue(u, r)
   \/ LogoutClear
   \/ \E u \in Users : SwitchUser(u)
-  \/ FlushHeadOk(epoch)
-  \/ FlushHeadDrop4xx(epoch)
+  \/ StartFlushHead
+  \/ CompleteFlushOk
+  \/ StaleFlushAborted
+  \/ FlushHeadDrop4xx
 
 NoCrossUserReplay ==
-  \A i \in 1..Len(queue) : queue[i].user = activeUser
+  /\ \A i \in 1..Len(queue) : queue[i].user = activeUser
+  /\ (inflight # "none" /\ inflight.epoch = epoch) => inflight.user = activeUser
 
 Dropped4xxNeverReplayed ==
-  \A r \in Rides : replayedUser[r] \in ({"none"} \cup Users)
+  (droppedPairs \cap replayedPairs) = {}
 
 Spec == Init /\ [][Next]_vars
 ====

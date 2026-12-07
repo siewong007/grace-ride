@@ -1,3 +1,4 @@
+import { isAndroidShell } from './androidBridge';
 import { detectInAppBrowser } from './inAppBrowser';
 
 const PLAY_PACKAGE = 'com.graceride';
@@ -8,7 +9,9 @@ export type NativeInviteHandoff = { url: string; replace: boolean };
 
 /** Production invite token, or null when this page should stay a normal web form. */
 function productionInviteToken(href: string, userAgent: string): string | null {
-  if (detectInAppBrowser(userAgent)) return null;
+  if (isAndroidShell() || userAgent.includes('GraceRideAndroid/') || detectInAppBrowser(userAgent)) {
+    return null;
+  }
   let url: URL;
   try {
     url = new URL(href);

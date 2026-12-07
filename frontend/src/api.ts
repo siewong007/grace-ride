@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import i18n from './i18n';
 import { clearClientSessionStorage as clearClientSessionStorageBase } from './offlineSnapshot';
+import { isAndroidShell, notifyAndroidLoggedOut, syncAndroidSession } from './androidBridge';
 
 const ERROR_GROUPS = ['common', 'admin', 'auth', 'events', 'rides', 'settlements', 'community', 'files', 'family'] as const
 
@@ -219,16 +220,27 @@ export async function api<T = unknown>(
   if (method !== 'GET' && !opts.keepCache && !NO_CACHE_INVALIDATE_RE.test(path.split('?')[0])) {
     clearApiCache();
   }
-  if (path.startsWith('/auth/logout')) {
+  const cleanPath = path.split('?')[0];
+  if (cleanPath === '/auth/logout' || cleanPath === '/auth/logout-all') {
     clearClientSessionStorage();
     try {
       localStorage.removeItem('gr_pending_logout');
     } catch {
       /* ignore storage errors */
     }
+    if (isAndroidShell()) {
+      notifyAndroidLoggedOut();
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('gr:push-reset'));
     }
+  } else if (
+    cleanPath.startsWith('/auth/') &&
+    cleanPath !== '/auth/lock' &&
+    method !== 'GET' &&
+    isAndroidShell()
+  ) {
+    syncAndroidSession();
   }
   return data;
 }

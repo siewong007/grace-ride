@@ -315,7 +315,7 @@ async fn delete_photo(
                   OR sr.snapshot->'items' @> jsonb_build_array(jsonb_build_object('receipt_file_id', f.id))
                   OR sr.snapshot->'shares' @> jsonb_build_array(jsonb_build_object('proof_file_id', f.id))
            )
-           AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE receipt_file_id=f.id)
+           AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE receipt_file_id=f.id OR paid_proof_file_id=f.id)
            AND NOT EXISTS (SELECT 1 FROM guide_workflows
                            WHERE steps @> jsonb_build_array(jsonb_build_object('image_file_id', f.id)))
          RETURNING stored_name",

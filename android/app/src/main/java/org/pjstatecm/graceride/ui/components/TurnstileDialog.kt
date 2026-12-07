@@ -41,9 +41,10 @@ private val TURNSTILE_SITE_KEY_RE = Regex("^[A-Za-z0-9_-]{1,128}$")
 internal fun isValidTurnstileSiteKey(siteKey: String): Boolean =
     TURNSTILE_SITE_KEY_RE.matches(siteKey)
 
-private val ALLOWED_TURNSTILE_ACTIONS = setOf(
+internal val ALLOWED_TURNSTILE_ACTIONS = setOf(
     "passkey_login",
     "password_login",
+    "password_reset",
     "biometric_login",
     "recovery_request",
     "invite_accept",

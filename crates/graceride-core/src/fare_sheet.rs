@@ -6,7 +6,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::xlsx::{read_xlsx_workbook, XlsxError, XlsxErrorCode, XlsxSheetCell, MAX_FILE_BYTES};
+use crate::xlsx::{
+    read_xlsx_workbook, XlsxError, XlsxErrorCode, XlsxSheetCell, MAX_FILE_BYTES, MAX_GRID_CELLS,
+    MAX_SHEET_COLS, MAX_SHEET_ROWS,
+};
 
 pub const MAX_FARE_FILE_BYTES: usize = MAX_FILE_BYTES;
 pub const MAX_AREA_NAME_CHARS: usize = 80;
@@ -306,9 +309,16 @@ pub fn parse_fare_amount_rm(raw: &str) -> ParsedFareAmount {
         return ParsedFareAmount::Blank;
     }
 
-    let stripped = if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("myr") {
+    let bytes = trimmed.as_bytes();
+    let stripped = if bytes
+        .get(..3)
+        .is_some_and(|b| b.eq_ignore_ascii_case(b"myr"))
+    {
         trimmed[3..].trim()
-    } else if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("rm") {
+    } else if bytes
+        .get(..2)
+        .is_some_and(|b| b.eq_ignore_ascii_case(b"rm"))
+    {
         trimmed[2..].trim()
     } else {
         trimmed
@@ -542,6 +552,13 @@ fn trim_outer_empty(cells: &[Vec<XlsxSheetCell>]) -> Vec<Vec<XlsxSheetCell>> {
         return Vec::new();
     }
     let last_col = last_col as usize;
+    let width = last_col - first_col + 1;
+    if non_empty_rows.len() > MAX_SHEET_ROWS
+        || width > MAX_SHEET_COLS
+        || non_empty_rows.len().saturating_mul(width) > MAX_GRID_CELLS
+    {
+        return Vec::new();
+    }
 
     let mut trimmed: Vec<Vec<XlsxSheetCell>> = non_empty_rows
         .into_iter()
@@ -1025,6 +1042,32 @@ pub fn parse_fare_file(
 
     let text = String::from_utf8_lossy(bytes);
     let csv_rows = parse_csv(&text);
+    if csv_rows.len() > MAX_SHEET_ROWS {
+        return Err(XlsxError::new(
+            XlsxErrorCode::TooLarge,
+            "CSV rows exceed supported bounds",
+        ));
+    }
+    let mut non_empty_rows = 0usize;
+    let mut max_cols = 0usize;
+    for row in &csv_rows {
+        if row.len() > MAX_SHEET_COLS {
+            return Err(XlsxError::new(
+                XlsxErrorCode::TooLarge,
+                "CSV columns exceed supported bounds",
+            ));
+        }
+        if row.iter().any(|v| !v.trim().is_empty()) {
+            non_empty_rows += 1;
+            max_cols = max_cols.max(row.len());
+        }
+    }
+    if non_empty_rows.saturating_mul(max_cols) > MAX_GRID_CELLS {
+        return Err(XlsxError::new(
+            XlsxErrorCode::TooLarge,
+            "CSV cell grid exceeds supported bounds",
+        ));
+    }
     let grid: Vec<Vec<XlsxSheetCell>> = csv_rows
         .into_iter()
         .enumerate()
@@ -1221,5 +1264,37 @@ mod tests {
         let huge = vec![b'a'; MAX_FARE_FILE_BYTES + 1];
         let err = parse_fare_file(&huge, "big.csv", &[], &[]).expect_err("oversize rejected");
         assert_eq!(err.code, XlsxErrorCode::TooLarge);
+    }
+
+    #[test]
+    fn parse_fare_amount_rm_handles_multibyte_utf8_without_panicking() {
+        assert_eq!(parse_fare_amount_rm("RM—"), ParsedFareAmount::Blank);
+        for sample in ["免费", "待定", "备注", "RM待定", "MYR€", "€15", "🚗"] {
+            assert_eq!(
+                parse_fare_amount_rm(sample),
+                ParsedFareAmount::Invalid,
+                "sample={sample}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_csv_rectangularization_oom_bomb() {
+        // 1 row with 501 columns exceeds MAX_SHEET_COLS (500)
+        let wide = format!("{}\n", vec!["x"; MAX_SHEET_COLS + 1].join(","));
+        let err = parse_fare_file(wide.as_bytes(), "wide.csv", &[], &[])
+            .expect_err("wide CSV must be rejected");
+        assert_eq!(err.code, XlsxErrorCode::TooLarge);
+
+        // 400 cols x 300 rows = 120,000 cells > MAX_GRID_CELLS (100,000)
+        let mut bomb = vec!["1"; 400].join(",");
+        bomb.push('\n');
+        let mut multi = String::with_capacity(bomb.len() * 300);
+        for _ in 0..300 {
+            multi.push_str(&bomb);
+        }
+        let err2 = parse_fare_file(multi.as_bytes(), "bomb.csv", &[], &[])
+            .expect_err("grid bomb CSV must be rejected");
+        assert_eq!(err2.code, XlsxErrorCode::TooLarge);
     }
 }

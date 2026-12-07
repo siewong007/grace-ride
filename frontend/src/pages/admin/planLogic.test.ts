@@ -172,4 +172,85 @@ describe('planLogic', () => {
     });
     expect(kept.order).toEqual([2, 1]);
   });
+
+  it('rescues multi-seat unplaced rider via 2-hop Kempe chain and diagnoses out-of-group bottleneck', async () => {
+    const plan = {
+      event: { id: 9, title: 'Rescue', starts_at: '2026-11-22T09:00:00', location: 'Hall', status: 'published' },
+      rides: [
+        {
+          id: 101,
+          status: 'pending_driver',
+          pickup_at: '2026-11-22T08:15:00',
+          pickup_address: 'A',
+          seats: 2,
+          assistance: 'low step',
+          driver_id: null,
+          leg: 'outbound',
+          match_group_id: 1,
+          area: { id: 1, name: 'SS2' },
+          passenger: { id: 1001, name: 'K1' },
+          last: { driver_id: 10, driver_name: 'D10', times: 5, at: '2026-11-01' },
+        },
+        {
+          id: 102,
+          status: 'pending_driver',
+          pickup_at: '2026-11-22T08:15:00',
+          pickup_address: 'B',
+          seats: 2,
+          assistance: 'low step',
+          driver_id: null,
+          leg: 'outbound',
+          match_group_id: 2,
+          area: { id: 1, name: 'SS2' },
+          passenger: { id: 1002, name: 'K2' },
+          last: { driver_id: 20, driver_name: 'D20', times: 5, at: '2026-11-01' },
+        },
+        {
+          id: 103,
+          status: 'pending_driver',
+          pickup_at: '2026-11-22T08:15:00',
+          pickup_address: 'C',
+          seats: 3,
+          assistance: '',
+          driver_id: null,
+          leg: 'outbound',
+          match_group_id: 1,
+          area: { id: 1, name: 'SS2' },
+          passenger: { id: 1003, name: 'K3' },
+          last: null,
+        },
+        {
+          id: 104,
+          status: 'pending_driver',
+          pickup_at: '2026-11-22T08:15:00',
+          pickup_address: 'D',
+          seats: 1,
+          assistance: '',
+          driver_id: null,
+          leg: 'outbound',
+          match_group_id: 3,
+          area: { id: 1, name: 'SS2' },
+          passenger: { id: 1004, name: 'Blocked' },
+          last: null,
+        },
+      ],
+      drivers: [
+        { id: 10, name: 'D10', carpool: true, cap: 3, other_seats: 0, other_rides: 0, area_ids: [1], drive_group_ids: [1], vehicle: { model: 'Car', plate: 'A', seats: 4 } },
+        { id: 20, name: 'D20', carpool: true, cap: 2, other_seats: 0, other_rides: 0, area_ids: [1], drive_group_ids: [1, 2], vehicle: { model: 'Car', plate: 'B', seats: 3 } },
+        { id: 30, name: 'D30', carpool: true, cap: 2, other_seats: 0, other_rides: 0, area_ids: [9], drive_group_ids: [2], vehicle: { model: 'Car', plate: 'C', seats: 3 } },
+        { id: 40, name: 'D40 Spare', carpool: true, cap: 3, other_seats: 0, other_rides: 0, area_ids: [1], drive_group_ids: [9], vehicle: { model: 'Car', plate: 'D', seats: 4 } },
+      ],
+    } as unknown as Parameters<typeof arrangePlanLocal>[0];
+
+    const res = await arrangePlanLocal(plan, {}, [], 'balanced');
+    expect(res.rescued_count).toBeGreaterThanOrEqual(1);
+    const byRide = new Map(res.placed.map((p) => [p.ride_id, p.driver_id]));
+    expect(byRide.get(103)).toBe(10);
+    expect(byRide.get(101)).toBe(20);
+    expect(byRide.get(102)).toBe(30);
+    expect(res.unplaced).toContain(104);
+    const diag = res.diagnoses?.find((d) => d.ride_id === 104);
+    expect(diag?.primary_bottleneck).toBe('group_scope_mismatch');
+    expect(diag?.rescue_options.some((o) => o.kind === 'assign_outside_group' && o.driver_id === 40)).toBe(true);
+  });
 });

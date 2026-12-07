@@ -176,6 +176,7 @@ data class GoogleStartReq(
     val email: String? = null,
     val client: String? = null,
     val redirect: String? = null,
+    val turnstile_token: String? = null,
 )
 
 @Serializable
@@ -213,7 +214,10 @@ data class PasswordResetStatusDto(
 )
 
 @Serializable
-data class PasswordResetCompleteReq(val new_password: String)
+data class PasswordResetCompleteReq(
+    val new_password: String,
+    val turnstile_token: String? = null,
+)
 
 @Serializable
 data class LogoutReq(

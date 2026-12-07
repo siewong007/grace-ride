@@ -4,11 +4,14 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.pjstatecm.graceride.BuildConfig
 import org.pjstatecm.graceride.data.session.PersistentCookieJar
 import java.net.URI
+import kotlin.coroutines.resume
 
 /**
  * Origin verification and bidirectional cookie synchronization between OkHttp's encrypted
@@ -113,6 +116,7 @@ object WebSessionCookieBridge {
             val eq = pair.indexOf('=')
             if (eq <= 0) continue
             val name = pair.substring(0, eq).trim()
+            if (name !in ALLOWED_MEMBER_COOKIE_NAMES) continue
             val value = pair.substring(eq + 1).trim()
             if (name.isEmpty() || name.any { it.isISOControl() || it.isWhitespace() }) continue
             if (value.any { it.isISOControl() || it == ';' }) continue
@@ -133,6 +137,34 @@ object WebSessionCookieBridge {
         return out
     }
 
+    internal fun reconcileCookies(
+        existing: List<Cookie>,
+        parsed: List<Cookie>,
+        host: String,
+    ): List<Cookie> {
+        val presentNames = parsed.mapTo(HashSet(parsed.size)) { it.name }
+        val updates = ArrayList<Cookie>(parsed.size + existing.size)
+        updates.addAll(parsed)
+        for (old in existing) {
+            if (old.name in ALLOWED_MEMBER_COOKIE_NAMES && old.name !in presentNames) {
+                val expired = Cookie.Builder()
+                    .name(old.name)
+                    .value("")
+                    .path(old.path.ifBlank { "/" })
+                    .expiresAt(0L)
+                    .apply {
+                        if (old.hostOnly) hostOnlyDomain(old.domain.ifBlank { host })
+                        else domain(old.domain.ifBlank { host })
+                        if (old.secure) secure()
+                        if (old.httpOnly) httpOnly()
+                    }
+                    .build()
+                updates.add(expired)
+            }
+        }
+        return updates
+    }
+
     fun syncJarToWebView(baseUrl: String, cookieJar: PersistentCookieJar) {
         if (!isAllowedShellOrigin(baseUrl, baseUrl, BuildConfig.DEBUG)) return
         val origin = originUrl(baseUrl) ?: return
@@ -150,14 +182,46 @@ object WebSessionCookieBridge {
         }
     }
 
-    fun syncWebViewToJar(baseUrl: String, cookieJar: PersistentCookieJar) {
-        if (!isAllowedShellOrigin(baseUrl, baseUrl, BuildConfig.DEBUG)) return
-        val origin = originUrl(baseUrl) ?: return
-        val httpUrl = baseUrl.toHttpUrlOrNull() ?: return
-        val raw = runCatching { CookieManager.getInstance().getCookie(origin) }.getOrNull()
+    fun syncWebViewToJar(baseUrl: String, cookieJar: PersistentCookieJar): Boolean {
+        if (!isAllowedShellOrigin(baseUrl, baseUrl, BuildConfig.DEBUG)) return false
+        val origin = originUrl(baseUrl) ?: return false
+        val httpUrl = baseUrl.toHttpUrlOrNull() ?: return false
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return false
+        val existing = cookieJar.loadForRequest(httpUrl)
+        val raw = runCatching { cm.getCookie(origin) }.getOrNull()
         val parsed = parseWebViewCookies(raw, baseUrl)
-        if (parsed.isNotEmpty()) {
-            cookieJar.saveFromResponse(httpUrl, parsed)
+        val existingMap = existing
+            .filter { it.name in ALLOWED_MEMBER_COOKIE_NAMES }
+            .associate { it.name to it.value }
+        val parsedMap = parsed.associate { it.name to it.value }
+        val updates = reconcileCookies(existing, parsed, httpUrl.host)
+        if (updates.isNotEmpty()) {
+            cookieJar.saveFromResponse(httpUrl, updates)
+        }
+        return parsedMap.isNotEmpty() && existingMap != parsedMap
+    }
+
+    suspend fun clearWebViewSessionSuspend() {
+        runCatching {
+            val cm = CookieManager.getInstance() ?: return@runCatching
+            withTimeoutOrNull(2_000L) {
+                suspendCancellableCoroutine { cont ->
+                    cm.removeAllCookies {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
+            }
+            cm.flush()
+        }
+        val deleteStorage = {
+            runCatching { WebStorage.getInstance()?.deleteAllData() }
+        }
+        val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull()
+        if (mainLooper != null && Looper.myLooper() != mainLooper) {
+            runCatching { Handler(mainLooper).post { deleteStorage() } }
+                .onFailure { deleteStorage() }
+        } else {
+            deleteStorage()
         }
     }
 
@@ -179,5 +243,11 @@ object WebSessionCookieBridge {
         }
     }
 
+    internal val ALLOWED_MEMBER_COOKIE_NAMES = setOf(
+        "gr_session",
+        "__Host-gr_session",
+        "gr_csrf",
+        "__Host-gr_csrf",
+    )
     private const val DEFAULT_WEBVIEW_COOKIE_TTL_MS = 14L * 24L * 60L * 60L * 1000L
 }

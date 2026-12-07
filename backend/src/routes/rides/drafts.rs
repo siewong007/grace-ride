@@ -786,11 +786,34 @@ pub(super) async fn approve_ride_draft(
     }
 
     let stamp = now();
+    // Enforce global lock order `users -> rides` matching `driver.rs` so concurrent
+    // ride completions and draft approvals cannot deadlock.
     let mut tx = st.db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_ride_draft', $1))")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    let pre_drivers: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT r.driver_id,
+                (SELECT d.driver_id FROM ride_change_drafts d WHERE d.id = $2 AND d.ride_id = $1)
+         FROM rides r
+         WHERE r.id = $1",
+    )
+    .bind(id)
+    .bind(did)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((old_d, new_d)) = pre_drivers {
+        let mut lock_uids: Vec<i64> = [old_d, new_d].into_iter().flatten().collect();
+        lock_uids.sort_unstable();
+        lock_uids.dedup();
+        if !lock_uids.is_empty() {
+            sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+                .bind(&lock_uids)
+                .fetch_all(&mut *tx)
+                .await?;
+        }
+    }
     sqlx::query("SELECT id FROM rides WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)

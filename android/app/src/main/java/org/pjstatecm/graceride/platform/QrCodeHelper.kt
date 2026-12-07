@@ -56,7 +56,7 @@ private fun parseQueryParams(rawQuery: String?): Map<String, String> {
  */
 fun parseCheckinInput(raw: String, currentEventId: Long): CheckinParseResult {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return CheckinParseResult.Invalid
+    if (trimmed.isEmpty() || trimmed.length > MAX_QR_PAYLOAD_LEN) return CheckinParseResult.Invalid
     if (GRPASS_RE.matches(trimmed)) return CheckinParseResult.Invalid
     val looksLikeUrl = trimmed.startsWith("http://", ignoreCase = true) ||
         trimmed.startsWith("https://", ignoreCase = true) ||
@@ -84,7 +84,7 @@ fun parseCheckinInput(raw: String, currentEventId: Long): CheckinParseResult {
 /** Normalizes a scanned or manually entered member pass (`GRPASS:{eventId}:{code}`). */
 fun parseMemberPassInput(raw: String, currentEventId: Long): CheckinParseResult {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return CheckinParseResult.Invalid
+    if (trimmed.isEmpty() || trimmed.length > MAX_QR_PAYLOAD_LEN) return CheckinParseResult.Invalid
     val m = GRPASS_RE.matchEntire(trimmed) ?: return CheckinParseResult.Code(trimmed)
     val eventPart = m.groupValues[1]
     val pass = m.groupValues[2].trim()
@@ -112,7 +112,7 @@ fun launchNativeQrScanner(
             .startScan()
             .addOnSuccessListener { barcode ->
                 val raw = barcode.rawValue?.trim()
-                if (!raw.isNullOrEmpty()) onResult(raw)
+                if (!raw.isNullOrEmpty()) onResult(raw) else onUnavailable()
             }
             .addOnCanceledListener {
                 onUnavailable()
@@ -133,3 +133,5 @@ suspend fun scanQrCode(context: Context): String? = suspendCancellableCoroutine 
         onUnavailable = { if (cont.isActive) cont.resume(null) },
     )
 }
+
+private const val MAX_QR_PAYLOAD_LEN = 2048

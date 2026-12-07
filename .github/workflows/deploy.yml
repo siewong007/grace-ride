@@ -375,6 +375,8 @@ jobs:
           echo "users_before=$users_before"
           echo "migrations_before=$migrations_before"
           echo "old_image=$old_image"
+          printf 'OLD_TAG=%s\nMIGRATIONS_BEFORE=%s\n' "$old_tag" "$migrations_before" > /opt/grace-ride/.deploy-rollback-meta
+          chmod 600 /opt/grace-ride/.deploy-rollback-meta
 
           rollback() {
             trap - ERR
@@ -497,6 +499,18 @@ jobs:
             "OLD_TAG='$OLD_TAG' bash -s" <<'REMOTE'
           set -euo pipefail
           [[ "$OLD_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
+          migrations_before="0"
+          if [[ -f /opt/grace-ride/.deploy-rollback-meta ]]; then
+            migrations_before=$(grep -E '^MIGRATIONS_BEFORE=' /opt/grace-ride/.deploy-rollback-meta | head -n 1 | cut -d= -f2- | tr -d '\r\n' || echo 0)
+          fi
+          migrations_after=$(docker exec grace-ride-db psql -U grace -d grace_ride -tAc 'SELECT COUNT(*) FROM _sqlx_migrations' 2>/dev/null || echo 0)
+          migrations_after=${migrations_after//[$'\t\r\n ']/}
+          migrations_after=${migrations_after:-0}
+          if [[ "$migrations_after" =~ ^[0-9]+$ && "$migrations_before" =~ ^[0-9]+$ ]] && (( migrations_after > migrations_before )); then
+            echo "ABORTING BLIND ROLLBACK: schema migrations increased ($migrations_before -> $migrations_after)." >&2
+            echo "Restore the encrypted pre-roll DB dump in /opt/grace-ride/pre-roll-backups/ via scripts/restore.sh before rolling back to grace-ride:$OLD_TAG." >&2
+            exit 1
+          fi
           if [[ -f /opt/grace-ride/docker-compose.aic.yml.prev ]]; then
             mv -f /opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.aic.yml
           fi
@@ -508,9 +522,14 @@ jobs:
           else
             printf 'IMAGE_TAG=%s\n' "$OLD_TAG" >> /opt/grace-ride/secrets.env
           fi
-          if ! docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d --no-deps --force-recreate app; then
-            IMAGE_TAG="$OLD_TAG" docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml down
-            IMAGE_TAG="$OLD_TAG" docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d
+          gr_compose() {
+            local -a extra=()
+            [[ -f /opt/vps-infra/overrides/graceride.resource.yml ]] && extra+=(-f /opt/vps-infra/overrides/graceride.resource.yml)
+            docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml "${extra[@]}" "$@"
+          }
+          if ! gr_compose up -d --no-deps --force-recreate app; then
+            IMAGE_TAG="$OLD_TAG" gr_compose down
+            IMAGE_TAG="$OLD_TAG" gr_compose up -d
           fi
           echo "Rolled back app_image=$(docker inspect -f '{{.Config.Image}}' grace-ride)"
           REMOTE
@@ -522,7 +541,7 @@ jobs:
           if [[ -s "$RUNNER_TEMP/vps-key" && -s "$RUNNER_TEMP/vps-known-hosts" && -n "${SHA:-}" ]]; then
             clean_prev=""
             if [[ "${{ steps.public_check.outcome }}" == "success" ]]; then
-              clean_prev="/opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.osrm.yml.prev"
+              clean_prev="/opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.osrm.yml.prev /opt/grace-ride/.deploy-rollback-meta"
             fi
             clean_stage=""
             if [[ -n "${REMOTE_STAGE:-}" && "$REMOTE_STAGE" =~ ^/opt/grace-ride/\.deploy\.[A-Za-z0-9]+$ ]]; then

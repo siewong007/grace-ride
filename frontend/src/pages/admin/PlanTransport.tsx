@@ -585,6 +585,7 @@ export default function PlanTransport() {
         setScenarioSummaries(null);
         res = await post<ArrangeResult>(`/admin/events/${plan.event.id}/plan/arrange`, {
           draft: draftEntries(plan, draft),
+          strategy: arrangeStrategy,
         });
       }
       setLastArrangeResult(res);
@@ -598,6 +599,7 @@ export default function PlanTransport() {
       setNoRoom(new Set(res.unplaced));
       if (res.placed.length === 0 && res.unplaced.length === 0) toast.info(t('autoArrangeNone'));
       if (res.placed.length > 0) toast.success(t('autoArrangeDone', { count: res.placed.length }));
+      if ((res.rescued_count ?? 0) > 0) toast.success(t('autoArrangeRescued', { count: res.rescued_count }));
       if (res.unplaced.length > 0) toast.error(t('autoArrangeUnplaced', { count: res.unplaced.length }));
       if (res.approximate > 0 && res.placed.length > 0) toast.info(t('autoArrangeApprox', { count: res.approximate }));
       if (res.placed.length > 0 || res.unplaced.length > 0) {
@@ -1865,11 +1867,18 @@ function DiagnosisDrawerModal({
     () => placedRides.filter((r) => reasons[r.id]?.near != null).length,
     [placedRides, reasons],
   );
+  const diagnosisByRideId = useMemo(
+    () => new Map((lastResult?.diagnoses ?? []).map((d) => [d.ride_id, d])),
+    [lastResult?.diagnoses],
+  );
 
   return (
     <Modal title={t('diagnosisTitle')} onClose={onClose} size="lg">
       <div className="stack gap-md">
         <p className="muted small">{t('diagnosisDesc')}</p>
+        {(lastResult?.rescued_count ?? 0) > 0 && (
+          <Pill tone="success">{t('diagnosisRescuedBanner', { count: lastResult?.rescued_count ?? 0 })}</Pill>
+        )}
         {lastResult && lastResult.approximate > 0 && (
           <Pill tone="info">{t('autoArrangeApprox', { count: lastResult.approximate })}</Pill>
         )}
@@ -1944,16 +1953,60 @@ function DiagnosisDrawerModal({
                 const allFull =
                   areaDrivers.length > 0 &&
                   areaDrivers.every((d) => (legLoads.get(d.id)?.[rideLeg].seats ?? 0) >= d.cap);
-                const diagnosisMsg = r.assistance
-                  ? t('diagnosisBottleneckAssistance', { assistance: r.assistance })
-                  : areaDrivers.length === 0
-                    ? t('diagnosisBottleneckNoDriver', { area: r.area.name })
-                    : allFull
-                      ? t('diagnosisBottleneckCapacity', {
-                          area: r.area.name,
-                          drivers: areaDrivers.map((d) => d.name).join(', '),
-                        })
-                      : t('noRoom');
+                const diag = diagnosisByRideId.get(r.id);
+                let diagnosisMsg: string;
+                if (diag) {
+                  switch (diag.primary_bottleneck) {
+                    case 'wheelchair_shortage':
+                      diagnosisMsg = t('diagnosisBottleneckWheelchair');
+                      break;
+                    case 'child_seat_shortage':
+                      diagnosisMsg = t('diagnosisBottleneckChildSeat');
+                      break;
+                    case 'non_carpool_locked':
+                      diagnosisMsg = t('diagnosisBottleneckCarpoolDisabled');
+                      break;
+                    case 'group_scope_mismatch':
+                      diagnosisMsg = t('diagnosisBottleneckGroupScope');
+                      break;
+                    case 'seat_fragmentation':
+                      diagnosisMsg = t('diagnosisBottleneckPartyFragmented', {
+                        seats: diag.seats_needed,
+                        total: diag.total_free_seats_compatible,
+                      });
+                      break;
+                    case 'total_capacity_shortage':
+                      diagnosisMsg = t('diagnosisBottleneckCapacityShort', {
+                        seats: diag.seats_needed,
+                        total: diag.total_free_seats_compatible,
+                      });
+                      break;
+                    case 'driver_is_passenger':
+                      diagnosisMsg = t('diagnosisBottleneckSelfDriver');
+                      break;
+                    case 'no_drivers_available':
+                    default:
+                      diagnosisMsg = t('diagnosisBottleneckNoDriver', { area: r.area.name });
+                      break;
+                  }
+                } else {
+                  diagnosisMsg = r.assistance
+                    ? t('diagnosisBottleneckAssistance', { assistance: r.assistance })
+                    : areaDrivers.length === 0
+                      ? t('diagnosisBottleneckNoDriver', { area: r.area.name })
+                      : allFull
+                        ? t('diagnosisBottleneckCapacity', {
+                            area: r.area.name,
+                            drivers: areaDrivers.map((d) => d.name).join(', '),
+                          })
+                        : t('noRoom');
+                }
+                const rescueChips = canUpdate
+                  ? (diag?.rescue_options ?? []).filter(
+                      (opt): opt is typeof opt & { driver_id: number } =>
+                        opt.driver_id != null && driversById.has(opt.driver_id),
+                    )
+                  : [];
 
                 return (
                   <li key={r.id} className="card flat tight stack-xs plan-diag-warn">
@@ -1966,6 +2019,30 @@ function DiagnosisDrawerModal({
                       <div className="muted tiny">{r.pickup_address}</div>
                     </div>
                     <p className="small text-warning no-margin">{diagnosisMsg}</p>
+                    {rescueChips.length > 0 && (
+                      <div className="row wrap gap-xs align-center" aria-label={t('diagnosisRescueChipsLabel')}>
+                        <span className="muted tiny">{t('diagnosisRescueChipsLabel')}:</span>
+                        {rescueChips.map((opt) => {
+                          const drv = driversById.get(opt.driver_id);
+                          const drvName = drv?.name ?? `#${opt.driver_id}`;
+                          const chipLabel =
+                            opt.kind === 'enable_carpool'
+                              ? t('rescueChipEnableCarpool', { name: drvName, seats: opt.free_seats })
+                              : t('rescueChipOutsideGroup', { name: drvName, seats: opt.free_seats });
+                          return (
+                            <Button
+                              key={`${opt.kind}-${opt.driver_id}`}
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => onAssign(r.id, opt.driver_id)}
+                            >
+                              {chipLabel}
+                              {opt.km != null ? ` · ~${opt.km.toFixed(1)} km` : ''}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
                     {canUpdate && (
                       <div className="row nowrap gap-xs align-center plan-diag-assign">
                         <span className="muted tiny">{t('diagnosisActionAssign')}</span>

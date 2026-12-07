@@ -57,15 +57,36 @@ fn unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn allowed_endpoint(raw: &str) -> bool {
+fn allowed_google_endpoint(raw: &str, allowed_prod_host: &str) -> bool {
     let trimmed = raw.trim();
-    if trimmed.starts_with("https://") {
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host_norm = host.trim_end_matches('.').to_ascii_lowercase();
+    if parsed.scheme() == "https"
+        && matches!(parsed.port(), None | Some(443))
+        && host_norm == allowed_prod_host
+    {
         return true;
     }
-    if cfg!(test) || crate::util::is_dev_mode() {
-        return trimmed.starts_with("http://127.0.0.1") || trimmed.starts_with("http://localhost");
+    if (cfg!(test) || crate::util::is_dev_mode())
+        && matches!(parsed.scheme(), "http" | "https")
+        && matches!(host_norm.as_str(), "127.0.0.1" | "localhost")
+    {
+        return true;
     }
     false
+}
+
+#[cfg(test)]
+pub fn validate_fcm_endpoint_for_test(raw: &str, expected_host: &str) -> bool {
+    allowed_google_endpoint(raw, expected_host)
 }
 
 /// Strip PEM armor lines and whitespace from a PKCS#8 private key and base64-decode it.
@@ -134,9 +155,12 @@ impl FcmConfig {
         } else {
             raw.endpoint_base.trim().trim_end_matches('/').to_string()
         };
-        anyhow::ensure!(allowed_endpoint(&token_uri), "disallowed fcm token_uri");
         anyhow::ensure!(
-            allowed_endpoint(&endpoint_base),
+            allowed_google_endpoint(&token_uri, "oauth2.googleapis.com"),
+            "disallowed fcm token_uri"
+        );
+        anyhow::ensure!(
+            allowed_google_endpoint(&endpoint_base, "fcm.googleapis.com"),
             "disallowed fcm endpoint_base"
         );
 
@@ -232,13 +256,27 @@ impl FcmConfig {
             }
         }
 
+        anyhow::ensure!(
+            allowed_google_endpoint(&self.token_uri, "oauth2.googleapis.com"),
+            "disallowed fcm token_uri"
+        );
+        let (target_url, pinned_client) = if cfg!(test) || crate::util::is_dev_mode() {
+            (self.token_uri.clone(), None)
+        } else {
+            let (u, c) =
+                crate::notifications::ssrf::build_pinned_client_with_url(&self.token_uri, false)
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("blocked non-global FCM OAuth host"))?;
+            (u, Some(c))
+        };
+        let active_client = pinned_client.as_ref().unwrap_or(client);
         let assertion = self.build_oauth_assertion(now_secs)?;
         let form_body = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
             .append_pair("assertion", &assertion)
             .finish();
-        let res = client
-            .post(&self.token_uri)
+        let res = active_client
+            .post(&target_url)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(form_body)
             .send()
@@ -501,13 +539,26 @@ pub async fn send_fcm(
         }
     });
 
+    if !allowed_google_endpoint(&cfg.endpoint_base, "fcm.googleapis.com") {
+        return PushOutcome::Failed("disallowed fcm endpoint_base".to_string());
+    }
+    let (target_url, pinned_client) = if cfg!(test) || crate::util::is_dev_mode() {
+        (url.clone(), None)
+    } else {
+        match crate::notifications::ssrf::build_pinned_client_with_url(&url, false).await {
+            Some((u, c)) => (u, Some(c)),
+            None => return PushOutcome::Failed("blocked non-global FCM host".to_string()),
+        }
+    };
+    let send_client = pinned_client.as_ref().unwrap_or(client);
+
     for attempt in 0..2 {
         let access = match cfg.access_token(client).await {
             Ok(tok) => tok,
             Err(e) => return PushOutcome::Retryable(format!("fcm oauth: {e}")),
         };
-        let res = match client
-            .post(&url)
+        let res = match send_client
+            .post(&target_url)
             .bearer_auth(access)
             .json(&body)
             .send()
@@ -679,4 +730,32 @@ pub async fn send_apns(
         return PushOutcome::Retryable(format!("APNs HTTP {status}"));
     }
     PushOutcome::Failed(format!("APNs HTTP {status}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_fcm_endpoint_for_test;
+
+    #[test]
+    fn google_fcm_endpoint_allowlist_blocks_arbitrary_hosts() {
+        assert!(validate_fcm_endpoint_for_test(
+            "https://oauth2.googleapis.com/token",
+            "oauth2.googleapis.com"
+        ));
+        assert!(validate_fcm_endpoint_for_test(
+            "https://fcm.googleapis.com",
+            "fcm.googleapis.com"
+        ));
+        for bad in [
+            "https://evil.example.com/token",
+            "https://oauth2.googleapis.com.evil.com/token",
+            "https://user:pass@oauth2.googleapis.com/token",
+            "https://oauth2.googleapis.com:8443/token",
+        ] {
+            assert!(
+                !validate_fcm_endpoint_for_test(bad, "oauth2.googleapis.com"),
+                "must reject {bad}"
+            );
+        }
+    }
 }

@@ -13,7 +13,7 @@
 mod apply;
 mod drafts;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use axum::{
     extract::{Path, State},
@@ -29,7 +29,10 @@ use crate::perms::{self, Act, Page, Perm};
 use crate::routes::rides::seat_capacity;
 use crate::state::AppState;
 use crate::util::{now, require, ErrorKey};
-use graceride_core::arrange::{arrange, Car, Rider};
+use graceride_core::arrange::{
+    arrange_event_plan, ArrangeStrategy, EventArrangeDraftEntry, EventArrangeDriverInput,
+    EventArrangeInput, EventArrangeRideInput, EventArrangeVisitorInput,
+};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -628,6 +631,19 @@ async fn get_plan(
     let points = load_board_points(&st, &rides).await;
     let recurring_areas_by_driver = load_recurring_areas(&st, &u.group_scope, &ev.starts_at).await;
     let visitors = crate::routes::plan_visitors::list(&st, &u, id).await?;
+    let in_prog_rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT driver_id, leg, seats FROM rides
+         WHERE event_id = $1 AND status = 'in_progress' AND driver_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    let in_prog_load = |driver: i64, want_return: bool| -> (i64, i64) {
+        in_prog_rows
+            .iter()
+            .filter(|(d, leg, _)| *d == driver && (leg == "return") == want_return)
+            .fold((0, 0), |(s, c), (_, _, seats)| (s + seats, c + 1))
+    };
     Ok(Json(json!({
         "event": { "id": id, "title": ev.title, "starts_at": ev.starts_at, "location": ev.location, "status": ev.status },
         "draft": primary_draft,
@@ -657,8 +673,14 @@ async fn get_plan(
             })),
         })).collect::<Vec<_>>(),
         "drivers": drivers.iter().map(|d| {
-            let (out_load, out_bookings) = other.outbound.get(&d.id).copied().unwrap_or((0, 0));
-            let (ret_load, ret_bookings) = other.ret.get(&d.id).copied().unwrap_or((0, 0));
+            let (out_other_seats, out_other_rides) = other.outbound.get(&d.id).copied().unwrap_or((0, 0));
+            let (ret_other_seats, ret_other_rides) = other.ret.get(&d.id).copied().unwrap_or((0, 0));
+            let (ip_out_seats, ip_out_rides) = in_prog_load(d.id, false);
+            let (ip_ret_seats, ip_ret_rides) = in_prog_load(d.id, true);
+            let out_load = out_other_seats + ip_out_seats;
+            let out_bookings = out_other_rides + ip_out_rides;
+            let ret_load = ret_other_seats + ip_ret_seats;
+            let ret_bookings = ret_other_rides + ip_ret_rides;
             json!({
                 "id": d.id,
                 "name": d.name,
@@ -690,6 +712,8 @@ async fn get_plan(
 struct ArrangeReq {
     /// The board's current draft; passengers with a driver here stay where they are.
     draft: Vec<DraftEntry>,
+    #[serde(default)]
+    strategy: ArrangeStrategy,
 }
 
 /// Suggest drivers for every passenger the draft leaves without one. Changes nothing:
@@ -711,27 +735,16 @@ async fn arrange_plan(
     let b = load_board(&st, &u, id).await?;
 
     let points = load_board_points(&st, &b.rides).await;
-    let approximate = b
-        .rides
-        .iter()
-        .filter(|r| !points.contains_key(ride_point_addr(r)))
-        .count();
 
     // Visitors recorded in a car take both seats and (when not carpooling) a booking slot.
-    let visitor_rows: Vec<(i64, String, i64, i64)> = sqlx::query_as(
-        "SELECT driver_id, leg, COALESCE(SUM(seats), 0)::BIGINT, COUNT(*)::BIGINT
+    let visitor_rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT driver_id, leg, seats
          FROM plan_visitors
-         WHERE event_id = $1 AND driver_id IS NOT NULL GROUP BY driver_id, leg",
+         WHERE event_id = $1 AND driver_id IS NOT NULL",
     )
     .bind(id)
     .fetch_all(&st.db)
     .await?;
-    let visitor_load = move |driver: i64, want_return: bool| -> (i64, i64) {
-        visitor_rows
-            .iter()
-            .filter(|(d, leg, _, _)| *d == driver && (leg == "return") == want_return)
-            .fold((0, 0), |(s, c), (_, _, seats, cnt)| (s + seats, c + cnt))
-    };
 
     let in_prog_rows: Vec<(i64, String, i64)> = sqlx::query_as(
         "SELECT driver_id, leg, seats FROM rides
@@ -740,122 +753,92 @@ async fn arrange_plan(
     .bind(id)
     .fetch_all(&st.db)
     .await?;
-    let in_prog_load = move |driver: i64, want_return: bool| -> (i64, i64) {
-        in_prog_rows
-            .iter()
-            .filter(|(d, leg, _)| *d == driver && (leg == "return") == want_return)
-            .fold((0, 0), |(s, c), (_, _, seats)| (s + seats, c + 1))
-    };
 
     let recurring_areas_by_driver =
         load_recurring_areas(&st, &u.group_scope, &b.ev.starts_at).await;
 
-    let (placed_all, unplaced_all, b_rides) = tokio::task::spawn_blocking(move || {
-        let arrange_leg = |want_return: bool,
-                           other_map: &HashMap<i64, (i64, i64)>,
-                           outbound_drivers: &HashMap<i64, i64>| {
-            let leg_rides: Vec<&PlanRide> = b
-                .rides
-                .iter()
-                .filter(|r| (r.leg == "return") == want_return)
-                .collect();
-            let riders: Vec<Rider> = leg_rides
-                .iter()
-                .map(|r| Rider {
-                    ride_id: r.id,
-                    passenger_id: r.passenger_id,
-                    seats: r.seats,
-                    area_id: r.area_id,
-                    point: points.get(ride_point_addr(r)).copied(),
-                    needs_assistance: !r.assistance.is_empty(),
-                    assistance: r.assistance.clone(),
-                    last: b.last.get(&r.passenger_id).map(|(d, _, t, _)| (*d, *t)),
-                    group: r.match_group_id,
-                    paired_driver_id: r
-                        .paired_ride_id
-                        .and_then(|pid| outbound_drivers.get(&pid).copied()),
-                    supper_choice: r.supper_choice.clone(),
-                    pickup_at: r.pickup_at.clone(),
-                })
-                .collect();
-            let cars: Vec<Car> = b
-                .drivers
-                .iter()
-                .map(|d| {
-                    let (o_seats, o_rides) = other_map.get(&d.id).copied().unwrap_or((0, 0));
-                    let (v_seats, v_cnt) = visitor_load(d.id, want_return);
-                    let (ip_seats, ip_cnt) = in_prog_load(d.id, want_return);
-                    Car {
-                        driver_id: d.id,
-                        seats_left: seat_capacity(d.spare_seats, d.v_seats)
-                            - o_seats
-                            - v_seats
-                            - ip_seats,
-                        carpool: d.carpool_enabled == 1,
-                        other_rides: o_rides + v_cnt + ip_cnt,
-                        area_ids: b.driver_areas.get(&d.id).cloned().unwrap_or_default(),
-                        drive_groups: b.scopes.get(&d.id).cloned().unwrap_or_default(),
-                        wheelchair_ok: d.wheelchair_ok == 1,
-                        low_step: d.low_step == 1,
-                        child_seat: d.child_seat == 1,
-                        recurring_areas: recurring_areas_by_driver
-                            .get(&d.id)
-                            .cloned()
-                            .unwrap_or_default(),
-                    }
-                })
-                .collect();
-            let known: HashSet<i64> = leg_rides.iter().map(|r| r.id).collect();
-            let fixed: HashMap<i64, i64> = req
-                .draft
-                .iter()
-                .filter(|e| known.contains(&e.ride_id))
-                .filter_map(|e| e.driver_id.map(|d| (e.ride_id, d)))
-                .collect();
-            arrange(&riders, &cars, &fixed)
-        };
-
-        let empty_paired = HashMap::new();
-        let out_res = arrange_leg(false, &b.other.outbound, &empty_paired);
-        let mut outbound_drivers: HashMap<i64, i64> = b
+    let input = EventArrangeInput {
+        rides: b
             .rides
             .iter()
-            .filter(|r| r.leg != "return")
-            .filter_map(|r| r.driver_id.map(|d| (r.id, d)))
-            .collect();
-        for e in &req.draft {
-            if let Some(d) = e.driver_id {
-                outbound_drivers.insert(e.ride_id, d);
-            }
-        }
-        for p in &out_res.placed {
-            outbound_drivers.insert(p.ride_id, p.driver_id);
-        }
-        let ret_res = arrange_leg(true, &b.other.ret, &outbound_drivers);
-        let placed_all: Vec<_> = out_res.placed.into_iter().chain(ret_res.placed).collect();
-        let unplaced_all: Vec<i64> = out_res
-            .unplaced
+            .map(|r| EventArrangeRideInput {
+                ride_id: r.id,
+                passenger_id: r.passenger_id,
+                passenger_name: r.p_name.clone(),
+                seats: r.seats,
+                area_id: r.area_id,
+                point: points.get(ride_point_addr(r)).copied(),
+                assistance: r.assistance.clone(),
+                last: b.last.get(&r.passenger_id).map(|(d, _, t, _)| (*d, *t)),
+                match_group_id: r.match_group_id,
+                leg: r.leg.clone(),
+                paired_ride_id: r.paired_ride_id,
+                supper_choice: r.supper_choice.clone(),
+                pickup_at: r.pickup_at.clone(),
+                driver_id: r.driver_id,
+            })
+            .collect(),
+        drivers: b
+            .drivers
+            .iter()
+            .map(|d| {
+                let (o_out_s, o_out_r) = b.other.outbound.get(&d.id).copied().unwrap_or((0, 0));
+                let (o_ret_s, o_ret_r) = b.other.ret.get(&d.id).copied().unwrap_or((0, 0));
+                let (ip_out_s, ip_out_r) = in_prog_rows
+                    .iter()
+                    .filter(|(drv, leg, _)| *drv == d.id && leg != "return")
+                    .fold((0, 0), |(s, c), (_, _, seats)| (s + seats, c + 1));
+                let (ip_ret_s, ip_ret_r) = in_prog_rows
+                    .iter()
+                    .filter(|(drv, leg, _)| *drv == d.id && leg == "return")
+                    .fold((0, 0), |(s, c), (_, _, seats)| (s + seats, c + 1));
+                EventArrangeDriverInput {
+                    driver_id: d.id,
+                    cap: seat_capacity(d.spare_seats, d.v_seats),
+                    carpool: d.carpool_enabled == 1,
+                    other_outbound_seats: o_out_s + ip_out_s,
+                    other_outbound_rides: o_out_r + ip_out_r,
+                    other_return_seats: o_ret_s + ip_ret_s,
+                    other_return_rides: o_ret_r + ip_ret_r,
+                    area_ids: b.driver_areas.get(&d.id).cloned().unwrap_or_default(),
+                    drive_group_ids: b.scopes.get(&d.id).cloned().unwrap_or_default(),
+                    wheelchair_ok: d.wheelchair_ok == 1,
+                    low_step: d.low_step == 1,
+                    child_seat: d.child_seat == 1,
+                    recurring_area_ids: recurring_areas_by_driver
+                        .get(&d.id)
+                        .cloned()
+                        .unwrap_or_default(),
+                }
+            })
+            .collect(),
+        visitors: visitor_rows
             .into_iter()
-            .chain(ret_res.unplaced)
-            .collect();
-        (placed_all, unplaced_all, b.rides)
-    })
-    .await
-    .map_err(|e| crate::error::AppError::Other(anyhow::anyhow!(e)))?;
-    let names: HashMap<i64, &str> = b_rides.iter().map(|r| (r.id, r.p_name.as_str())).collect();
+            .map(|(driver_id, leg, seats)| EventArrangeVisitorInput {
+                driver_id: Some(driver_id),
+                seats,
+                leg,
+            })
+            .collect(),
+        draft: req
+            .draft
+            .into_iter()
+            .map(|e| EventArrangeDraftEntry {
+                ride_id: e.ride_id,
+                driver_id: e.driver_id,
+            })
+            .collect(),
+        strategy: req.strategy,
+    };
+
+    let output = tokio::task::spawn_blocking(move || arrange_event_plan(&input))
+        .await
+        .map_err(|e| crate::error::AppError::Other(anyhow::anyhow!(e)))?;
     Ok(Json(json!({
-        "placed": placed_all.iter().map(|p| json!({
-            "ride_id": p.ride_id,
-            "driver_id": p.driver_id,
-            "near": p.near.map(|(ride, m)| json!({
-                "ride_id": ride,
-                "name": names.get(&ride),
-                "km": m.map(|m| (m / 100.0).round() / 10.0),
-            })),
-            "in_area": p.in_area,
-            "together": p.together,
-        })).collect::<Vec<_>>(),
-        "unplaced": unplaced_all,
-        "approximate": approximate,
+        "placed": output.placed,
+        "unplaced": output.unplaced,
+        "approximate": output.approximate,
+        "rescued_count": output.rescued_count,
+        "diagnoses": output.diagnoses,
     })))
 }

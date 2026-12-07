@@ -129,11 +129,19 @@ async fn strip_and_verify_image(
             "image/jpeg" => strip_jpeg_metadata_strict(&data),
             "image/png" => strip_png_metadata_strict(&data),
             "image/webp" => strip_webp_metadata_strict(&data),
-            _ => Ok(None),
+            _ => return Err(()),
         }?;
         let out = stripped.unwrap_or_else(|| data.to_vec());
-        if check_residual_markers && contains_metadata_markers(mime, &out) {
-            return Err(());
+        if check_residual_markers {
+            let recheck = match mime {
+                "image/jpeg" => strip_jpeg_metadata_strict(&out),
+                "image/png" => strip_png_metadata_strict(&out),
+                "image/webp" => strip_webp_metadata_strict(&out),
+                _ => return Err(()),
+            };
+            if !matches!(recheck, Ok(None)) || contains_metadata_markers(mime, &out) {
+                return Err(());
+            }
         }
         Ok(out)
     })
@@ -515,15 +523,16 @@ async fn download(
                 };
                 tokio::task::spawn_blocking(move || {
                     let stripped = match static_mime {
-                        "image/jpeg" => strip_jpeg_metadata_strict(&orig).ok().flatten(),
-                        "image/png" => strip_png_metadata_strict(&orig).ok().flatten(),
-                        "image/webp" => strip_webp_metadata_strict(&orig).ok().flatten(),
-                        _ => None,
-                    };
-                    stripped.unwrap_or(orig)
+                        "image/jpeg" => strip_jpeg_metadata_strict(&orig),
+                        "image/png" => strip_png_metadata_strict(&orig),
+                        "image/webp" => strip_webp_metadata_strict(&orig),
+                        _ => return Err(()),
+                    }?;
+                    Ok(stripped.unwrap_or(orig))
                 })
                 .await
                 .map_err(|_| not_found(u.lang))?
+                .map_err(|()| bad(u.lang, ErrorKey::InvalidFileType))?
             } else {
                 orig
             };
@@ -677,7 +686,15 @@ async fn extract_ref(
             }
         })
         .collect();
-    let candidates = extract_receipt_ref(&data, &safe_name, extra.as_deref());
+    let _permit = media_semaphore()
+        .acquire()
+        .await
+        .map_err(|e| AppError::Other(anyhow::anyhow!(e)))?;
+    let candidates = tokio::task::spawn_blocking(move || {
+        extract_receipt_ref(&data, &safe_name, extra.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Other(anyhow::anyhow!(e)))?;
     let best = candidates.first().cloned().unwrap_or_default();
     Ok(Json(json!({
         "ref": best,

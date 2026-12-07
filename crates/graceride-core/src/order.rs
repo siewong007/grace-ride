@@ -104,7 +104,7 @@ fn exact_order(
         }
     }
 
-    if best_cost + 1e-9 >= init_cost {
+    if !best_cost.is_finite() || (init_cost.is_finite() && best_cost + 1e-9 >= init_cost) {
         return stops.to_vec();
     }
 
@@ -116,7 +116,9 @@ fn exact_order(
         let prev = parent[mask * k + cur];
         mask ^= 1usize << cur;
         if pos > 0 {
-            debug_assert_ne!(prev, u8::MAX);
+            if (prev as usize) >= k {
+                return stops.to_vec();
+            }
             cur = prev as usize;
         }
     }
@@ -151,6 +153,7 @@ fn heuristic_order(
         return seq;
     }
     let mut cost = path_cost(m, start, &seq, end);
+    let init_cost = path_cost(m, start, stops, end);
     let mut fwd = vec![0.0_f64; len];
     let mut bwd = vec![0.0_f64; len];
     let mut improved = true;
@@ -180,8 +183,18 @@ fn heuristic_order(
                     Some(nx) => (m[sj][nx], m[si][nx]),
                     None => (0.0, 0.0),
                 };
-                let old_seg = prev_old + (fwd[j] - fwd[i]) + next_old;
-                let new_seg = prev_new + (bwd[j] - bwd[i]) + next_new;
+                let fwd_seg = if fwd[j].is_finite() && fwd[i].is_finite() {
+                    fwd[j] - fwd[i]
+                } else {
+                    (i..j).map(|t| m[seq[t]][seq[t + 1]]).sum()
+                };
+                let bwd_seg = if bwd[j].is_finite() && bwd[i].is_finite() {
+                    bwd[j] - bwd[i]
+                } else {
+                    (i..j).rev().map(|t| m[seq[t + 1]][seq[t]]).sum()
+                };
+                let old_seg = prev_old + fwd_seg + next_old;
+                let new_seg = prev_new + bwd_seg + next_new;
                 if new_seg + 5e-10 < old_seg {
                     seq[i..=j].reverse();
                     let c = path_cost(m, start, &seq, end);
@@ -194,6 +207,9 @@ fn heuristic_order(
                 }
             }
         }
+    }
+    if init_cost.is_finite() && (!cost.is_finite() || cost + 1e-9 >= init_cost) {
+        return stops.to_vec();
     }
     seq
 }
@@ -252,8 +268,23 @@ pub struct StopOrderResult {
 pub fn optimize_stop_order(input: &StopOrderInput) -> Result<StopOrderResult, String> {
     let computed_matrix;
     let matrix: &[Vec<f64>] = match &input.matrix {
-        Some(m) => m.as_slice(),
+        Some(m) => {
+            if m.iter()
+                .any(|row| row.iter().any(|&v| !v.is_finite() || v < 0.0))
+            {
+                return Err("matrix weights must be finite non-negative numbers".to_string());
+            }
+            m.as_slice()
+        }
         None => {
+            if input.points.iter().any(|pt| {
+                !pt.lat.is_finite()
+                    || !(-90.0..=90.0).contains(&pt.lat)
+                    || !pt.lng.is_finite()
+                    || !(-180.0..=180.0).contains(&pt.lng)
+            }) {
+                return Err("point coordinates must be finite valid lat/lng".to_string());
+            }
             computed_matrix = straight_matrix(&input.points);
             &computed_matrix
         }
@@ -395,5 +426,46 @@ mod tests {
         .unwrap();
         assert_eq!(out.order, vec![2, 1]);
         assert!(out.total_seconds > 0.0);
+    }
+
+    #[test]
+    fn rejects_extreme_or_non_finite_coordinates_and_handles_inf_edges() {
+        let err = optimize_stop_order(&StopOrderInput {
+            points: vec![
+                LatLng {
+                    lat: 0.0,
+                    lng: -1e308,
+                },
+                LatLng {
+                    lat: 0.0,
+                    lng: 1e308,
+                },
+            ],
+            matrix: None,
+            start: None,
+            stops: vec![0, 1],
+            end: None,
+            previous: None,
+        })
+        .expect_err("out-of-range lng must be rejected");
+        assert!(err.contains("lat/lng"));
+
+        // Direct call to exact_order with NaN matrix must not OOB-panic
+        let nan_m = vec![vec![0.0, f64::NAN], vec![f64::NAN, 0.0]];
+        assert_eq!(best_order(&nan_m, None, &[0, 1], None), vec![0, 1]);
+
+        // Heuristic order with +Inf edge must not worsen input order
+        let mut inf_m = vec![vec![0.0; 10]; 10];
+        for (i, row) in inf_m.iter_mut().enumerate().take(10) {
+            for (j, cell) in row.iter_mut().enumerate().take(10) {
+                if i != j {
+                    *cell = 10.0;
+                }
+            }
+        }
+        inf_m[3][4] = f64::INFINITY;
+        let stops: Vec<usize> = (0..10).collect();
+        let res = best_order(&inf_m, None, &stops, None);
+        assert!(path_cost(&inf_m, None, &res, None) <= path_cost(&inf_m, None, &stops, None));
     }
 }

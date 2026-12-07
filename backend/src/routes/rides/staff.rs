@@ -574,8 +574,16 @@ pub(super) async fn exec_set_reimbursement_excluded_tx(
         }
         if status == "completed" && reimb_cents > 0 {
             if let (Some(tid), Some(did)) = (trip_id, driver_id) {
-                if let Some(sibling_id) = sqlx::query_scalar::<_, i64>(
-                    "SELECT x.id
+                let siblings: Vec<(i64, i64, String, i64, i64, Option<i64>, i64)> = sqlx::query_as(
+                    "SELECT x.id, x.pickup_area_id, x.pickup_at, x.reimbursement_amount_cents,
+                            x.mileage_receipt_needed, e.area_id,
+                            GREATEST(
+                                x.reimbursement_amount_cents,
+                                COALESCE((
+                                    SELECT SUM(rm.amount_cents) FROM reimbursements rm
+                                    WHERE rm.ride_id = x.id AND rm.kind = 'mileage' AND rm.status <> 'rejected'
+                                ), 0)
+                            )::BIGINT AS effective_paid_cents
                      FROM rides x
                      JOIN events e ON e.id = x.event_id
                      WHERE x.trip_id = $1
@@ -583,28 +591,96 @@ pub(super) async fn exec_set_reimbursement_excluded_tx(
                        AND x.id <> $3
                        AND x.status = 'completed'
                        AND x.reimbursement_excluded = 0
-                       AND x.reimbursement_amount_cents = 0
                        AND e.mileage_claimable = 1
                      ORDER BY x.id ASC
-                     LIMIT 1
                      FOR UPDATE OF x",
                 )
                 .bind(tid)
                 .bind(did)
                 .bind(r.id)
-                .fetch_optional(&mut **tx)
-                .await?
-                {
-                    sqlx::query(
-                        "UPDATE rides
-                         SET reimbursement_amount_cents = $1, updated_at = $2
-                         WHERE id = $3",
-                    )
-                    .bind(reimb_cents)
-                    .bind(&stamp)
-                    .bind(sibling_id)
-                    .execute(&mut **tx)
-                    .await?;
+                .fetch_all(&mut **tx)
+                .await?;
+
+                if !siblings.is_empty() {
+                    let mut remaining_max_fare: Option<i64> = None;
+                    let mut already_paid: i64 = 0;
+                    let mut any_handled = false;
+                    for &(
+                        _,
+                        sib_area,
+                        ref sib_pickup_at,
+                        _sib_reimb,
+                        sib_receipt,
+                        ev_area_opt,
+                        sib_paid,
+                    ) in &siblings
+                    {
+                        already_paid = already_paid.saturating_add(sib_paid);
+                        if sib_receipt == 1 || sib_paid > 0 {
+                            any_handled = true;
+                        }
+                        if let Some(ev_area_id) = ev_area_opt {
+                            let sib_date = sib_pickup_at.get(..10).unwrap_or("");
+                            if let Some(f) = crate::routes::admin::fares::fare_for_date_conn(
+                                tx, sib_area, ev_area_id, sib_date,
+                            )
+                            .await?
+                            {
+                                remaining_max_fare =
+                                    Some(remaining_max_fare.map_or(f, |m| m.max(f)));
+                            }
+                        }
+                    }
+
+                    if let Some(target_fare) = remaining_max_fare {
+                        let delta = (target_fare - already_paid).max(0);
+                        if delta > 0 {
+                            let target_sib = siblings
+                                .iter()
+                                .find(|&&(_, _, _, sib_reimb, _, _, _)| sib_reimb == 0)
+                                .unwrap_or(&siblings[0]);
+                            sqlx::query(
+                                "UPDATE rides
+                                 SET reimbursement_amount_cents = reimbursement_amount_cents + $1,
+                                     mileage_receipt_needed = 0,
+                                     updated_at = $2
+                                 WHERE id = $3",
+                            )
+                            .bind(delta)
+                            .bind(&stamp)
+                            .bind(target_sib.0)
+                            .execute(&mut **tx)
+                            .await?;
+                        }
+                    } else if !any_handled {
+                        if let Some(same_area_sib) = siblings
+                            .iter()
+                            .find(|&&(_, sib_area, _, _, _, _, _)| sib_area == pickup_area_id)
+                        {
+                            sqlx::query(
+                                "UPDATE rides
+                                 SET reimbursement_amount_cents = $1,
+                                     mileage_receipt_needed = 0,
+                                     updated_at = $2
+                                 WHERE id = $3",
+                            )
+                            .bind(reimb_cents)
+                            .bind(&stamp)
+                            .bind(same_area_sib.0)
+                            .execute(&mut **tx)
+                            .await?;
+                        } else {
+                            sqlx::query(
+                                "UPDATE rides
+                                 SET mileage_receipt_needed = 1, updated_at = $1
+                                 WHERE id = $2",
+                            )
+                            .bind(&stamp)
+                            .bind(siblings[0].0)
+                            .execute(&mut **tx)
+                            .await?;
+                        }
+                    }
                 }
             }
         }
@@ -1045,21 +1121,19 @@ pub(super) async fn admin_drivers(
 ) -> AppResult<Json<Value>> {
     require(&u, Page::AdminRides, Act::View)?;
     let _ = q;
-    let is_scoped_cell_leader = !u.is_traffic_lead()
-        && u.roles.iter().any(|r| r == perms::CELL_LEADER_ROLE)
-        && !u.roles.iter().any(|r| r == perms::TRANSPORT_ROLE);
-    let group_scope_clause = if is_scoped_cell_leader {
-        " AND u.id IN (SELECT gm.user_id FROM group_members gm WHERE gm.group_id = ANY($1))"
-    } else {
-        ""
-    };
+    let is_global = u.traffic_is_global();
     let rows: Vec<(i64, String, i64, i64, Option<String>, Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(crate::dyn_sql!(
         "SELECT u.id, u.name, u.carpool_enabled, u.spare_seats, v.model, v.plate, v.seats,
                 (SELECT string_agg(a.name, ', ') FROM driver_areas da JOIN areas a ON a.id = da.area_id WHERE da.user_id = u.id)
-         FROM users u LEFT JOIN vehicles v ON v.user_id = u.id AND v.is_active = 1 WHERE {}{group_scope_clause} ORDER BY u.name",
+         FROM users u
+         LEFT JOIN vehicles v ON v.user_id = u.id AND v.is_active = 1
+         WHERE {}
+           AND ($1::BOOLEAN OR u.id IN (SELECT gm.user_id FROM group_members gm WHERE gm.group_id = ANY($2)))
+         ORDER BY u.name",
         perms::sql_holds("u", Perm(Page::Drive, Act::Create))
     ))
-    .bind(&u.group_scope)
+    .bind(is_global)
+    .bind(&u.drive_scope)
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!(rows

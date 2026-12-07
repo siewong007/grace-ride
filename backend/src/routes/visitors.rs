@@ -281,6 +281,9 @@ impl FromRequestParts<AppState> for VisitorPass {
         if pass.closed_at.is_some() {
             return Err(conflict(lang, ErrorKey::VisitorJourneyEnded));
         }
+        if now() < pass.valid_from {
+            return Err(conflict(lang, ErrorKey::VisitorNotOpenYet));
+        }
         Ok(VisitorPass(pass, lang))
     }
 }

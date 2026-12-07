@@ -83,6 +83,21 @@ async fn apply_stream_event(
                 });
             }
         }
+        "revoke_session" => {
+            if let Some(hash) = text {
+                crate::stream::revoke_session_local(&hash);
+            }
+        }
+        "revoke_other_sessions" => {
+            if let (Some(uid), Some(keep_hash)) = (user_id, text) {
+                crate::stream::revoke_other_sessions_local(uid, &keep_hash);
+            }
+        }
+        "revoke_user" => {
+            if let Some(uid) = user_id {
+                crate::stream::revoke_user_local(uid);
+            }
+        }
         _ => {}
     }
 }

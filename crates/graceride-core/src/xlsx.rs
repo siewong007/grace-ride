@@ -20,6 +20,7 @@ pub const MAX_SHEET_ROWS: usize = 5_000;
 pub const MAX_SHEET_COLS: usize = 500;
 pub const MAX_GRID_CELLS: usize = 100_000;
 pub const MAX_TOTAL_GRID_CELLS: usize = 250_000;
+pub const MAX_TOTAL_CELL_TEXT_BYTES: usize = 20 * 1024 * 1024;
 
 const OLE2_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
@@ -361,7 +362,8 @@ fn extract_zip_entry(
     remaining_budget: &mut usize,
 ) -> Result<Vec<u8>, XlsxError> {
     let lh = entry.local_header_offset;
-    if lh + 30 > bytes.len() || read_u32_le(bytes, lh)? != 0x0403_4b50 {
+    if lh.checked_add(30).is_none_or(|e| e > bytes.len()) || read_u32_le(bytes, lh)? != 0x0403_4b50
+    {
         return Err(XlsxError::new(
             XlsxErrorCode::InvalidXlsx,
             "Invalid ZIP local file header",
@@ -370,7 +372,9 @@ fn extract_zip_entry(
     let lh_name_len = read_u16_le(bytes, lh + 26)? as usize;
     let lh_extra_len = read_u16_le(bytes, lh + 28)? as usize;
     let data_start = lh
-        .checked_add(30 + lh_name_len + lh_extra_len)
+        .checked_add(30)
+        .and_then(|v| v.checked_add(lh_name_len))
+        .and_then(|v| v.checked_add(lh_extra_len))
         .ok_or_else(|| {
             XlsxError::new(
                 XlsxErrorCode::InvalidXlsx,
@@ -722,6 +726,8 @@ fn parse_worksheet(
     let mut row_map: BTreeMap<usize, BTreeMap<usize, XlsxSheetCell>> = BTreeMap::new();
     let mut max_row: Option<usize> = None;
     let mut max_col: Option<usize> = None;
+    let mut cell_count: usize = 0;
+    let mut cell_text_bytes: usize = 0;
 
     let finish_cell = |cell_row: usize,
                        cell_col: usize,
@@ -731,7 +737,9 @@ fn parse_worksheet(
                        buf_is: &str,
                        row_map: &mut BTreeMap<usize, BTreeMap<usize, XlsxSheetCell>>,
                        max_row: &mut Option<usize>,
-                       max_col: &mut Option<usize>|
+                       max_col: &mut Option<usize>,
+                       cell_count: &mut usize,
+                       cell_text_bytes: &mut usize|
      -> Result<(), XlsxError> {
         let trimmed_f = buf_f.trim();
         let formula = if trimmed_f.is_empty() {
@@ -768,7 +776,34 @@ fn parse_worksheet(
             ));
         }
 
-        row_map.entry(cell_row).or_default().insert(
+        let added_bytes = value.len() + formula.as_ref().map_or(0, String::len);
+        *cell_text_bytes = cell_text_bytes.saturating_add(added_bytes);
+        if *cell_text_bytes > MAX_TOTAL_CELL_TEXT_BYTES {
+            return Err(XlsxError::new(
+                XlsxErrorCode::TooLarge,
+                "Worksheet text payload exceeds supported bounds",
+            ));
+        }
+        let next_mr = max_row.map_or(cell_row, |m| m.max(cell_row));
+        let next_mc = max_col.map_or(cell_col, |m| m.max(cell_col));
+        let next_grid = (next_mr + 1).saturating_mul(next_mc + 1);
+        if next_grid > MAX_GRID_CELLS || next_grid > *remaining_total_cells {
+            return Err(XlsxError::new(
+                XlsxErrorCode::TooLarge,
+                "Worksheet cell grid exceeds supported bounds",
+            ));
+        }
+        let row_entry = row_map.entry(cell_row).or_default();
+        if !row_entry.contains_key(&cell_col) {
+            *cell_count += 1;
+            if *cell_count > MAX_GRID_CELLS {
+                return Err(XlsxError::new(
+                    XlsxErrorCode::TooLarge,
+                    "Worksheet cell count exceeds supported bounds",
+                ));
+            }
+        }
+        row_entry.insert(
             cell_col,
             XlsxSheetCell {
                 row: cell_row,
@@ -777,8 +812,8 @@ fn parse_worksheet(
                 formula,
             },
         );
-        *max_row = Some(max_row.map_or(cell_row, |m| m.max(cell_row)));
-        *max_col = Some(max_col.map_or(cell_col, |m| m.max(cell_col)));
+        *max_row = Some(next_mr);
+        *max_col = Some(next_mc);
         Ok(())
     };
 
@@ -798,7 +833,13 @@ fn parse_worksheet(
                             .and_then(|r| r.trim().parse::<usize>().ok())
                             .and_then(|r| r.checked_sub(1));
                         current_row_idx = parsed.unwrap_or(next_row_idx);
-                        next_row_idx = current_row_idx + 1;
+                        if current_row_idx >= MAX_SHEET_ROWS {
+                            return Err(XlsxError::new(
+                                XlsxErrorCode::TooLarge,
+                                "Worksheet dimensions exceed supported bounds",
+                            ));
+                        }
+                        next_row_idx = current_row_idx.saturating_add(1);
                         next_col_idx = 0;
                     }
                 } else if !in_cell {
@@ -812,7 +853,13 @@ fn parse_worksheet(
                             cell_row = current_row_idx;
                             cell_col = next_col_idx;
                         }
-                        next_col_idx = cell_col + 1;
+                        if cell_row >= MAX_SHEET_ROWS || cell_col >= MAX_SHEET_COLS {
+                            return Err(XlsxError::new(
+                                XlsxErrorCode::TooLarge,
+                                "Worksheet dimensions exceed supported bounds",
+                            ));
+                        }
+                        next_col_idx = cell_col.saturating_add(1);
                         cell_type = attr_value(e, "t")?.unwrap_or_default();
                         cell_child = CellChildTag::None;
                         in_is = false;
@@ -842,11 +889,23 @@ fn parse_worksheet(
                         .and_then(|r| r.trim().parse::<usize>().ok())
                         .and_then(|r| r.checked_sub(1));
                     let row_idx = parsed.unwrap_or(next_row_idx);
-                    next_row_idx = row_idx + 1;
+                    if row_idx >= MAX_SHEET_ROWS {
+                        return Err(XlsxError::new(
+                            XlsxErrorCode::TooLarge,
+                            "Worksheet dimensions exceed supported bounds",
+                        ));
+                    }
+                    next_row_idx = row_idx.saturating_add(1);
                 } else if in_row && !in_cell && name == "c" {
                     let parsed = attr_value(e, "r")?.and_then(|r| parse_cell_ref(&r));
                     let c = parsed.map_or(next_col_idx, |(_, col)| col);
-                    next_col_idx = c + 1;
+                    if c >= MAX_SHEET_COLS {
+                        return Err(XlsxError::new(
+                            XlsxErrorCode::TooLarge,
+                            "Worksheet dimensions exceed supported bounds",
+                        ));
+                    }
+                    next_col_idx = c.saturating_add(1);
                 }
             }
             Ok(Event::Text(ref e)) if in_cell && cell_child != CellChildTag::None => {
@@ -903,6 +962,8 @@ fn parse_worksheet(
                             &mut row_map,
                             &mut max_row,
                             &mut max_col,
+                            &mut cell_count,
+                            &mut cell_text_bytes,
                         )?;
                         in_cell = false;
                     }
@@ -937,11 +998,11 @@ fn parse_worksheet(
 
     let mut grid = Vec::with_capacity(mr + 1);
     for r in 0..=mr {
-        let src_row = row_map.get(&r);
+        let mut src_row = row_map.remove(&r);
         let mut out_row = Vec::with_capacity(mc + 1);
         for c in 0..=mc {
-            if let Some(cell) = src_row.and_then(|m| m.get(&c)) {
-                out_row.push(cell.clone());
+            if let Some(cell) = src_row.as_mut().and_then(|m| m.remove(&c)) {
+                out_row.push(cell);
             } else {
                 out_row.push(XlsxSheetCell {
                     row: r,
@@ -1481,5 +1542,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sst, vec!["八打灵".to_string()]);
+    }
+
+    #[test]
+    fn rejects_shared_string_amplification_and_huge_empty_row_indices() {
+        let huge_str = "A".repeat(128 * 1024);
+        let shared = vec![huge_str];
+        let mut cells = String::new();
+        // 200 cells * 128 KiB = 25 MiB > MAX_TOTAL_CELL_TEXT_BYTES (20 MiB)
+        for i in 1..=200 {
+            cells.push_str(&format!("<c r=\"A{i}\" t=\"s\"><v>0</v></c>"));
+        }
+        let xml = format!(
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\">{cells}</row></sheetData></worksheet>"
+        );
+        let mut budget = MAX_TOTAL_GRID_CELLS;
+        let err = parse_worksheet(&xml, &shared, &mut budget).expect_err("must reject text OOM");
+        assert_eq!(err.code, XlsxErrorCode::TooLarge);
+
+        let wrap_xml = "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"4294967295\"/><row><c><v>x</v></c></row></sheetData></worksheet>";
+        let mut budget2 = MAX_TOTAL_GRID_CELLS;
+        let err2 = parse_worksheet(wrap_xml, &[], &mut budget2)
+            .expect_err("must reject out-of-bounds empty row index");
+        assert_eq!(err2.code, XlsxErrorCode::TooLarge);
     }
 }

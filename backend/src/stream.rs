@@ -353,8 +353,8 @@ pub fn has_active_stream(user_id: i64) -> bool {
         .is_some_and(|map| map.get(&user_id).is_some_and(|entries| !entries.is_empty()))
 }
 
-/// Immediately terminate any active SSE streams for a specific revoked session hash.
-pub fn revoke_session(session_hash: &str) {
+/// Immediately terminate any active SSE streams on this replica for a revoked session hash.
+pub fn revoke_session_local(session_hash: &str) {
     if let Ok(map) = stream_map().lock() {
         for entries in map.values() {
             for entry in entries {
@@ -366,8 +366,16 @@ pub fn revoke_session(session_hash: &str) {
     }
 }
 
-/// Immediately terminate any active SSE streams for all other sessions of a user.
-pub fn revoke_other_sessions(user_id: i64, keep_session_hash: &str) {
+/// Immediately terminate any active SSE streams across all replicas for a revoked session hash.
+pub fn revoke_session(session_hash: &str) {
+    revoke_session_local(session_hash);
+    if let Some(hub) = EVENTS.get() {
+        hub.emit_relay("revoke_session", None, None, Some(session_hash.to_string()));
+    }
+}
+
+/// Immediately terminate any active SSE streams on this replica for all other sessions of a user.
+pub fn revoke_other_sessions_local(user_id: i64, keep_session_hash: &str) {
     if let Ok(map) = stream_map().lock() {
         if let Some(entries) = map.get(&user_id) {
             for entry in entries {
@@ -379,14 +387,35 @@ pub fn revoke_other_sessions(user_id: i64, keep_session_hash: &str) {
     }
 }
 
-/// Immediately terminate all active SSE streams owned by `user_id`.
-pub fn revoke_user(user_id: i64) {
+/// Immediately terminate any active SSE streams across all replicas for all other sessions of a user.
+pub fn revoke_other_sessions(user_id: i64, keep_session_hash: &str) {
+    revoke_other_sessions_local(user_id, keep_session_hash);
+    if let Some(hub) = EVENTS.get() {
+        hub.emit_relay(
+            "revoke_other_sessions",
+            Some(user_id),
+            None,
+            Some(keep_session_hash.to_string()),
+        );
+    }
+}
+
+/// Immediately terminate all active SSE streams on this replica owned by `user_id`.
+pub fn revoke_user_local(user_id: i64) {
     if let Ok(map) = stream_map().lock() {
         if let Some(entries) = map.get(&user_id) {
             for entry in entries {
                 let _ = entry.revoke_tx.send(true);
             }
         }
+    }
+}
+
+/// Immediately terminate all active SSE streams across all replicas owned by `user_id`.
+pub fn revoke_user(user_id: i64) {
+    revoke_user_local(user_id);
+    if let Some(hub) = EVENTS.get() {
+        hub.emit_relay("revoke_user", Some(user_id), None, None);
     }
 }
 

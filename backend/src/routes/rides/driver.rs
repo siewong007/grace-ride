@@ -923,18 +923,25 @@ pub(super) async fn complete(
     // areas pays the highest of its fares once, so the rides of one trip share it.
     // A pair with no fare yet pays nothing and asks the driver for their mileage receipt.
     let mut tx = st.db.begin().await?;
-    let locked_ride: Option<(String, Option<i64>, Option<i64>, Option<i64>, i64, i64)> =
-        sqlx::query_as(
-            "SELECT r.status, r.driver_id, r.trip_id, r.event_id, r.reimbursement_excluded,
-                    COALESCE(e.mileage_claimable, 0)
+    let locked_ride: Option<(
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+        String,
+    )> = sqlx::query_as(
+        "SELECT r.status, r.driver_id, r.trip_id, r.event_id, r.reimbursement_excluded,
+                    COALESCE(e.mileage_claimable, 0), r.leg
              FROM rides r
              LEFT JOIN events e ON e.id = r.event_id
              WHERE r.id = $1
              FOR UPDATE OF r",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some((
         locked_status,
         locked_driver_id,
@@ -942,6 +949,7 @@ pub(super) async fn complete(
         locked_event_id,
         locked_reimb_excluded,
         locked_mileage_claimable,
+        locked_leg,
     )) = locked_ride
     else {
         return Err(conflict(u.lang, ErrorKey::RideStatusChanged));
@@ -957,6 +965,17 @@ pub(super) async fn complete(
             .bind(t)
             .execute(&mut *tx)
             .await?;
+    }
+    if locked_leg == "return" {
+        if let Some(ev_id) = locked_event_id {
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtextextended('grace_ride_event_mileage:' || $1::text, $2))",
+            )
+            .bind(ev_id)
+            .bind(u.id)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     let (reimbursement_cents, receipt_needed): (i64, i64) = if locked_event_id.is_some()
         && locked_mileage_claimable == 1
@@ -990,9 +1009,29 @@ pub(super) async fn complete(
         .bind(u.id)
         .fetch_all(&mut *tx)
         .await?;
+        let event_direct_return_paid: i64 = if locked_leg == "return" {
+            if let Some(ev_id) = locked_event_id {
+                sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(amount_cents), 0)::BIGINT
+                     FROM reimbursements
+                     WHERE event_id = $1 AND user_id = $2
+                       AND kind = 'mileage' AND ride_id IS NULL
+                       AND COALESCE(trip_type, '') = 'direct_return'
+                       AND status <> 'rejected'",
+                )
+                .bind(ev_id)
+                .bind(u.id)
+                .fetch_one(&mut *tx)
+                .await?
+            } else {
+                0
+            }
+        } else {
+            0
+        };
         match fares.into_iter().flatten().max() {
             Some(fare) => {
-                let paid: i64 = match locked_trip_id {
+                let trip_paid: i64 = match locked_trip_id {
                     Some(t) => {
                         sqlx::query_scalar(
                             "SELECT COALESCE(SUM(GREATEST(
@@ -1014,12 +1053,15 @@ pub(super) async fn complete(
                     }
                     None => 0,
                 };
+                let paid = trip_paid.saturating_add(event_direct_return_paid);
                 ((fare - paid).max(0), 0)
             }
             None => {
                 // Only one ride per unpriced carpool trip requests a mileage receipt so
                 // a multi-passenger trip cannot trigger multiple mileage claims.
-                let already_handled: bool = if let Some(t) = locked_trip_id {
+                let already_handled: bool = if event_direct_return_paid > 0 {
+                    true
+                } else if let Some(t) = locked_trip_id {
                     sqlx::query_scalar(
                         "SELECT EXISTS (
                              SELECT 1 FROM rides s

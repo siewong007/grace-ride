@@ -97,7 +97,16 @@ pub fn strip_jpeg_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
             pos = next_marker_pos;
             continue;
         }
-        if matches!(marker, 0xE1 | 0xE2 | 0xED | 0xFE) {
+        let keep_segment = match marker {
+            // Keep standard JFIF APP0, but strip JFXX extension thumbnails.
+            0xE0 => !data[pos + 4..end].starts_with(b"JFXX\0"),
+            // Keep standard Adobe APP14 color-transform marker only if well-formed Adobe header.
+            0xEE => end - (pos + 4) == 12 && data[pos + 4..end].starts_with(b"Adobe\0"),
+            // Baseline/progressive/extended SOF, DHT, DQT, DRI, DNL, Restart, EOI handled above.
+            0xC0..=0xCF | 0xDB | 0xDC | 0xDD => true,
+            _ => false,
+        };
+        if !keep_segment {
             out.get_or_insert_with(|| {
                 let mut buf = Vec::with_capacity(data.len() - (end - pos));
                 buf.extend_from_slice(&data[..pos]);
@@ -131,20 +140,36 @@ pub fn strip_png_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
         let len =
             u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         let total = 12usize.checked_add(len).ok_or(())?;
-        if pos + total > data.len() {
+        let end = pos.checked_add(total).ok_or(())?;
+        if end > data.len() {
             return Err(());
         }
         let ctype = &data[pos + 4..pos + 8];
-        if matches!(ctype, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt") {
+        let keep_chunk = matches!(
+            ctype,
+            b"IHDR"
+                | b"PLTE"
+                | b"IDAT"
+                | b"IEND"
+                | b"tRNS"
+                | b"gAMA"
+                | b"cHRM"
+                | b"sRGB"
+                | b"bKGD"
+                | b"acTL"
+                | b"fcTL"
+                | b"fdAT"
+        );
+        if !keep_chunk {
             out.get_or_insert_with(|| {
                 let mut buf = Vec::with_capacity(data.len() - total);
                 buf.extend_from_slice(&data[..pos]);
                 buf
             });
         } else if let Some(ref mut v) = out {
-            v.extend_from_slice(&data[pos..pos + total]);
+            v.extend_from_slice(&data[pos..end]);
         }
-        pos += total;
+        pos = end;
         if ctype == b"IEND" {
             saw_iend = true;
             break;
@@ -181,7 +206,11 @@ pub fn strip_webp_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
         if end > data.len() {
             return Err(());
         }
-        if matches!(fourcc, b"EXIF" | b"XMP ") {
+        let keep_chunk = matches!(
+            fourcc,
+            b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH" | b"ANIM" | b"ANMF"
+        );
+        if !keep_chunk {
             out.get_or_insert_with(|| {
                 let mut buf = Vec::with_capacity(data.len() - (end - pos));
                 buf.extend_from_slice(&data[..pos]);
@@ -195,11 +224,16 @@ pub fn strip_webp_metadata_strict(data: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     if pos != data.len() {
         return Err(());
     }
+    if out.is_none() && data.len() >= 24 && &data[12..16] == b"VP8X" && (data[20] & 0x2C) != 0 {
+        let mut buf = data.to_vec();
+        buf[20] &= !0x2C;
+        return Ok(Some(buf));
+    }
     let Some(mut out) = out else {
         return Ok(None);
     };
     if out.len() >= 24 && &out[12..16] == b"VP8X" {
-        out[20] &= !(0x08 | 0x04);
+        out[20] &= !(0x20 | 0x08 | 0x04);
     }
     let riff_size = u32::try_from(out.len().saturating_sub(8)).map_err(|_| ())?;
     out[4..8].copy_from_slice(&riff_size.to_le_bytes());
@@ -303,5 +337,54 @@ mod tests {
             .expect("EXIF stripped");
         assert_eq!(wmime, "image/webp");
         assert!(!clean_webp.windows(4).any(|w| w == b"EXIF"));
+    }
+
+    #[test]
+    fn allowlist_strips_vendor_jpeg_png_iccp_time_and_rejects_huge_chunk() {
+        // JPEG with APP3 (vendor GPS) and APP11 (C2PA)
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
+        jpg.extend_from_slice(&[0xFF, 0xE3, 0x00, 0x06, b'M', b'E', b'T', b'A']);
+        jpg.extend_from_slice(&[0xFF, 0xEB, 0x00, 0x06, b'C', b'2', b'P', b'A']);
+        jpg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9]);
+        let clean = strip_jpeg_metadata_strict(&jpg)
+            .expect("valid")
+            .expect("stripped");
+        assert!(!clean.windows(4).any(|w| w == b"META" || w == b"C2PA"));
+        assert!(strip_jpeg_metadata_strict(&clean)
+            .expect("re-check")
+            .is_none());
+
+        // PNG with tIME and iCCP
+        let mut png = Vec::from(b"\x89PNG\r\n\x1a\n".as_slice());
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&[0u8; 13 + 4]);
+        png.extend_from_slice(&7u32.to_be_bytes());
+        png.extend_from_slice(b"tIME");
+        png.extend_from_slice(&[0u8; 7 + 4]);
+        png.extend_from_slice(&4u32.to_be_bytes());
+        png.extend_from_slice(b"iCCP");
+        png.extend_from_slice(b"ICCP");
+        png.extend_from_slice(&[0u8; 4]);
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0u8; 4]);
+        let clean_png = strip_png_metadata_strict(&png)
+            .expect("valid")
+            .expect("stripped");
+        assert!(!clean_png.windows(4).any(|w| w == b"tIME" || w == b"iCCP"));
+        assert!(strip_png_metadata_strict(&clean_png)
+            .expect("re-check")
+            .is_none());
+
+        // PNG chunk length overflow guard (must never wrap around on 32-bit or 64-bit)
+        let mut bad_png = Vec::from(b"\x89PNG\r\n\x1a\n".as_slice());
+        bad_png.extend_from_slice(&0u32.to_be_bytes());
+        bad_png.extend_from_slice(b"IHDR");
+        bad_png.extend_from_slice(&[0u8; 4]);
+        bad_png.extend_from_slice(&0xFFFF_FFE8u32.to_be_bytes());
+        bad_png.extend_from_slice(b"ABCD");
+        bad_png.extend_from_slice(&[0u8; 4]);
+        assert!(strip_png_metadata_strict(&bad_png).is_err());
     }
 }

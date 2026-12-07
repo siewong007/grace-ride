@@ -111,6 +111,12 @@ fun GraceRideAppRoot(
     var publicShellPath by remember { mutableStateOf<String?>(null) }
     var showReadOnlyTerms by remember { mutableStateOf(false) }
 
+    LaunchedEffect(authState) {
+        if (authState !is AuthState.SignedOut && publicShellPath != null) {
+            publicShellPath = null
+        }
+    }
+
     LaunchedEffect(pendingDeepLink, authState, publicShellPath) {
         val flow = pendingDeepLink ?: return@LaunchedEffect
         if (authState !is AuthState.SignedOut || publicShellPath != null) return@LaunchedEffect

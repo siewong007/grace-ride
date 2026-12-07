@@ -712,4 +712,110 @@ describe('PlanTransport draft & traffic lead approval', () => {
       expect((strategySelect as HTMLSelectElement).value).toBe('min_detour'),
     );
   });
+
+  it('displays Smart Rescue summary and lets planner apply 1-click Rescue Chips in DiagnosisDrawerModal', async () => {
+    (authMod.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      can: () => true,
+      me: { id: 1, name: 'Admin', roles: ['admin'] },
+    });
+
+    vi.spyOn(apiMod, 'useApi').mockReturnValue({
+      data: {
+        event: { id: 15, title: 'Sunday Service', starts_at: '2026-11-22T09:00:00', location: 'Church Hall', status: 'published' },
+        rides: [
+          {
+            id: 101,
+            status: 'pending_driver',
+            pickup_at: '2026-11-22T08:15:00',
+            pickup_address: '10 Jalan SS2',
+            seats: 2,
+            assistance: 'low step',
+            driver_id: null,
+            leg: 'outbound',
+            match_group_id: 1,
+            area: { id: 1, name: 'SS2' },
+            passenger: { id: 1001, name: 'Auntie Mei' },
+            last: { driver_id: 10, driver_name: 'D10', times: 5, at: '2026-11-01' },
+          },
+          {
+            id: 102,
+            status: 'pending_driver',
+            pickup_at: '2026-11-22T08:15:00',
+            pickup_address: '12 Jalan SS2',
+            seats: 2,
+            assistance: 'low step',
+            driver_id: null,
+            leg: 'outbound',
+            match_group_id: 2,
+            area: { id: 1, name: 'SS2' },
+            passenger: { id: 1002, name: 'Bro Lim' },
+            last: { driver_id: 20, driver_name: 'D20', times: 5, at: '2026-11-01' },
+          },
+          {
+            id: 103,
+            status: 'pending_driver',
+            pickup_at: '2026-11-22T08:15:00',
+            pickup_address: '14 Jalan SS2',
+            seats: 3,
+            assistance: '',
+            driver_id: null,
+            leg: 'outbound',
+            match_group_id: 1,
+            area: { id: 1, name: 'SS2' },
+            passenger: { id: 1003, name: 'Family Tan' },
+            last: null,
+          },
+          {
+            id: 104,
+            status: 'pending_driver',
+            pickup_at: '2026-11-22T08:15:00',
+            pickup_address: '16 Jalan SS2',
+            seats: 1,
+            assistance: '',
+            driver_id: null,
+            leg: 'outbound',
+            match_group_id: 3,
+            area: { id: 1, name: 'SS2' },
+            passenger: { id: 1004, name: 'Sis Grace' },
+            last: null,
+          },
+        ],
+        drivers: [
+          { id: 10, name: 'Driver A', carpool: true, cap: 3, other_seats: 0, other_rides: 0, area_ids: [1], drive_group_ids: [1], vehicle: { model: 'Car', plate: 'A', seats: 4 } },
+          { id: 20, name: 'Driver B', carpool: true, cap: 2, other_seats: 0, other_rides: 0, area_ids: [1], drive_group_ids: [1, 2], vehicle: { model: 'Car', plate: 'B', seats: 3 } },
+          { id: 30, name: 'Driver C', carpool: true, cap: 2, other_seats: 0, other_rides: 0, area_ids: [9], drive_group_ids: [2], vehicle: { model: 'Car', plate: 'C', seats: 3 } },
+          { id: 40, name: 'Driver Spare', carpool: true, cap: 3, other_seats: 0, other_rides: 0, area_ids: [1], drive_group_ids: [9], vehicle: { model: 'Car', plate: 'D', seats: 4 } },
+        ],
+        can_approve: true,
+        draft: null,
+        visitors: [],
+      } as unknown as Plan & { can_approve: boolean; draft: null; visitors: [] },
+      error: null,
+      loading: false,
+      refreshing: false,
+      reload: vi.fn(),
+      setData: vi.fn(),
+    });
+
+    render(
+      <ConfirmProvider>
+        <MemoryRouter initialEntries={['/admin/events/15/plan']}>
+          <Routes>
+            <Route path="/admin/events/:id/plan" element={<PlanTransport />} />
+          </Routes>
+        </MemoryRouter>
+      </ConfirmProvider>,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: /auto-arrange/i }));
+    const diagDialog = await screen.findByRole('dialog', { name: /auto-arrange insights/i });
+    expect(within(diagDialog).getByText(/Smart Rescue rebalanced cars/i)).toBeInTheDocument();
+    expect(within(diagDialog).getByText(/out-of-group driver has spare seats/i)).toBeInTheDocument();
+
+    const rescueBtn = within(diagDialog).getByRole('button', { name: /Assign Driver Spare/i });
+    await userEvent.click(rescueBtn);
+    await waitFor(() => {
+      expect(within(diagDialog).queryByRole('button', { name: /Assign Driver Spare/i })).not.toBeInTheDocument();
+    });
+  });
 });

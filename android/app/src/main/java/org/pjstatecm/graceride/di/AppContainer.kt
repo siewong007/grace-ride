@@ -351,12 +351,18 @@ class AppContainer internal constructor(
             authEvents.events.collect { event ->
                 when (event) {
                     AuthEvent.Unauthorized -> {
-                        appContext?.let {
-                            runCatching {
-                                org.pjstatecm.graceride.service.LiveTripLocationService.stop(it, notifyServer = false)
+                        val syncedNewCookies = org.pjstatecm.graceride.ui.shell.WebSessionCookieBridge
+                            .syncWebViewToJar(baseUrl, cookieJar)
+                        if (syncedNewCookies) {
+                            runCatching { auth.refresh(throwOnError = false) }
+                        } else {
+                            appContext?.let {
+                                runCatching {
+                                    org.pjstatecm.graceride.service.LiveTripLocationService.stop(it, notifyServer = false)
+                                }
                             }
+                            auth.onUnauthorized()
                         }
-                        auth.onUnauthorized()
                     }
                     AuthEvent.Locked -> {
                         appContext?.let {

@@ -16,7 +16,11 @@ import org.junit.Before
 import org.junit.Test
 import org.pjstatecm.graceride.data.session.InMemoryStore
 import org.pjstatecm.graceride.di.AppContainer
+import org.pjstatecm.graceride.platform.CheckinParseResult
+import org.pjstatecm.graceride.platform.parseCheckinInput
 import org.pjstatecm.graceride.ui.Routes
+import org.pjstatecm.graceride.ui.components.ALLOWED_TURNSTILE_ACTIONS
+import org.pjstatecm.graceride.ui.isSafeExternalWebUrl
 import org.pjstatecm.graceride.ui.shell.GraceRideNativeBridge
 import org.pjstatecm.graceride.ui.shell.WebSessionCookieBridge
 
@@ -81,7 +85,7 @@ class WebShellSecurityTest {
             rawCookieHeader = "__Host-gr_session=abc; lang=zh",
             baseUrl = "https://graceride.saliminn.my/",
         )
-        assertEquals(2, parsed.size)
+        assertEquals(1, parsed.size)
         val session = parsed.first { it.name == "__Host-gr_session" }
         assertTrue(session.secure)
         assertTrue(session.httpOnly)
@@ -135,5 +139,41 @@ class WebShellSecurityTest {
         assertNull(Routes.sanitizePathWithQuery("//evil.example/events?tab=upcoming"))
         assertNull(Routes.sanitizePathWithQuery("/events/../admin?tab=1"))
         assertNull(Routes.sanitizePathWithQuery("/events\r\n?tab=1"))
+    }
+
+    @Test fun parseWebViewCookiesAllowlistsMemberCookiesAndReconcilesDeletions() {
+        val parsed = WebSessionCookieBridge.parseWebViewCookies(
+            "gr_session=tok123; gr_visit=vis999; tracker=evil; __Host-gr_csrf=csrf1",
+            "https://graceride.saliminn.my",
+        )
+        assertEquals(setOf("gr_session", "__Host-gr_csrf"), parsed.map { it.name }.toSet())
+
+        val stale = Cookie.Builder()
+            .name("gr_session")
+            .value("tok123")
+            .domain("graceride.saliminn.my")
+            .path("/")
+            .secure()
+            .httpOnly()
+            .hostOnlyDomain("graceride.saliminn.my")
+            .expiresAt(System.currentTimeMillis() + 60_000L)
+            .build()
+        val reconciled = WebSessionCookieBridge.reconcileCookies(
+            existing = listOf(stale),
+            parsed = emptyList(),
+            host = "graceride.saliminn.my",
+        )
+        assertEquals(1, reconciled.size)
+        assertEquals("gr_session", reconciled[0].name)
+        assertTrue(reconciled[0].expiresAt <= 0L)
+    }
+
+    @Test fun externalUrlValidatorHandlesMalformedUrisAndTelegramAndPasswordResetTurnstile() {
+        assertFalse(isSafeExternalWebUrl("http://exa mple.com"))
+        assertFalse(isSafeExternalWebUrl("https://[::1"))
+        assertTrue(isSafeExternalWebUrl("tg://resolve?domain=graceride"))
+        assertFalse(isSafeExternalWebUrl("tg://open?url=evil"))
+        assertTrue("password_reset" in ALLOWED_TURNSTILE_ACTIONS)
+        assertEquals(CheckinParseResult.Invalid, parseCheckinInput("x".repeat(2050), 1L))
     }
 }

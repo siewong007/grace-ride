@@ -787,6 +787,24 @@ pub(super) async fn admin_entity_status_history(
                 &u,
                 &[(Page::AdminRides, Act::View), (Page::AdminPlan, Act::View)],
             )?;
+            if !u.traffic_is_global() {
+                let ev_created_by: Option<Option<i64>> = sqlx::query_scalar(
+                    "SELECT e.created_by
+                     FROM rides r
+                     LEFT JOIN events e ON e.id = r.event_id
+                     WHERE r.id = $1",
+                )
+                .bind(entity_id)
+                .fetch_optional(&st.db)
+                .await?;
+                match ev_created_by {
+                    Some(created_by) if crate::routes::rides::traffic_scope_ok(&u, created_by) => {}
+                    Some(_) => {
+                        return Err(crate::error::forbidden(u.lang, ErrorKey::CannotViewRide))
+                    }
+                    None => return Err(crate::error::not_found(u.lang)),
+                }
+            }
         }
         "event" => {
             crate::util::require_one(
@@ -796,6 +814,26 @@ pub(super) async fn admin_entity_status_history(
                     (Page::AdminDashboard, Act::View),
                 ],
             )?;
+            if !u.can(Page::AdminEvents, Act::View) && !u.traffic_is_global() {
+                let ev: Option<(i64, bool, Vec<i64>)> = sqlx::query_as(
+                    "SELECT e.created_by,
+                            COALESCE((SELECT bool_or(g.is_all = 1) FROM event_groups eg JOIN groups g ON g.id = eg.group_id WHERE eg.event_id = e.id), false),
+                            COALESCE((SELECT array_agg(eg.group_id) FROM event_groups eg WHERE eg.event_id = e.id), '{}'::BIGINT[])
+                     FROM events e
+                     WHERE e.id = $1",
+                )
+                .bind(entity_id)
+                .fetch_optional(&st.db)
+                .await?;
+                match ev {
+                    Some((created_by, is_all, group_ids))
+                        if crate::audience::sees_event(&u, created_by, is_all, &group_ids) => {}
+                    Some(_) => {
+                        return Err(crate::error::forbidden(u.lang, ErrorKey::CannotViewRide))
+                    }
+                    None => return Err(crate::error::not_found(u.lang)),
+                }
+            }
         }
         "reimbursement" => {
             crate::util::require_one(

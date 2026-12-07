@@ -73,11 +73,33 @@ import org.pjstatecm.graceride.di.AppContainer
 import org.pjstatecm.graceride.platform.ExportShare
 import org.pjstatecm.graceride.platform.findFragmentActivity
 import org.pjstatecm.graceride.platform.scanQrCode
+import org.pjstatecm.graceride.service.LiveTripLocationService
 import org.pjstatecm.graceride.ui.Routes
 import org.pjstatecm.graceride.ui.openInWebApp
 import org.pjstatecm.graceride.ui.theme.Spacing
 import org.pjstatecm.graceride.ui.theme.graceRidePrimaryButtonColors
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicReference
+
+private object SecureWindowRegistry {
+    private val ownersByWindow = WeakHashMap<android.view.Window, MutableSet<String>>()
+
+    @Synchronized
+    fun setSecure(window: android.view.Window?, owner: String, enabled: Boolean) {
+        if (window == null) return
+        val owners = ownersByWindow.getOrPut(window) { LinkedHashSet() }
+        if (enabled) {
+            owners.add(owner)
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            owners.remove(owner)
+            if (owners.isEmpty()) {
+                ownersByWindow.remove(window)
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+}
 
 /**
  * Security-hardened WebView shell hosting the authenticated Grace Ride React PWA while delegating
@@ -171,9 +193,7 @@ fun GraceRideWebShell(
 
     DisposableEffect(Unit) {
         onDispose {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.findFragmentActivity()?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
+            SecureWindowRegistry.setSecure(context.findFragmentActivity()?.window, "webshell", false)
             pendingFileCallback[0]?.onReceiveValue(null)
             pendingFileCallback[0] = null
             pendingPermCallback[0] = null
@@ -257,11 +277,7 @@ fun GraceRideWebShell(
                         },
                         onSetFlagSecure = { enabled ->
                             val act = ctx.findFragmentActivity() ?: return@GraceRideNativeBridge
-                            if (enabled) {
-                                act.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                act.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            }
+                            SecureWindowRegistry.setSecure(act.window, "webshell", enabled)
                         },
                     )
                     addJavascriptInterface(bridge, GraceRideNativeBridge.BRIDGE_NAME)
@@ -280,7 +296,9 @@ fun GraceRideWebShell(
                             ) {
                                 return false
                             }
-                            bridge.openExternalUri(target)
+                            if (request.isForMainFrame) {
+                                bridge.openExternalUri(target)
+                            }
                             return true
                         }
 
@@ -335,12 +353,29 @@ fun GraceRideWebShell(
                             origin: String?,
                             callback: GeolocationPermissions.Callback?,
                         ) {
-                            val allowed = WebSessionCookieBridge.isAllowedShellOrigin(
+                            val allowedOrigin = WebSessionCookieBridge.isAllowedShellOrigin(
                                 origin,
                                 container.baseUrl,
                                 BuildConfig.DEBUG,
                             )
-                            callback?.invoke(origin, allowed, false)
+                            if (!allowedOrigin || callback == null) {
+                                callback?.invoke(origin, false, false)
+                                return
+                            }
+                            if (LiveTripLocationService.hasLocationPermission(ctx)) {
+                                callback.invoke(origin, true, false)
+                                return
+                            }
+                            pendingPermCallback[0]?.invoke(false)
+                            pendingPermCallback[0] = { granted ->
+                                callback.invoke(origin, granted, false)
+                            }
+                            locationPermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
                         }
 
                         override fun onShowFileChooser(
@@ -501,7 +536,7 @@ fun GraceRideWebShell(
                             OutlinedButton(
                                 onClick = {
                                     scope.launch {
-                                        WebSessionCookieBridge.clearWebViewSession()
+                                        WebSessionCookieBridge.clearWebViewSessionSuspend()
                                         container.auth.logout()
                                     }
                                 },

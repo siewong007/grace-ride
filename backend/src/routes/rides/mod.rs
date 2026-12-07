@@ -584,7 +584,7 @@ pub(super) fn can_view(r: &RideRow, u: &CurrentUser) -> bool {
 
 /// Global traffic staff (traffic dashboard holders) manage every event. A cell group
 /// leader also holds the traffic tools, but only for events they created.
-pub(super) fn traffic_scope_ok(u: &CurrentUser, event_created_by: Option<i64>) -> bool {
+pub(crate) fn traffic_scope_ok(u: &CurrentUser, event_created_by: Option<i64>) -> bool {
     u.traffic_is_global() || event_created_by == Some(u.id)
 }
 

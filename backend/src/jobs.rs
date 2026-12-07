@@ -1013,55 +1013,69 @@ pub async fn purge_orphan_files(db: &PgPool, upload_dir: &std::path::Path) -> an
     };
     tx.commit().await?;
 
+    let thumbs_dir = upload_dir.join(".thumbs");
     for stored in stale {
         if let Ok(path) = crate::routes::files::safe_upload_path(upload_dir, &stored) {
             let _ = tokio::fs::remove_file(path).await;
         }
+        if let Ok(thumb_path) = crate::routes::files::safe_upload_path(&thumbs_dir, &stored) {
+            let _ = tokio::fs::remove_file(thumb_path).await;
+        }
     }
 
-    let Ok(mut entries) = tokio::fs::read_dir(upload_dir).await else {
-        return Ok(());
-    };
-    let mut disk_candidates: Vec<(String, std::path::PathBuf)> = Vec::new();
-    let age_cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let Ok(meta) = tokio::fs::symlink_metadata(entry.path()).await else {
-            continue;
+    let sweep_orphan_dir = |dir: std::path::PathBuf| async move {
+        let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+            return Ok::<_, anyhow::Error>(());
         };
-        if !meta.is_file() || meta.file_type().is_symlink() {
-            continue;
-        }
-        let is_old = meta.modified().is_ok_and(|m| m < age_cutoff);
-        if !is_old {
-            continue;
-        }
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if let Some((stem, ext)) = name.split_once('.') {
-            if uuid::Uuid::parse_str(stem).is_ok()
-                && !ext.is_empty()
-                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-            {
-                if let Ok(safe_path) = crate::routes::files::safe_upload_path(upload_dir, &name) {
-                    disk_candidates.push((name, safe_path));
+        let mut disk_candidates: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let age_cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let Ok(meta) = tokio::fs::symlink_metadata(entry.path()).await else {
+                continue;
+            };
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                continue;
+            }
+            let is_old = meta.modified().is_ok_and(|m| m < age_cutoff);
+            if !is_old {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if let Some((stem, ext)) = name.split_once('.') {
+                if uuid::Uuid::parse_str(stem).is_ok()
+                    && !ext.is_empty()
+                    && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                {
+                    if let Ok(safe_path) = crate::routes::files::safe_upload_path(&dir, &name) {
+                        disk_candidates.push((name, safe_path));
+                    }
                 }
             }
         }
-    }
-    if !disk_candidates.is_empty() {
-        let names: Vec<String> = disk_candidates.iter().map(|(n, _)| n.clone()).collect();
-        let live: Vec<String> =
-            sqlx::query_scalar("SELECT stored_name FROM files WHERE stored_name = ANY($1)")
-                .bind(&names)
-                .fetch_all(db)
-                .await?;
-        let live_set: std::collections::HashSet<String> = live.into_iter().collect();
-        for (name, path) in disk_candidates {
-            if !live_set.contains(&name) {
-                let _ = tokio::fs::remove_file(path).await;
+        if !disk_candidates.is_empty() {
+            let names: Vec<String> = disk_candidates.iter().map(|(n, _)| n.clone()).collect();
+            let live: Vec<String> =
+                sqlx::query_scalar("SELECT stored_name FROM files WHERE stored_name = ANY($1)")
+                    .bind(&names)
+                    .fetch_all(db)
+                    .await?;
+            let live_set: std::collections::HashSet<String> = live.into_iter().collect();
+            for (name, path) in disk_candidates {
+                if !live_set.contains(&name) {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
             }
         }
+        Ok(())
+    };
+    sweep_orphan_dir(upload_dir.to_path_buf()).await?;
+    if !tokio::fs::symlink_metadata(&thumbs_dir)
+        .await
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        sweep_orphan_dir(thumbs_dir).await?;
     }
     Ok(())
 }

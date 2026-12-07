@@ -430,8 +430,8 @@ pub(super) async fn add_person(
         return Err(bad(u.lang, ErrorKey::FamilyOwnPhone));
     }
 
-    let existing_request: Option<(i64, String)> = sqlx::query_as(crate::dyn_sql!(
-        "SELECT r.id, u.name
+    let existing_request: Option<i64> = sqlx::query_scalar(crate::dyn_sql!(
+        "SELECT r.id
          FROM family_requests r
          JOIN users u ON u.id = r.user_id
          WHERE r.family_id = $1 AND u.phone <> '' AND {USER_PHONE_KEY} = $2"
@@ -440,9 +440,9 @@ pub(super) async fn add_person(
     .bind(&key)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some((id, name)) = existing_request {
+    if let Some(id) = existing_request {
         tx.commit().await?;
-        return Ok(Json(json!({ "kind": "request", "id": id, "name": name })));
+        return Ok(Json(json!({ "kind": "request", "id": id })));
     }
 
     let existing_invite: Option<(i64, String, String, String)> = sqlx::query_as(crate::dyn_sql!(
@@ -536,7 +536,7 @@ pub(super) async fn add_person(
         return Err(bad(u.lang, ErrorKey::FamilyFull { max: FAMILY_CAP }));
     }
 
-    if let Some((user_id, name)) = matches.into_iter().next() {
+    if let Some((user_id, _name)) = matches.into_iter().next() {
         let id: i64 = match sqlx::query_scalar(
             "INSERT INTO family_requests (family_id, user_id, created_at) VALUES ($1, $2, $3) RETURNING id",
         )
@@ -575,7 +575,7 @@ pub(super) async fn add_person(
             format!("family_id={} user_id={user_id}", family.id),
         )
         .await;
-        return Ok(Json(json!({ "kind": "request", "id": id, "name": name })));
+        return Ok(Json(json!({ "kind": "request", "id": id })));
     }
 
     let token = random_token(32);

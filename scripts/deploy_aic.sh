@@ -298,6 +298,8 @@ migrations_before=${migrations_before:-0}
 echo "users_before=$users_before"
 echo "migrations_before=$migrations_before"
 echo "old_image=$old_image"
+printf 'OLD_TAG=%s\nMIGRATIONS_BEFORE=%s\n' "$old_tag" "$migrations_before" > /opt/grace-ride/.deploy-rollback-meta
+chmod 600 /opt/grace-ride/.deploy-rollback-meta
 
 if [[ "$pre_dump_done" == "0" ]] && (( users_before > 0 )); then
   write_pre_roll_dump
@@ -385,11 +387,28 @@ if ! curl --fail --silent --show-error \
   --max-time 20 \
   "$PUBLIC_URL/api/health"; then
   echo
-  if [[ -n "${old_tag:-}" && "$old_tag" != "none" ]]; then
-    echo "[deploy] Public health check failed; rolling back VPS to grace-ride:$old_tag..." >&2
-    ssh "${ssh_opts[@]}" "$VPS_USER@$VPS_HOST" "OLD_TAG='$old_tag' bash -s" <<'ROLLBACK'
+  echo "[deploy] Public health check failed; checking rollback metadata on VPS..." >&2
+  ssh "${ssh_opts[@]}" "$VPS_USER@$VPS_HOST" "ALLOW_SCHEMA_DRIFT_ROLLBACK='${ALLOW_SCHEMA_DRIFT_ROLLBACK:-0}' bash -s" <<'ROLLBACK'
 set -euo pipefail
+OLD_TAG=""
+MIGRATIONS_BEFORE="0"
+if [[ -f /opt/grace-ride/.deploy-rollback-meta ]]; then
+  OLD_TAG=$(grep -E '^OLD_TAG=' /opt/grace-ride/.deploy-rollback-meta | head -n 1 | cut -d= -f2- | tr -d '\r\n' || true)
+  MIGRATIONS_BEFORE=$(grep -E '^MIGRATIONS_BEFORE=' /opt/grace-ride/.deploy-rollback-meta | head -n 1 | cut -d= -f2- | tr -d '\r\n' || echo 0)
+fi
+if [[ -z "$OLD_TAG" || "$OLD_TAG" == "none" ]]; then
+  echo "No previous image recorded to restore." >&2
+  exit 0
+fi
 [[ "$OLD_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
+migrations_after=$(docker exec grace-ride-db psql -U grace -d grace_ride -tAc 'SELECT COUNT(*) FROM _sqlx_migrations' 2>/dev/null || echo 0)
+migrations_after=${migrations_after//[$'\t\r\n ']/}
+migrations_after=${migrations_after:-0}
+if [[ "$migrations_after" =~ ^[0-9]+$ && "$MIGRATIONS_BEFORE" =~ ^[0-9]+$ ]] && (( migrations_after > MIGRATIONS_BEFORE )) && [[ "${ALLOW_SCHEMA_DRIFT_ROLLBACK:-0}" != "1" ]]; then
+  echo "ABORTING BLIND PUBLIC-CHECK ROLLBACK: schema migrations increased ($MIGRATIONS_BEFORE -> $migrations_after)." >&2
+  echo "Restore encrypted pre-roll DB dump via scripts/restore.sh before restoring grace-ride:$OLD_TAG (or set ALLOW_SCHEMA_DRIFT_ROLLBACK=1)." >&2
+  exit 1
+fi
 if [[ -f /opt/grace-ride/docker-compose.aic.yml.prev ]]; then
   mv -f /opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.aic.yml
 fi
@@ -401,17 +420,21 @@ if grep -q '^IMAGE_TAG=' /opt/grace-ride/secrets.env; then
 else
   printf 'IMAGE_TAG=%s\n' "$OLD_TAG" >> /opt/grace-ride/secrets.env
 fi
-if ! docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d --no-deps --force-recreate app; then
-  IMAGE_TAG="$OLD_TAG" docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml down
-  IMAGE_TAG="$OLD_TAG" docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml up -d
+gr_compose() {
+  local -a extra=()
+  [[ -f /opt/vps-infra/overrides/graceride.resource.yml ]] && extra+=(-f /opt/vps-infra/overrides/graceride.resource.yml)
+  docker compose --env-file /opt/grace-ride/secrets.env -f /opt/grace-ride/docker-compose.aic.yml "${extra[@]}" "$@"
+}
+if ! gr_compose up -d --no-deps --force-recreate app; then
+  IMAGE_TAG="$OLD_TAG" gr_compose down
+  IMAGE_TAG="$OLD_TAG" gr_compose up -d
 fi
 echo "Rolled back app_image=$(docker inspect -f '{{.Config.Image}}' grace-ride)"
 ROLLBACK
-  fi
   exit 1
 fi
 ssh "${ssh_opts[@]}" "$VPS_USER@$VPS_HOST" \
-  "rm -f /opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.osrm.yml.prev" \
+  "rm -f /opt/grace-ride/docker-compose.aic.yml.prev /opt/grace-ride/docker-compose.osrm.yml.prev /opt/grace-ride/.deploy-rollback-meta" \
   >/dev/null 2>&1 || true
 echo
 echo "[deploy] Deployment complete: grace-ride:$TAG is live at $PUBLIC_URL"

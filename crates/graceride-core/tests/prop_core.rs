@@ -268,6 +268,11 @@ proptest! {
             prop_assert!(seen.insert(u), "ride in both placed and unplaced: {u}");
             prop_assert!(!fixed.contains_key(&u), "fixed ride {u} should not be unplaced");
         }
+        prop_assert_eq!(
+            out_a.diagnoses.len(),
+            out_a.unplaced.len(),
+            "every unplaced ride must have a diagnosis"
+        );
         for r in &riders {
             if fixed.contains_key(&r.ride_id) {
                 prop_assert!(!seen.contains(&r.ride_id), "fixed ride {} leaked into open partition", r.ride_id);

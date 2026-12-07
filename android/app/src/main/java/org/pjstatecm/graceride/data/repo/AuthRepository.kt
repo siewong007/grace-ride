@@ -149,11 +149,11 @@ class AuthRepository(
                     store?.remove(HIDE_LOCK_DETAILS_KEY)
                     store?.remove(NOTIF_PREFS_KEY)
                     store?.let {
-            org.pjstatecm.graceride.widget.WidgetSnapshotStore.clearStore(it)
-        }
-                    biometric?.clearStaleEnrollmentIfOtherUser(m.id)
+                        org.pjstatecm.graceride.widget.WidgetSnapshotStore.clearStore(it)
+                    }
                     onUserSwitched?.invoke(prevId)
                 }
+                biometric?.clearStaleEnrollmentIfOtherUser(m.id)
                 cacheMe(m)
                 biometric?.ensureLoaded()
             }
@@ -281,6 +281,7 @@ class AuthRepository(
                     purpose = purpose,
                     email = email?.trim()?.ifBlank { null },
                     client = "native",
+                    turnstile_token = turnstileToken,
                 )
             )
         }
@@ -625,6 +626,7 @@ class AuthRepository(
             } finally {
                 PushTokenRegistrar.clearStoredToken(store)
                 clearPendingGoogleVerifier()
+                org.pjstatecm.graceride.ui.shell.WebSessionCookieBridge.clearWebViewSessionSuspend()
                 clearLocalSessionIfNeeded(preserveVisitCookies = false)
             }
         }
@@ -638,6 +640,7 @@ class AuthRepository(
             } finally {
                 PushTokenRegistrar.clearStoredToken(store)
                 clearPendingGoogleVerifier()
+                org.pjstatecm.graceride.ui.shell.WebSessionCookieBridge.clearWebViewSessionSuspend()
                 clearLocalSessionIfNeeded(preserveVisitCookies = false)
             }
         }

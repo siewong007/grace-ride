@@ -8,6 +8,7 @@ import { signOutClient } from '../pushNotifications';
 import { Avatar } from './ui';
 import { passkeySupported, reauthWithPasskey } from '../webauthn';
 import { clearAutoLock, clearOfflineSnapshots } from '../offlineSnapshot';
+import { isAndroidShell } from '../androidBridge';
 
 export { clearAutoLock };
 
@@ -56,10 +57,16 @@ export function AutoLockProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation('common');
   const nav = useNavigate();
   const meId = me ? String(me.id) : null;
-  const [isLocked, setIsLocked] = useState(() => meId !== null && readStore(LOCKED_KEY) === meId);
+  const inAndroidShell = isAndroidShell();
+  const [isLocked, setIsLocked] = useState(
+    () => !inAndroidShell && meId !== null && readStore(LOCKED_KEY) === meId,
+  );
   const [unlockedServerLock, setUnlockedServerLock] = useState(false);
   const effectiveLocked = Boolean(
-    me && (isLocked || (me.locked && !unlockedServerLock) || (meId !== null && readStore(LOCKED_KEY) === meId)),
+    me &&
+      (isLocked ||
+        (me.locked && !unlockedServerLock) ||
+        (!inAndroidShell && meId !== null && readStore(LOCKED_KEY) === meId)),
   );
   const meIdRef = useRef(meId);
   meIdRef.current = meId;
@@ -170,6 +177,13 @@ export function AutoLockProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Activity listeners to reset the inactivity timer
+  useEffect(() => {
+    if (!inAndroidShell) return;
+    writeStore(LOCKED_KEY, null);
+    writeStore(ACTIVE_KEY, null);
+    setIsLocked(false);
+  }, [inAndroidShell]);
+
   useEffect(() => {
     if (!me || timeoutMins <= 0 || effectiveLocked || !canLock) return;
 

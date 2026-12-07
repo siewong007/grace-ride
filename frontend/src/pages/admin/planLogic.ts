@@ -300,11 +300,39 @@ export interface Reason {
   together: number;
 }
 
+export type BottleneckKind =
+  | 'wheelchair_shortage'
+  | 'child_seat_shortage'
+  | 'group_scope_mismatch'
+  | 'non_carpool_locked'
+  | 'seat_fragmentation'
+  | 'total_capacity_shortage'
+  | 'driver_is_passenger'
+  | 'no_drivers_available';
+
+export interface RescueOption {
+  kind: 'enable_carpool' | 'assign_outside_group' | string;
+  driver_id: number | null;
+  free_seats: number;
+  km: number | null;
+  seats_needed: number;
+}
+
+export interface UnplacedDiagnosis {
+  ride_id: number;
+  primary_bottleneck: BottleneckKind;
+  seats_needed: number;
+  total_free_seats_compatible: number;
+  rescue_options: RescueOption[];
+}
+
 export interface ArrangeResult {
   placed: (Reason & { ride_id: number })[];
   unplaced: number[];
   /** Pickups without cached coordinates, grouped by area instead of distance. */
   approximate: number;
+  rescued_count?: number;
+  diagnoses?: UnplacedDiagnosis[];
 }
 
 export const draftEntries = (plan: Plan, draft: Draft) =>
