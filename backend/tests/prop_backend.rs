@@ -204,8 +204,15 @@ proptest! {
     ) {
         // Formula injection neutralization: dangerous formula/control prefixes are always prefixed with `'` inside RFC 4180 quotes.
         let escaped_csv = escape_csv_cell(&raw_cell);
-        let unquoted_head = escaped_csv.trim_start_matches('"');
-        let trimmed_lead = unquoted_head.trim_start_matches([' ', '\u{FEFF}']);
+        let decoded_csv = if let Some(inner) = escaped_csv
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+        {
+            inner.replace("\"\"", "\"")
+        } else {
+            escaped_csv.clone()
+        };
+        let trimmed_lead = decoded_csv.trim_start_matches([' ', '\u{FEFF}']);
         prop_assert!(
             !trimmed_lead.starts_with(['=', '+', '-', '@', '\t', '\r', '|', '%']),
             "unneutralized CSV cell {escaped_csv:?} for {raw_cell:?}"
